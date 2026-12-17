@@ -1,0 +1,189 @@
+import { FormEvent, useCallback, useEffect, useState } from 'react';
+import { Activity, Building2, CircleAlert, LogOut, Plus, ShieldCheck, Users } from 'lucide-react';
+
+type Tenant = {
+  id: string;
+  name: string;
+  slug: string;
+  status: 'provisioning' | 'active' | 'suspended';
+  plan_code: string;
+  subscription_status: string;
+  owner_email?: string | null;
+  owner_status?: string | null;
+  created_at: string;
+};
+type Overview = {
+  tenants: { total: number; active: number; suspended: number };
+  owners: { invited: number; active: number };
+  activity: Array<{ id: number; action: string; tenant_id: string | null; created_at: string }>;
+  usage: { tracked: boolean };
+};
+const TOKEN_KEY = 'pharmacy-platform-session';
+const request = async <T,>(route: string, token: string, body?: unknown, method?: string): Promise<T> => {
+  const response = await fetch(route, {
+    method: method || (body === undefined ? 'GET' : 'POST'),
+    headers: { 'Content-Type': 'application/json', ...(token ? { Authorization: `Bearer ${token}` } : {}) },
+    body: body === undefined ? undefined : JSON.stringify(body),
+  });
+  const result = await response.json().catch(() => ({}));
+  if (!response.ok) throw new Error(result.error || `Request failed (${response.status}).`);
+  return result as T;
+};
+const label = (value: string) => value.replace(/_/g, ' ').replace(/\b\w/g, (letter: string) => letter.toUpperCase());
+const fieldClass = 'w-full rounded-lg border border-slate-300 bg-white px-3 py-2 text-sm text-slate-900 outline-none focus:border-teal-600 focus:ring-2 focus:ring-teal-100';
+const buttonClass = 'inline-flex items-center justify-center gap-2 rounded-lg bg-teal-700 px-4 py-2 text-sm font-semibold text-white hover:bg-teal-800 disabled:cursor-not-allowed disabled:opacity-50';
+
+export function PlatformDashboard() {
+  const [token, setToken] = useState(() => { try { return sessionStorage.getItem(TOKEN_KEY) || ''; } catch { return ''; } });
+  const [adminEmail, setAdminEmail] = useState('');
+  const [error, setError] = useState('');
+  const [notice, setNotice] = useState('');
+  const [loading, setLoading] = useState(false);
+  const [setupComplete, setSetupComplete] = useState(true);
+  const [bootstrapConfigured, setBootstrapConfigured] = useState(false);
+  const [tenants, setTenants] = useState<Tenant[]>([]);
+  const [overview, setOverview] = useState<Overview | null>(null);
+  const [inviteTenant, setInviteTenant] = useState<Tenant | null>(null);
+  const [inviteEmail, setInviteEmail] = useState('');
+  const [newInvite, setNewInvite] = useState('');
+  const [createOpen, setCreateOpen] = useState(false);
+
+  const load = useCallback(async (sessionToken: string) => {
+    const [tenantResult, summary] = await Promise.all([
+      request<{ tenants: Tenant[] }>('/api/platform/tenants', sessionToken),
+      request<Overview>('/api/platform/overview', sessionToken),
+    ]);
+    setTenants(tenantResult.tenants);
+    setOverview(summary);
+  }, []);
+
+  useEffect(() => {
+    void request<{ setupComplete: boolean; bootstrapConfigured: boolean }>('/api/platform/setup-status', '')
+      .then((result) => { setSetupComplete(result.setupComplete); setBootstrapConfigured(result.bootstrapConfigured); })
+      .catch((cause) => setError(cause instanceof Error ? cause.message : String(cause)));
+  }, []);
+  useEffect(() => {
+    if (!token) return;
+    setLoading(true);
+    request<{ admin: { email: string } }>('/api/platform/session', token)
+      .then((result) => { setAdminEmail(result.admin.email); return load(token); })
+      .catch(() => { sessionStorage.removeItem(TOKEN_KEY); setToken(''); })
+      .finally(() => setLoading(false));
+  }, [token, load]);
+
+  const authenticate = async (event: FormEvent<HTMLFormElement>) => {
+    event.preventDefault();
+    const data = new FormData(event.currentTarget);
+    setLoading(true); setError('');
+    try {
+      const path = setupComplete ? '/api/platform/login' : '/api/platform/bootstrap';
+      const body = setupComplete
+        ? { email: data.get('email'), password: data.get('password') }
+        : { email: data.get('email'), password: data.get('password'), bootstrapSecret: data.get('bootstrapSecret') };
+      const result = await request<{ token: string; admin: { email: string } }>(path, '', body);
+      sessionStorage.setItem(TOKEN_KEY, result.token);
+      setAdminEmail(result.admin.email); setToken(result.token); setNotice('');
+      await load(result.token);
+    } catch (cause) { setError(cause instanceof Error ? cause.message : String(cause)); }
+    finally { setLoading(false); }
+  };
+
+  const createTenant = async (event: FormEvent<HTMLFormElement>) => {
+    event.preventDefault();
+    const data = new FormData(event.currentTarget);
+    setError(''); setNotice('');
+    try {
+      await request('/api/platform/tenants', token, { name: data.get('name'), slug: data.get('slug') });
+      setCreateOpen(false); setNotice('Tenant registered in control-plane metadata. Business access remains disabled until tenant data migration and membership authentication are completed.');
+      await load(token);
+    } catch (cause) { setError(cause instanceof Error ? cause.message : String(cause)); }
+  };
+
+  const setStatus = async (tenant: Tenant) => {
+    const status = tenant.status === 'active' ? 'suspended' : 'active';
+    setError('');
+    try {
+      await request(`/api/platform/tenants/${tenant.id}/status`, token, { status }, 'PATCH');
+      setNotice(`Tenant status set to ${status}. This changes control metadata only; the existing pharmacy app is not tenant-isolated.`);
+      await load(token);
+    } catch (cause) { setError(cause instanceof Error ? cause.message : String(cause)); }
+  };
+
+  const savePlan = async (event: FormEvent<HTMLFormElement>, tenant: Tenant) => {
+    event.preventDefault();
+    const data = new FormData(event.currentTarget);
+    try {
+      await request(`/api/platform/tenants/${tenant.id}`, token, { planCode: data.get('plan'), subscriptionStatus: data.get('subscription') }, 'PATCH');
+      setNotice('Plan/subscription metadata saved. No billing or payment was initiated.');
+      await load(token);
+    } catch (cause) { setError(cause instanceof Error ? cause.message : String(cause)); }
+  };
+
+  const issueOwnerInvite = async (event: FormEvent<HTMLFormElement>) => {
+    event.preventDefault();
+    if (!inviteTenant) return;
+    const data = new FormData(event.currentTarget);
+    try {
+      const result = await request<{ inviteToken: string }>(`/api/platform/tenants/${inviteTenant.id}/owner`, token, { email: data.get('email'), displayName: data.get('displayName') });
+      setNewInvite(result.inviteToken); setInviteTenant(null); setInviteEmail('');
+      setNotice('Invite token is shown once below. Invite redemption and pharmacy sign-in are not yet connected to this control plane.');
+      await load(token);
+    } catch (cause) { setError(cause instanceof Error ? cause.message : String(cause)); }
+  };
+
+  const signOut = async () => {
+    await request('/api/platform/logout', token, {}).catch(() => undefined);
+    sessionStorage.removeItem(TOKEN_KEY); setToken(''); setOverview(null); setTenants([]);
+  };
+  const summaryCards: Array<{ title: string; value: string | number; Icon: typeof Building2 }> = [
+    { title: 'Registered tenants', value: overview?.tenants.total ?? '—', Icon: Building2 },
+    { title: 'Active tenants', value: overview?.tenants.active ?? '—', Icon: ShieldCheck },
+    { title: 'Suspended tenants', value: overview?.tenants.suspended ?? '—', Icon: CircleAlert },
+    { title: 'Owner accounts', value: `${overview?.owners.active ?? 0} active · ${overview?.owners.invited ?? 0} invited`, Icon: Users },
+  ];
+
+  if (!token || !adminEmail) {
+    return (
+      <main className="min-h-screen bg-slate-100 px-4 py-12">
+        <form onSubmit={authenticate} className="mx-auto max-w-md rounded-2xl border border-slate-200 bg-white p-8 shadow-lg">
+          <div className="mb-6 flex items-center gap-3"><span className="rounded-xl bg-teal-100 p-3 text-teal-800"><ShieldCheck /></span><div><h1 className="text-xl font-bold text-slate-900">Pharmacy platform</h1><p className="text-sm text-slate-500">{setupComplete ? 'Platform administrator sign-in' : 'One-time administrator setup'}</p></div></div>
+          {error && <p role="alert" className="mb-4 rounded-lg bg-red-50 p-3 text-sm text-red-800">{error}</p>}
+          <label className="mb-4 block text-sm font-medium text-slate-700">Administrator email<input className={`${fieldClass} mt-1`} name="email" type="email" autoComplete="username" required /></label>
+          <label className="mb-4 block text-sm font-medium text-slate-700">Password<input className={`${fieldClass} mt-1`} name="password" type="password" autoComplete={setupComplete ? 'current-password' : 'new-password'} minLength={setupComplete ? 1 : 12} required /></label>
+          {!setupComplete && <label className="mb-5 block text-sm font-medium text-slate-700">One-time bootstrap secret<input className={`${fieldClass} mt-1`} name="bootstrapSecret" type="password" autoComplete="off" minLength={32} required disabled={!bootstrapConfigured} /></label>}
+          {!setupComplete && !bootstrapConfigured && <p className="mb-4 text-sm text-amber-800">Set a random secret of at least 32 characters in PLATFORM_ADMIN_BOOTSTRAP_SECRET, then restart the server.</p>}
+          <button className={`${buttonClass} w-full`} disabled={loading || (!setupComplete && !bootstrapConfigured)}>{loading ? 'Please wait…' : setupComplete ? 'Sign in' : 'Create platform admin'}</button>
+          <p className="mt-5 text-xs leading-5 text-slate-500">The platform administrator is separate from pharmacy owner accounts. Never share this dashboard URL as a tenant login.</p>
+        </form>
+      </main>
+    );
+  }
+
+  return (
+    <main className="min-h-screen bg-slate-100 text-slate-900">
+      <header className="border-b border-slate-200 bg-white"><div className="mx-auto flex max-w-7xl items-center justify-between px-5 py-4"><div className="flex items-center gap-3"><span className="rounded-xl bg-teal-100 p-2 text-teal-800"><Building2 /></span><div><h1 className="font-bold">Pharmacy platform control</h1><p className="text-xs text-slate-500">Signed in as {adminEmail}</p></div></div><button onClick={() => void signOut()} className="inline-flex items-center gap-2 rounded-lg border border-slate-300 px-3 py-2 text-sm"><LogOut size={16} />Sign out</button></div></header>
+      <div className="mx-auto max-w-7xl px-5 py-8">
+        <div className="mb-6 rounded-xl border border-amber-300 bg-amber-50 p-4 text-sm text-amber-950"><strong>Control plane only.</strong> Pharmacy business data still uses the legacy shared JSON store. Do not activate real tenant access or migrate production records until all business routes are tenant-scoped and the app uses PostgreSQL.</div>
+        {error && <div role="alert" className="mb-4 rounded-lg bg-red-50 p-3 text-sm text-red-800">{error}</div>}
+        {notice && <div role="status" className="mb-4 rounded-lg bg-teal-50 p-3 text-sm text-teal-900">{notice}</div>}
+        {newInvite && <div className="mb-6 rounded-xl border border-indigo-200 bg-indigo-50 p-4"><h2 className="font-semibold">Owner invite token — copy it now</h2><code className="mt-2 block break-all rounded bg-white p-3 text-sm">{newInvite}</code><a className="mt-2 block break-all text-xs text-indigo-900 underline" href={`/tenant?invite=${encodeURIComponent(newInvite)}`} target="_blank" rel="noreferrer">Open owner activation page</a><p className="mt-2 text-xs text-indigo-900">This token is single-use and expires in 7 days. It is not stored in readable form. Pharmacy business access remains disabled until the data migration is complete.</p><button className="mt-3 text-sm underline" onClick={() => setNewInvite('')}>Dismiss</button></div>}
+        <section className="mb-8 grid gap-4 sm:grid-cols-2 lg:grid-cols-4">
+          {summaryCards.map(({ title, value, Icon }) => <article key={title} className="rounded-xl border border-slate-200 bg-white p-5 shadow-sm"><div className="flex items-center justify-between text-sm text-slate-500"><span>{title}</span><Icon size={18} /></div><div className="mt-3 text-2xl font-bold">{value}</div></article>)}
+        </section>
+        <section className="mb-8 rounded-xl border border-slate-200 bg-white p-5">
+          <div className="mb-4 flex flex-wrap items-center justify-between gap-3"><div><h2 className="text-lg font-semibold">Pharmacy tenants</h2><p className="text-sm text-slate-500">Tenant registration and descriptive subscription metadata only.</p></div><button className={buttonClass} onClick={() => setCreateOpen(true)}><Plus size={16} />Register tenant</button></div>
+          <div className="overflow-x-auto"><table className="w-full min-w-[900px] text-left text-sm"><thead className="border-b border-slate-200 text-xs uppercase text-slate-500"><tr><th className="py-3">Pharmacy</th><th>Lifecycle</th><th>Owner</th><th>Plan</th><th>Subscription</th><th>Actions</th></tr></thead><tbody className="divide-y divide-slate-100">
+            {tenants.map((tenant) => <tr key={tenant.id} className="align-top"><td className="py-4"><div className="font-semibold">{tenant.name}</div><div className="text-xs text-slate-500">{tenant.slug}</div></td><td className="py-4"><span className="rounded-full bg-slate-100 px-2 py-1 text-xs">{label(tenant.status)}</span></td><td className="py-4">{tenant.owner_email || <span className="text-slate-400">Not created</span>}<div className="text-xs text-slate-500">{tenant.owner_status ? label(tenant.owner_status) : ''}</div></td><td className="py-4">{tenant.plan_code}</td><td className="py-4">{tenant.subscription_status}</td><td className="py-4"><div className="flex flex-wrap gap-2"><button className="rounded border border-slate-300 px-2 py-1 text-xs" onClick={() => void setStatus(tenant)}>{tenant.status === 'active' ? 'Suspend' : 'Activate'}</button><button className="rounded border border-slate-300 px-2 py-1 text-xs" onClick={() => { setInviteTenant(tenant); setInviteEmail(tenant.owner_email || ''); }}>Create owner invite</button></div><form onSubmit={(event) => void savePlan(event, tenant)} className="mt-2 flex gap-1"><input aria-label={`${tenant.name} plan`} name="plan" defaultValue={tenant.plan_code} className="w-24 rounded border border-slate-300 px-2 py-1 text-xs" /><input aria-label={`${tenant.name} subscription`} name="subscription" defaultValue={tenant.subscription_status} className="w-28 rounded border border-slate-300 px-2 py-1 text-xs" /><button className="rounded border border-slate-300 px-2 py-1 text-xs">Save</button></form></td></tr>)}
+            {!tenants.length && <tr><td colSpan={6} className="py-8 text-center text-slate-500">{loading ? 'Loading tenants…' : 'No tenants have been registered.'}</td></tr>}
+          </tbody></table></div>
+        </section>
+        <div className="grid gap-6 lg:grid-cols-2">
+          <section className="rounded-xl border border-slate-200 bg-white p-5"><div className="mb-3 flex items-center gap-2"><Activity size={18} /><h2 className="font-semibold">Recent control activity</h2></div>{overview?.activity.length ? <ul className="divide-y divide-slate-100">{overview.activity.map((item) => <li key={item.id} className="flex justify-between gap-4 py-3 text-sm"><span>{label(item.action)}</span><time className="shrink-0 text-xs text-slate-500">{new Date(item.created_at).toLocaleString()}</time></li>)}</ul> : <p className="text-sm text-slate-500">No platform activity recorded yet.</p>}</section>
+          <section className="rounded-xl border border-slate-200 bg-white p-5"><h2 className="font-semibold">Usage and service health</h2><p className="mt-3 text-sm text-amber-800">Tenant business usage is not tracked yet. Usage counts will be meaningful only after the existing pharmacy data engine is migrated to tenant-scoped PostgreSQL.</p><p className="mt-3 text-sm text-slate-600">Control-plane database: {overview ? 'Connected' : 'Checking…'}</p><p className="mt-2 text-xs text-slate-500">Plan and subscription values are metadata; no payment processor is connected.</p></section>
+        </div>
+      </div>
+      {createOpen && <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-950/40 p-4"><form onSubmit={(event) => void createTenant(event)} className="w-full max-w-md rounded-2xl bg-white p-6 shadow-xl"><h2 className="mb-4 text-lg font-bold">Register a pharmacy tenant</h2><label className="mb-4 block text-sm">Pharmacy name<input name="name" className={`${fieldClass} mt-1`} required minLength={2} maxLength={120} /></label><label className="mb-5 block text-sm">Tenant slug<input name="slug" className={`${fieldClass} mt-1`} required pattern="[a-z0-9](?:[a-z0-9-]{0,48}[a-z0-9])" /><span className="mt-1 block text-xs text-slate-500">Lowercase letters, digits and hyphens.</span></label><div className="flex justify-end gap-2"><button type="button" className="rounded-lg border border-slate-300 px-4 py-2 text-sm" onClick={() => setCreateOpen(false)}>Cancel</button><button className={buttonClass}>Register</button></div></form></div>}
+      {inviteTenant && <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-950/40 p-4"><form onSubmit={(event) => void issueOwnerInvite(event)} className="w-full max-w-md rounded-2xl bg-white p-6 shadow-xl"><h2 className="mb-1 text-lg font-bold">Create owner invitation</h2><p className="mb-4 text-sm text-slate-500">{inviteTenant.name}</p><label className="mb-4 block text-sm">Owner name<input name="displayName" className={`${fieldClass} mt-1`} required minLength={2} maxLength={120} /></label><label className="mb-5 block text-sm">Owner email<input name="email" type="email" className={`${fieldClass} mt-1`} defaultValue={inviteEmail} required /></label><p className="mb-4 text-xs text-amber-800">Without email delivery, a single-use token is displayed once. Redemption is pending integration with tenant authentication.</p><div className="flex justify-end gap-2"><button type="button" className="rounded-lg border border-slate-300 px-4 py-2 text-sm" onClick={() => setInviteTenant(null)}>Cancel</button><button className={buttonClass}>Create invite</button></div></form></div>}
+    </main>
+  );
+}

@@ -3,6 +3,8 @@ services:
     name: pharmacy-manager
     runtime: node
     plan: free
+    branch: main
+    autoDeployTrigger: commit
     buildCommand: npm ci && npm run build
     startCommand: npm start
     healthCheckPath: /api/health

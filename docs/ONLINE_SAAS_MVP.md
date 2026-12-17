@@ -1,0 +1,52 @@
+# Online SaaS control-plane MVP
+
+This work adds a separate **platform control plane**, not a multi-tenant Pharmacy Manager business application. It runs only when PostgreSQL and a one-time platform-admin bootstrap secret are configured. The existing pharmacy API and JSON-file storage continue to run as before; no pharmacy records are migrated, and business routes are not exposed through tenant accounts.
+
+## What is implemented
+
+- Separate platform-admin bootstrap, password sign-in, and 12-hour bearer sessions. Bootstrap creates only the first admin, requires a server-side secret of at least 32 characters, and is permanently disabled after that admin exists. Passwords use Node's scrypt; session and invitation tokens are stored as SHA-256 hashes.
+- PostgreSQL metadata for registering tenants, activating/suspending them, tracking descriptive plan/subscription values, recording owner invitations, and listing control activity.
+- Owner invitations are single-use random tokens stored only as hashes, shown once in the dashboard, and expire after seven days. The tenant-auth API can redeem an invite and issue a 12-hour owner session; there is no email delivery or owner-facing sign-in screen yet.
+- Fail-closed tenant context/transaction helpers and a record-store adapter that accepts only known Pharmacy Manager record types. Tenant identity must come from a server-resolved active membership; an untrusted tenant ID is only a membership selector, never authority.
+- A follow-up migration prepares a tenant-scoped JSONB record envelope that preserves existing record IDs and payloads while workflows are ported. **No pharmacy business API currently reads or writes this table, so owner sessions cannot access pharmacy workflows. There is no PostgreSQL end-to-end validation yet.**
+- A separate dashboard at `/platform`. Its tenant lifecycle actions manage control-plane metadata only. Usage reporting is deliberately marked as untracked. No payment processing is integrated.
+
+## Local setup
+
+1. Provision a PostgreSQL database and apply all numbered files in `migrations/` in order using a migration-capable database owner. The runtime role must not be a superuser or have `BYPASSRLS`; establish and verify production-specific grants before use.
+2. Set `DATABASE_URL` to the PostgreSQL connection string.
+3. Generate a high-entropy secret of at least 32 characters and set it as `PLATFORM_ADMIN_BOOTSTRAP_SECRET` in the server environment. Do not commit the value or put it in frontend build variables. Set it before first bootstrap; remove it from the environment after platform administrator setup.
+4. Start the server and open `/platform`. Create the first platform administrator using the bootstrap secret and a unique password of at least 12 characters.
+5. Configure normal admin sign-in and tenant metadata from the dashboard. Do not put real pharmacy data into this deployment.
+
+## Legacy data migration
+
+Before application-business migration is complete, do not use SaaS mode for real tenants. Once the tenant exists in PostgreSQL, validate a legacy JSON export without writing:
+
+`node scripts/migrate-legacy-json-to-postgres.mjs --tenant-slug=<slug> --file=<absolute-or-relative-legacy-json-path> --dry-run`
+
+Only after reviewing the counts and record validation should an authorized operator run:
+
+`node scripts/migrate-legacy-json-to-postgres.mjs --tenant-slug=<slug> --file=<same-file> --apply`
+
+The migration is tenant-specific, preserves existing record IDs and payloads, and does not overwrite conflicting records already in PostgreSQL. Back up PostgreSQL and the legacy JSON file before `--apply`. This migration copies data only; it does not migrate the legacy in-memory query/RPC behavior or owner staff accounts.
+
+If PostgreSQL is not configured, `/api/platform/*` fails closed with HTTP 503. If the migration is absent, platform control requests fail instead of falling back to the local JSON database.
+
+## Required before hosting multiple pharmacies
+
+This repository's existing `backend/central-server.mjs` data engine, auth/session handling, offline synchronization, reports, integrations, backups and generic `/api/query`/`/api/rpc` routes still use a single global JSON store. The RLS proof table is not that business database. Do **not** make the current free Render demo a multi-pharmacy production service or create real tenants there.
+
+Before any tenant can sign into Pharmacy Manager:
+
+1. Port every business table and operation to PostgreSQL-backed tenant records, preserving tenant-aware uniqueness and referential integrity, tenant-scoped transactions, and enforced RLS. The new record table is not connected to the business API yet.
+2. Integrate owner invite redemption and tenant membership into authentication. Resolve the active tenant from server-side membership and check its active status on every business read, write, export, backup, websocket/sync and background job. Never authorize from a browser-provided tenant ID.
+3. Migrate or retain existing local pharmacy JSON data safely as a distinct, explicitly identified tenant; verify rollback, backup/restore and isolation with cross-tenant integration tests.
+4. Remove or disable all legacy endpoints and offline paths that could bypass tenant context; add operational monitoring, retention, recovery, rate limiting, and deployment secrets.
+5. Run end-to-end tests against a provisioned PostgreSQL service, then select and configure the paid hosting/storage plan and backup policy before production use.
+
+## Online deployment behavior
+
+`render.yaml` keeps the existing free demonstration service configuration and explicitly declares auto-deploy from the GitHub `main` branch. A future push/merge to `main` may cause Render to deploy automatically; this change itself does not push code, modify Render settings, or initiate a deployment. The free instance still uses ephemeral `/tmp/pharmacy-data` and is unsuitable for production.
+
+Set `PHARMACY_SAAS_MODE=1` only when intentionally testing the SaaS deployment. Until full tenant-scoped workflow parity is implemented, this fail-closed mode blocks legacy pharmacy API and Glovo webhook routes and reports the service as not ready. Platform control and tenant-auth endpoints remain available; tenant owner sessions still cannot access pharmacy workflows. The default local/demo mode is unchanged.

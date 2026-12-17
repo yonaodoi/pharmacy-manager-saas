@@ -23,6 +23,8 @@ import { refreshSnapshot } from '@/lib/offline';
 import { startVersionWatch } from '@/lib/versionWatch';
 import { prepareAlertSounds } from '@/lib/sound';
 import type { StocktakePOSAdjustment } from '@/lib/types';
+import { PlatformDashboard } from '@/components/PlatformDashboard';
+import { TenantLogin } from '@/components/TenantLogin';
 
 class PageErrorBoundary extends Component<{ page: Page; onReset: () => void; children: ReactNode }, { hasError: boolean; message: string }> {
   state = { hasError: false, message: '' };
@@ -111,6 +113,12 @@ function MainApp() {
 }
 
 export default function App() {
+  if (window.location.pathname === '/platform' || window.location.pathname.startsWith('/platform/')) return <PlatformDashboard />;
+  if (window.location.pathname === '/tenant' || window.location.pathname.startsWith('/tenant/')) return <TenantLogin />;
+  return <PharmacyApp />;
+}
+
+function PharmacyApp() {
   useEffect(() => { startVersionWatch(); }, []);
   useEffect(() => { prepareAlertSounds(); }, []);
   return (

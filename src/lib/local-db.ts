@@ -21,6 +21,7 @@ export const SESSION_EXPIRED_EVENT = 'pharmacy-session-expired';
 let memoryDeviceId: string | null = null;
 const memoryAuthStorage = new Map<string, string>();
 const AUTH_TAB_ID = globalThis.crypto.randomUUID();
+const TENANT_TOKEN_KEY = 'pharmacy-tenant-owner-session';
 const authChannel = typeof BroadcastChannel === 'undefined' ? null : new BroadcastChannel(AUTH_CHANNEL_NAME);
 const pendingAuthShares = new Map<string, (shared: boolean) => void>();
 
@@ -139,6 +140,10 @@ function retryDelay(milliseconds: number): Promise<void> {
 
 export async function apiRequest<T = any>(path: string, body?: unknown, method?: string, mode?: Mode, keepalive = false): Promise<T> {
   const headers: Record<string, string> = { 'Content-Type': 'application/json', 'X-Pharmacy-Mode': mode || getMode(), 'X-Pharmacy-Device-ID': clientDeviceId(), 'X-Pharmacy-Tab-ID': AUTH_TAB_ID };
+  let tenantToken = '';
+  try { tenantToken = sessionStorage.getItem(TENANT_TOKEN_KEY) || ''; } catch { /* tenant bearer unavailable */ }
+  if (tenantToken) headers.Authorization = `Bearer ${tenantToken}`;
+  if (tenantToken && path === '/api/query') path = '/api/tenant-business/query';
   const userId = readStorage(SESSION_KEY);
   const token = readStorage(TOKEN_KEY);
   if (userId) headers['X-Pharmacy-User-ID'] = userId;

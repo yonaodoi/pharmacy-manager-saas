@@ -1,0 +1,202 @@
+import crypto from 'node:crypto';
+import { promisify } from 'node:util';
+
+const scrypt = promisify(crypto.scrypt);
+const SESSION_TTL_MS = 12 * 60 * 60 * 1000;
+const hashToken = (token) => crypto.createHash('sha256').update(String(token)).digest('hex');
+const normalizeEmail = (email) => String(email || '').trim().toLowerCase();
+const validEmail = (email) => /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email) && email.length <= 254;
+const validSlug = (slug) => /^[a-z0-9](?:[a-z0-9-]{0,48}[a-z0-9])$/.test(slug);
+const dummySalt = crypto.randomBytes(16).toString('hex');
+const dummyHash = crypto.scryptSync('not-a-valid-tenant-password', dummySalt, 64).toString('hex');
+
+function apiError(status, message) {
+  return { status, body: { error: message } };
+}
+
+async function passwordHash(password, salt) {
+  return Buffer.from(await scrypt(password, salt, 64)).toString('hex');
+}
+
+async function passwordMatches(password, salt, expectedHash) {
+  const actual = Buffer.from(await passwordHash(password, salt), 'hex');
+  const expected = Buffer.from(String(expectedHash || ''), 'hex');
+  return actual.length === expected.length && actual.length > 0 && crypto.timingSafeEqual(actual, expected);
+}
+
+async function withTransaction(pool, operation) {
+  const client = await pool.connect();
+  try {
+    await client.query('BEGIN');
+    const result = await operation(client);
+    await client.query('COMMIT');
+    return result;
+  } catch (error) {
+    await client.query('ROLLBACK').catch(() => undefined);
+    throw error;
+  } finally {
+    client.release();
+  }
+}
+
+function publicIdentity(row) {
+  return {
+    owner: { id: row.membership_id, email: row.email, displayName: row.display_name, role: row.role },
+    tenant: { id: row.tenant_id, slug: row.slug, name: row.name },
+  };
+}
+
+export function createTenantAuth({ pool }) {
+  async function readSession(headers) {
+    const token = String(headers.authorization || '').replace(/^Bearer\s+/i, '');
+    if (!token || token.length > 256) return null;
+    const result = await pool.query(
+      `SELECT s.membership_id, m.email, m.display_name, m.role,
+              t.id AS tenant_id, t.slug, t.name
+       FROM tenant_owner_sessions s
+       JOIN tenant_memberships m ON m.id = s.membership_id
+       JOIN pharmacy_tenants t ON t.id = m.tenant_id
+       WHERE s.token_hash = $1 AND s.expires_at > now()
+         AND m.status = 'active' AND t.status = 'active'`,
+      [hashToken(token)],
+    );
+    return result.rows[0] || null;
+  }
+
+  async function redeem(body) {
+    const inviteToken = String(body.inviteToken || '');
+    const password = String(body.password || '');
+    if (!/^[A-Za-z0-9_-]{40,64}$/.test(inviteToken)) return apiError(400, 'This invitation is invalid or has expired.');
+    if (password.length < 12 || password.length > 1024) return apiError(400, 'Choose a password of 12 to 1024 characters.');
+
+    const inviteHash = hashToken(inviteToken);
+    const eligible = await pool.query(
+      `SELECT m.id
+       FROM tenant_memberships m
+       JOIN pharmacy_tenants t ON t.id = m.tenant_id
+       WHERE m.invite_token_hash = $1 AND m.status = 'invited'
+         AND m.invite_expires_at > now() AND t.status = 'active'`,
+      [inviteHash],
+    );
+    if (!eligible.rowCount) return apiError(400, 'This invitation is invalid or has expired.');
+
+    const salt = crypto.randomBytes(16).toString('hex');
+    const passwordDigest = await passwordHash(password, salt);
+    const token = crypto.randomBytes(32).toString('base64url');
+    const result = await withTransaction(pool, async (client) => {
+      const membership = await client.query(
+        `SELECT m.id AS membership_id, m.email, m.display_name, m.role,
+                t.id AS tenant_id, t.slug, t.name
+         FROM tenant_memberships m
+         JOIN pharmacy_tenants t ON t.id = m.tenant_id
+         WHERE m.invite_token_hash = $1 AND m.status = 'invited'
+           AND m.invite_expires_at > now() AND t.status = 'active'
+         FOR UPDATE OF m, t`,
+        [inviteHash],
+      );
+      if (!membership.rowCount) return null;
+      const owner = membership.rows[0];
+      await client.query(
+        `INSERT INTO tenant_owner_credentials (membership_id, password_salt, password_hash)
+         VALUES ($1, $2, $3)`,
+        [owner.membership_id, salt, passwordDigest],
+      );
+      await client.query(
+        `UPDATE tenant_memberships
+         SET status = 'active', invite_token_hash = NULL, invite_expires_at = NULL
+         WHERE id = $1`,
+        [owner.membership_id],
+      );
+      await client.query(
+        `INSERT INTO tenant_owner_sessions (token_hash, membership_id, expires_at)
+         VALUES ($1, $2, now() + ($3 * interval '1 millisecond'))`,
+        [hashToken(token), owner.membership_id, SESSION_TTL_MS],
+      );
+      return owner;
+    });
+    if (!result) return apiError(400, 'This invitation is invalid or has expired.');
+    return { status: 201, body: { ...publicIdentity(result), token } };
+  }
+
+  async function signIn(body) {
+    const slug = String(body.tenantSlug || '').trim().toLowerCase();
+    const email = normalizeEmail(body.email);
+    const password = String(body.password || '');
+    if (!validSlug(slug) || !validEmail(email) || password.length < 12 || password.length > 1024) {
+      return apiError(400, 'Enter the pharmacy workspace, email, and password.');
+    }
+
+    const subjectHash = hashToken(`${slug}\0${email}`);
+    const token = crypto.randomBytes(32).toString('base64url');
+    const result = await withTransaction(pool, async (client) => {
+      await client.query('SELECT pg_advisory_xact_lock(hashtext($1)::bigint)', [subjectHash]);
+      await client.query(`DELETE FROM tenant_auth_attempts WHERE attempted_at < now() - interval '1 day'`);
+      const attempts = await client.query(
+        `SELECT count(*)::int AS attempts FROM tenant_auth_attempts
+         WHERE subject_hash = $1 AND attempted_at > now() - interval '15 minutes'`,
+        [subjectHash],
+      );
+      if (attempts.rows[0].attempts >= 10) return { limited: true };
+
+      const lookup = await client.query(
+        `SELECT m.id AS membership_id, m.email, m.display_name, m.role,
+                t.id AS tenant_id, t.slug, t.name,
+                c.password_salt, c.password_hash
+         FROM tenant_memberships m
+         JOIN pharmacy_tenants t ON t.id = m.tenant_id
+         LEFT JOIN tenant_owner_credentials c ON c.membership_id = m.id
+         WHERE t.slug = $1 AND lower(m.email) = $2
+           AND m.role = 'owner' AND m.status = 'active' AND t.status = 'active'`,
+        [slug, email],
+      );
+      const owner = lookup.rows[0];
+      const valid = await passwordMatches(
+        password,
+        owner?.password_salt || dummySalt,
+        owner?.password_hash || dummyHash,
+      );
+      if (!owner || !valid) {
+        await client.query('INSERT INTO tenant_auth_attempts (subject_hash) VALUES ($1)', [subjectHash]);
+        return { invalid: true };
+      }
+
+      await client.query('DELETE FROM tenant_auth_attempts WHERE subject_hash = $1', [subjectHash]);
+      await client.query(
+        `INSERT INTO tenant_owner_sessions (token_hash, membership_id, expires_at)
+         VALUES ($1, $2, now() + ($3 * interval '1 millisecond'))`,
+        [hashToken(token), owner.membership_id, SESSION_TTL_MS],
+      );
+      return { owner };
+    });
+    if (result.limited) return apiError(429, 'Too many sign-in attempts. Try again later.');
+    if (result.invalid) return apiError(401, 'Workspace, email, or password is incorrect.');
+    return { status: 200, body: { ...publicIdentity(result.owner), token } };
+  }
+
+  async function handle({ method, route, headers, body }) {
+    if (!pool) return apiError(503, 'Tenant sign-in is not configured. Set DATABASE_URL and apply all documented migrations.');
+    try {
+      const input = body && typeof body === 'object' && !Array.isArray(body) ? body : {};
+      if (route === '/api/tenant-auth/redeem' && method === 'POST') return await redeem(input);
+      if (route === '/api/tenant-auth/signin' && method === 'POST') return await signIn(input);
+      if (route === '/api/tenant-auth/session' && method === 'GET') {
+        const owner = await readSession(headers);
+        return owner
+          ? { status: 200, body: publicIdentity(owner) }
+          : apiError(401, 'Tenant owner sign-in is required.');
+      }
+      if (route === '/api/tenant-auth/signout' && method === 'POST') {
+        const token = String(headers.authorization || '').replace(/^Bearer\s+/i, '');
+        if (token) await pool.query('DELETE FROM tenant_owner_sessions WHERE token_hash = $1', [hashToken(token)]);
+        return { status: 200, body: { ok: true } };
+      }
+      return apiError(404, 'Tenant authentication route not found.');
+    } catch (error) {
+      if (error?.code === '23505') return apiError(409, 'This invitation has already been used.');
+      console.error('Tenant owner authentication failed:', error?.message || error);
+      return apiError(500, 'Tenant authentication could not be completed.');
+    }
+  }
+
+  return { handle };
+}

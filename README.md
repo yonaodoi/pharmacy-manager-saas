@@ -39,6 +39,8 @@ The repository includes `render.yaml` for a free Render Node web service intende
 
 The server accepts Render's `PORT` environment variable automatically and serves both the API and production frontend from the same service. For a live deployment, use persistent storage and a paid Render plan, and verify your backup and recovery process before entering business data.
 
+The separate `/platform` dashboard and PostgreSQL control-plane MVP are documented in [docs/ONLINE_SAAS_MVP.md](docs/ONLINE_SAAS_MVP.md). They manage tenant metadata only; they do not make the existing single-pharmacy business API tenant-safe. Do not use the free demo for real multi-pharmacy data.
+
 The package builder runs the audit, typecheck, business self-test and production build in temporary space before creating the installer, so it does not replace the running app's production build. The destination computer needs no separately installed Node.js/npm and makes no application or runtime downloads. The installer does not include pharmacy records; move them separately using the documented backup procedure.
 
 Dispensers can view purchase and stock costs by default, while sale-item costs, margins and profit reports remain restricted
@@ -68,6 +70,8 @@ PHARMACY_BACKUP_KEEP=30        # daily backups to keep (made at 20:00, see Setti
 # PHARMACY_KEEP_AWAKE=0         # do not stop Windows from sleeping while the server runs
 PHARMACY_SESSION_DAYS=30       # sign-in lifetime when idle
 # PHARMACY_DATA_DIR=D:\PharmacyData   # keep data outside the app folder
+# DATABASE_URL=                     # optional PostgreSQL control-plane database (see docs/ONLINE_SAAS_MVP.md)
+# PLATFORM_ADMIN_BOOTSTRAP_SECRET=  # one-time secret, 32+ random characters; never expose or commit
 ```
 
 ## Safety notes

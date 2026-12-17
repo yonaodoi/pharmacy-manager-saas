@@ -28,6 +28,13 @@ import { createUpdateFinder } from '../scripts/update-finder.mjs';
 import { clearEfrisCredentials, configureEfrisCredentials, efrisCredentialStatus, submitEfrisInvoice, testEfrisConnection } from '../scripts/efris.mjs';
 import { clearGlovoPartner, configureGlovoPartner, glovoPartnerConfig, glovoPartnerStatus } from '../scripts/glovo-partner.mjs';
 import { createSecurityMonitor } from './security-monitor.mjs';
+import { createPlatformControl } from './platform-control.mjs';
+import { createTenantAuth } from './tenant-auth.mjs';
+import { BUSINESS_RECORD_TYPES } from './business-record-types.mjs';
+import { shouldBlockLegacyRequest } from './deployment-mode.mjs';
+import { resolveTenantRequestIdentity, tenantRequestError } from './tenant-request-boundary.mjs';
+import { createTenantBusinessStore } from './tenant-business-store.mjs';
+import { createTenantBusinessApi } from './tenant-business-api.mjs';
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 try {
@@ -47,6 +54,7 @@ const CLIENT_DEVICES_FILE = path.join(DATA_DIR, 'client-devices.json');
 const PORT = Number(process.env.PHARMACY_PORT || process.env.PORT || 4174);
 const HOST = process.env.PHARMACY_HOST || '0.0.0.0';
 const TIMEZONE = process.env.PHARMACY_TIMEZONE || 'Africa/Kampala';
+const TENANT_SAAS_MODE = process.env.PHARMACY_SAAS_MODE === '1';
 const BACKUP_KEEP = Math.max(3, Number(process.env.PHARMACY_BACKUP_KEEP || 30));
 const SESSION_IDLE_DAYS = Math.max(1, Number(process.env.PHARMACY_SESSION_DAYS || 30));
 const securityMonitor = createSecurityMonitor({
@@ -56,6 +64,23 @@ const securityMonitor = createSecurityMonitor({
     ? fs.readFileSync(path.join(ROOT, 'VERSION.txt'), 'utf8').split(/\r?\n/)[0].trim()
     : 'unknown',
 });
+let platformPool = null;
+if (process.env.DATABASE_URL) {
+  try {
+    const { Pool } = await import('pg');
+    platformPool = new Pool({ connectionString: process.env.DATABASE_URL, max: 5, idleTimeoutMillis: 30_000 });
+    platformPool.on('error', (error) => console.error('Platform PostgreSQL pool error:', error.message));
+  } catch (error) {
+    console.error('Platform PostgreSQL is configured but the pg driver could not be loaded:', error.message);
+  }
+}
+const platformControl = createPlatformControl({
+  pool: platformPool,
+  bootstrapSecret: process.env.PLATFORM_ADMIN_BOOTSTRAP_SECRET || '',
+});
+const tenantAuth = createTenantAuth({ pool: platformPool });
+const tenantBusinessStore = platformPool ? createTenantBusinessStore(platformPool) : null;
+const tenantBusinessApi = tenantBusinessStore ? createTenantBusinessApi(tenantBusinessStore) : null;
 
 const now = () => new Date().toISOString();
 const uuid = () => crypto.randomUUID();
@@ -65,7 +90,7 @@ const ref = (prefix) => `${prefix}-${crypto.randomBytes(4).toString('hex').toUpp
 class UserError extends Error {}
 const fail = (message) => { throw new UserError(message); };
 
-const ALL_TABLES = new Set(['settings', 'accounts', 'categories', 'suppliers', 'customers', 'products', 'batches', 'stock_ledger', 'sales', 'sale_items', 'sale_payments', 'purchases', 'purchase_items', 'purchase_import_drafts', 'expenses', 'journal_entries', 'financing_parties', 'financing_movements', 'audit_log', 'stocktakes', 'stocktake_items', 'profiles', 'local_users', 'day_closures', 'customer_payments', 'supplier_payments', 'report_templates', 'till_devices', 'glovo_orders', 'proformas']);
+const ALL_TABLES = new Set(BUSINESS_RECORD_TYPES);
 const PAYMENT_METHODS = ['cash', 'mobile_money', 'bank', 'card'];
 
 /* ------------------------------------------------------------------ storage */
@@ -3568,6 +3593,57 @@ const server = http.createServer(async (req, res) => {
   // may have run while waiting). Everything after it is synchronous.
   const readBody = async (...a) => { const b = await readRequestBody(...a); S = active; return b; };
   try {
+    if (TENANT_SAAS_MODE && route.startsWith('/api/tenant-business/')) {
+      let tenantIdentity;
+      try {
+        tenantIdentity = await resolveTenantRequestIdentity(platformPool, req.headers);
+      } catch (error) {
+        const result = tenantRequestError(error);
+        return json(req, res, result.status, result.body);
+      }
+      if (route === '/api/tenant-business/status' && req.method === 'GET') {
+        return json(req, res, 200, {
+          ok: true,
+          tenant: {
+            id: tenantIdentity.tenantId,
+            slug: tenantIdentity.tenantSlug,
+            name: tenantIdentity.tenantName,
+          },
+          owner: {
+            email: tenantIdentity.ownerEmail,
+            name: tenantIdentity.ownerName,
+          },
+          migration: { businessWorkflowsReady: false },
+        });
+      }
+      if (route === '/api/tenant-business/query' && req.method === 'POST') {
+        if (!tenantBusinessApi) {
+          return json(req, res, 503, { error: 'Tenant business PostgreSQL storage is not configured.', code: 'tenant_storage_unconfigured' });
+        }
+        const body = await readRequestBody(req, 2);
+        try {
+          const data = await tenantBusinessApi.handleQuery({
+            tenantId: tenantIdentity.tenantId,
+            userId: tenantIdentity.membershipId,
+          }, body);
+          return json(req, res, 200, { data, error: null });
+        } catch (error) {
+          if (error?.status) return json(req, res, error.status, { data: null, error: { message: error.message, code: error.code } });
+          throw error;
+        }
+      }
+      return json(req, res, 503, {
+        error: 'Tenant business workflows are still being migrated to PostgreSQL.',
+        code: 'tenant_business_migration_incomplete',
+        tenantId: tenantIdentity.tenantId,
+      });
+    }
+    if (shouldBlockLegacyRequest(route, TENANT_SAAS_MODE)) {
+      return json(req, res, 503, {
+        error: 'Pharmacy workflows are unavailable until the tenant-scoped data migration is complete.',
+        code: 'tenant_saas_migration_incomplete',
+      });
+    }
     const glovoWebhook = /^\/glovo\/orders\/(dispatched|picked_up|cancelled)$/.exec(route);
     if (glovoWebhook) {
       if (req.method !== 'POST') return json(req, res, 405, { error: 'POST required.' });
@@ -3596,7 +3672,26 @@ const server = http.createServer(async (req, res) => {
       return json(req, res, 200, { ok: true });
     }
     if (route.startsWith('/api/')) {
-      if (route === '/api/health' && req.method === 'GET') return json(req, res, 200, { ok: true, storage: 'central-local-json', host: HOST, port: PORT, revision: RETAIL.revision, version: updater.currentVersion() });
+      if (route === '/api/health' && req.method === 'GET') {
+        if (TENANT_SAAS_MODE) {
+          return json(req, res, 503, {
+            ok: false, ready: false, storage: 'tenant-saas-migration-incomplete',
+            error: 'The tenant-scoped pharmacy data plane is not ready.',
+            host: HOST, port: PORT, version: updater.currentVersion(),
+          });
+        }
+        return json(req, res, 200, { ok: true, storage: 'central-local-json', host: HOST, port: PORT, revision: RETAIL.revision, version: updater.currentVersion() });
+      }
+      if (route.startsWith('/api/tenant-auth/')) {
+        const body = req.method === 'GET' ? {} : await readRequestBody(req, 2);
+        const result = await tenantAuth.handle({ method: req.method, route, headers: req.headers, body });
+        return json(req, res, result.status, result.body);
+      }
+      if (route.startsWith('/api/platform/')) {
+        const body = req.method === 'GET' ? {} : await readRequestBody(req, 2);
+        const result = await platformControl.handle({ method: req.method, route, headers: req.headers, body });
+        return json(req, res, result.status, result.body);
+      }
       if (route === '/api/auth/tab-close' && req.method === 'POST') {
         const body = await readBody(req);
         const closed = closeAuthTab(body || {});

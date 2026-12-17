@@ -1,0 +1,311 @@
+import crypto from 'node:crypto';
+
+const SESSION_TTL_MS = 12 * 60 * 60 * 1000;
+const hashToken = (token) => crypto.createHash('sha256').update(String(token)).digest('hex');
+const safeEqual = (left, right) => {
+  const a = Buffer.from(String(left || ''));
+  const b = Buffer.from(String(right || ''));
+  return a.length === b.length && crypto.timingSafeEqual(a, b);
+};
+const passwordHash = (password, salt = crypto.randomBytes(16).toString('hex')) => ({
+  salt,
+  hash: crypto.scryptSync(password, salt, 64).toString('hex'),
+});
+const passwordMatches = (password, salt, expected) => {
+  if (!salt || !expected || typeof password !== 'string') return false;
+  return safeEqual(passwordHash(password, salt).hash, expected);
+};
+const normalizeEmail = (email) => String(email || '').trim().toLowerCase();
+const validEmail = (email) => /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email) && email.length <= 254;
+const validSlug = (slug) => /^[a-z0-9](?:[a-z0-9-]{0,48}[a-z0-9])$/.test(slug);
+
+function apiError(status, message) {
+  return { status, body: { error: message } };
+}
+
+export function createTenantScope({ findMembership }) {
+  return async function resolveTenantContext({ principal, requestedTenantId }) {
+    if (!principal?.id || typeof findMembership !== 'function') throw new Error('Authenticated tenant membership is required.');
+    const membership = await findMembership(principal.id, requestedTenantId || null);
+    if (!membership || membership.user_id !== principal.id
+      || (requestedTenantId && membership.tenant_id !== requestedTenantId)
+      || membership.status !== 'active' || membership.tenant_status !== 'active') {
+      throw new Error('No active tenant membership is available.');
+    }
+    return Object.freeze({ tenantId: membership.tenant_id, userId: principal.id, role: membership.role });
+  };
+}
+
+export async function withTenantTransaction(pool, context, operation) {
+  if (!context?.tenantId || !context?.userId || typeof operation !== 'function') {
+    throw new Error('Tenant context is required.');
+  }
+  const client = await pool.connect();
+  try {
+    await client.query('BEGIN');
+    await client.query("SELECT set_config('app.tenant_id', $1, true)", [context.tenantId]);
+    const result = await operation(client);
+    await client.query('COMMIT');
+    return result;
+  } catch (error) {
+    await client.query('ROLLBACK').catch(() => undefined);
+    throw error;
+  } finally {
+    client.release();
+  }
+}
+
+export function createPlatformControl({ pool, bootstrapSecret }) {
+  const readAdmin = async (headers) => {
+    const token = String(headers.authorization || '').replace(/^Bearer\s+/i, '');
+    if (!token) return null;
+    const result = await pool.query(
+      `SELECT a.id, a.email
+       FROM platform_admin_sessions s
+       JOIN platform_admins a ON a.id = s.admin_id
+       WHERE s.token_hash = $1 AND s.expires_at > now() AND a.active = true`,
+      [hashToken(token)],
+    );
+    return result.rows[0] || null;
+  };
+
+  const audit = (client, adminId, action, tenantId = null, details = {}) => client.query(
+    `INSERT INTO platform_activity (admin_id, tenant_id, action, details)
+     VALUES ($1, $2, $3, $4::jsonb)`,
+    [adminId, tenantId, action, JSON.stringify(details)],
+  );
+  const transaction = async (operation) => {
+    const client = await pool.connect();
+    try {
+      await client.query('BEGIN');
+      const result = await operation(client);
+      await client.query('COMMIT');
+      return result;
+    } catch (error) {
+      await client.query('ROLLBACK').catch(() => undefined);
+      throw error;
+    } finally { client.release(); }
+  };
+
+  const issueSession = async (adminId) => {
+    const token = crypto.randomBytes(32).toString('base64url');
+    await pool.query(
+      `INSERT INTO platform_admin_sessions (token_hash, admin_id, expires_at)
+       VALUES ($1, $2, now() + ($3 * interval '1 millisecond'))`,
+      [hashToken(token), adminId, SESSION_TTL_MS],
+    );
+    return token;
+  };
+
+  async function handle({ method, route, headers, body }) {
+    if (!pool) return apiError(503, 'The platform control plane is not configured. Set DATABASE_URL and run the documented PostgreSQL migration.');
+    try {
+      if (route === '/api/platform/setup-status' && method === 'GET') {
+        const result = await pool.query('SELECT EXISTS (SELECT 1 FROM platform_admins) AS complete');
+        return { status: 200, body: { setupComplete: result.rows[0].complete === true, bootstrapConfigured: bootstrapSecret.length >= 32 } };
+      }
+      if (route === '/api/platform/bootstrap' && method === 'POST') {
+        const secret = String(body.bootstrapSecret || '');
+        const email = normalizeEmail(body.email);
+        const password = String(body.password || '');
+        if (!bootstrapSecret || bootstrapSecret.length < 32) return apiError(503, 'Platform bootstrap is not configured with a sufficiently strong one-time secret.');
+        if (!safeEqual(secret, bootstrapSecret)) return apiError(401, 'Invalid one-time bootstrap secret.');
+        if (!validEmail(email) || password.length < 12 || password.length > 1024) return apiError(400, 'Enter a valid email and a password of 12 to 1024 characters.');
+        const client = await pool.connect();
+        let admin;
+        try {
+          await client.query('BEGIN');
+          await client.query('SELECT pg_advisory_xact_lock(73510421)');
+          const existing = await client.query('SELECT id FROM platform_admins LIMIT 1');
+          if (existing.rowCount) {
+            await client.query('ROLLBACK');
+            return apiError(409, 'Platform admin setup has already been completed.');
+          }
+          const credential = passwordHash(password);
+          const inserted = await client.query(
+            `INSERT INTO platform_admins (email, password_salt, password_hash)
+             VALUES ($1, $2, $3) RETURNING id, email`,
+            [email, credential.salt, credential.hash],
+          );
+          admin = inserted.rows[0];
+          await client.query('COMMIT');
+        } catch (error) {
+          await client.query('ROLLBACK').catch(() => undefined);
+          throw error;
+        } finally { client.release(); }
+        return { status: 201, body: { admin, token: await issueSession(admin.id) } };
+      }
+
+      if (route === '/api/platform/login' && method === 'POST') {
+        const email = normalizeEmail(body.email);
+        const subjectHash = hashToken(email);
+        await pool.query('DELETE FROM platform_auth_attempts WHERE attempted_at < now() - interval \'1 day\'');
+        const attempts = await pool.query(
+          `SELECT count(*)::int AS attempts FROM platform_auth_attempts
+           WHERE subject_hash = $1 AND attempted_at > now() - interval '15 minutes'`,
+          [subjectHash],
+        );
+        if (attempts.rows[0].attempts >= 10) return apiError(429, 'Too many sign-in attempts. Try again later.');
+        const result = await pool.query(
+          'SELECT id, email, password_salt, password_hash, active FROM platform_admins WHERE email = $1',
+          [email],
+        );
+        const admin = result.rows[0];
+        const password = String(body.password || '');
+        if (!admin || admin.active !== true || password.length > 1024 || !passwordMatches(password, admin.password_salt, admin.password_hash)) {
+          await pool.query('INSERT INTO platform_auth_attempts (subject_hash) VALUES ($1)', [subjectHash]);
+          return apiError(401, 'Email or password is incorrect.');
+        }
+        await pool.query('DELETE FROM platform_auth_attempts WHERE subject_hash = $1', [subjectHash]);
+        return { status: 200, body: { admin: { id: admin.id, email: admin.email }, token: await issueSession(admin.id) } };
+      }
+
+      const admin = await readAdmin(headers);
+      if (route === '/api/platform/session' && method === 'GET') {
+        return admin ? { status: 200, body: { admin } } : apiError(401, 'Platform sign-in is required.');
+      }
+      if (!admin) return apiError(401, 'Platform sign-in is required.');
+
+      if (route === '/api/platform/logout' && method === 'POST') {
+        const token = String(headers.authorization || '').replace(/^Bearer\s+/i, '');
+        await pool.query('DELETE FROM platform_admin_sessions WHERE token_hash = $1', [hashToken(token)]);
+        return { status: 200, body: { ok: true } };
+      }
+
+      if (route === '/api/platform/overview' && method === 'GET') {
+        const [tenants, activity, owners] = await Promise.all([
+          pool.query(`SELECT count(*)::int AS total,
+                      count(*) FILTER (WHERE status = 'active')::int AS active,
+                      count(*) FILTER (WHERE status = 'suspended')::int AS suspended
+                      FROM pharmacy_tenants`),
+          pool.query(`SELECT id, action, tenant_id, details, created_at
+                      FROM platform_activity ORDER BY created_at DESC LIMIT 20`),
+          pool.query(`SELECT count(*) FILTER (WHERE status = 'invited')::int AS invited,
+                      count(*) FILTER (WHERE status = 'active')::int AS active
+                      FROM tenant_memberships WHERE role = 'owner'`),
+        ]);
+        return { status: 200, body: { tenants: tenants.rows[0], owners: owners.rows[0], activity: activity.rows, usage: { tracked: false } } };
+      }
+
+      if (route === '/api/platform/tenants' && method === 'GET') {
+        const tenants = await pool.query(
+          `SELECT t.id, t.slug, t.name, t.status, t.plan_code, t.subscription_status,
+                  t.created_at, t.updated_at,
+                  (SELECT m.email FROM tenant_memberships m WHERE m.tenant_id = t.id AND m.role = 'owner' LIMIT 1) AS owner_email,
+                  (SELECT m.status FROM tenant_memberships m WHERE m.tenant_id = t.id AND m.role = 'owner' LIMIT 1) AS owner_status
+           FROM pharmacy_tenants t ORDER BY t.created_at DESC`,
+        );
+        return { status: 200, body: { tenants: tenants.rows } };
+      }
+
+      if (route === '/api/platform/tenants' && method === 'POST') {
+        const name = String(body.name || '').trim().slice(0, 120);
+        const slug = String(body.slug || '').trim().toLowerCase();
+        if (name.length < 2 || !validSlug(slug)) return apiError(400, 'Enter a tenant name and a valid URL-safe slug.');
+        const created = await transaction(async (client) => {
+          const result = await client.query(
+            `INSERT INTO pharmacy_tenants (name, slug, status, plan_code, subscription_status)
+             VALUES ($1, $2, 'provisioning', $3, $4)
+             RETURNING id, slug, name, status, plan_code, subscription_status, created_at, updated_at`,
+            [name, slug, String(body.planCode || 'trial').trim().slice(0, 40), String(body.subscriptionStatus || 'trial').trim().slice(0, 40)],
+          );
+          await audit(client, admin.id, 'tenant_created', result.rows[0].id, { name, slug });
+          return result.rows[0];
+        });
+        return { status: 201, body: { tenant: created } };
+      }
+
+      const tenantRoute = /^\/api\/platform\/tenants\/([0-9a-f-]+)(?:\/(status|owner))?$/.exec(route);
+      if (tenantRoute) {
+        const [, tenantId, action] = tenantRoute;
+        if (method === 'PATCH' && action === 'status') {
+          if (!['active', 'suspended'].includes(body.status)) return apiError(400, 'Status must be active or suspended.');
+          const updated = await transaction(async (client) => {
+            const result = await client.query(
+              `UPDATE pharmacy_tenants SET status = $2, updated_at = now()
+               WHERE id = $1 RETURNING id, slug, name, status, plan_code, subscription_status, created_at, updated_at`,
+              [tenantId, body.status],
+            );
+            if (!result.rowCount) return null;
+            if (body.status === 'suspended') {
+              await client.query(
+                `DELETE FROM tenant_owner_sessions
+                 WHERE membership_id IN (SELECT id FROM tenant_memberships WHERE tenant_id = $1)`,
+                [tenantId],
+              );
+            }
+            await audit(client, admin.id, `tenant_${body.status}`, tenantId);
+            return result.rows[0];
+          });
+          if (!updated) return apiError(404, 'Tenant not found.');
+          return { status: 200, body: { tenant: updated } };
+        }
+        if (method === 'PATCH' && !action) {
+          const planCode = String(body.planCode || '').trim().slice(0, 40);
+          const subscriptionStatus = String(body.subscriptionStatus || '').trim().slice(0, 40);
+          if (!planCode || !subscriptionStatus) return apiError(400, 'Plan and subscription status are required.');
+          const updated = await transaction(async (client) => {
+            const result = await client.query(
+              `UPDATE pharmacy_tenants SET plan_code = $2, subscription_status = $3, updated_at = now()
+               WHERE id = $1 RETURNING id, slug, name, status, plan_code, subscription_status, created_at, updated_at`,
+              [tenantId, planCode, subscriptionStatus],
+            );
+            if (!result.rowCount) return null;
+            await audit(client, admin.id, 'tenant_plan_updated', tenantId, { planCode, subscriptionStatus });
+            return result.rows[0];
+          });
+          if (!updated) return apiError(404, 'Tenant not found.');
+          return { status: 200, body: { tenant: updated } };
+        }
+        if (method === 'POST' && action === 'owner') {
+          const email = normalizeEmail(body.email);
+          const displayName = String(body.displayName || '').trim().slice(0, 120);
+          if (!validEmail(email) || displayName.length < 2) return apiError(400, 'Enter a valid owner email and name.');
+          const inviteToken = crypto.randomBytes(32).toString('base64url');
+          const inviteHash = hashToken(inviteToken);
+          const outcome = await transaction(async (client) => {
+            const tenant = await client.query('SELECT id FROM pharmacy_tenants WHERE id = $1 FOR UPDATE', [tenantId]);
+            if (!tenant.rowCount) return { error: 'Tenant not found.' };
+            const existing = await client.query(
+              `SELECT id, status FROM tenant_memberships
+               WHERE tenant_id = $1 AND role = 'owner' FOR UPDATE`,
+              [tenantId],
+            );
+            if (existing.rows[0]?.status === 'active') return { error: 'This tenant already has an active owner account.', conflict: true };
+            let membership;
+            if (existing.rowCount) {
+              const result = await client.query(
+                `UPDATE tenant_memberships SET email = $2, display_name = $3, status = 'invited',
+                   invite_token_hash = $4, invite_expires_at = now() + interval '7 days'
+                 WHERE id = $1 RETURNING id, tenant_id, email, display_name, role, status, created_at`,
+                [existing.rows[0].id, email, displayName, inviteHash],
+              );
+              membership = result.rows[0];
+            } else {
+              const result = await client.query(
+                `INSERT INTO tenant_memberships (tenant_id, email, display_name, role, status, invite_token_hash, invite_expires_at)
+                 VALUES ($1, $2, $3, 'owner', 'invited', $4, now() + interval '7 days')
+                 RETURNING id, tenant_id, email, display_name, role, status, created_at`,
+                [tenantId, email, displayName, inviteHash],
+              );
+              membership = result.rows[0];
+            }
+            await client.query('DELETE FROM tenant_owner_sessions WHERE membership_id = $1', [membership.id]);
+            await client.query('DELETE FROM tenant_owner_credentials WHERE membership_id = $1', [membership.id]);
+            await audit(client, admin.id, 'owner_invited', tenantId, { email });
+            return { membership };
+          });
+          if (outcome.error) return apiError(outcome.conflict ? 409 : 404, outcome.error);
+          return { status: 201, body: { owner: outcome.membership, inviteToken, expiresInDays: 7, delivery: 'displayed_once' } };
+        }
+      }
+      return apiError(404, 'Platform control route not found.');
+    } catch (error) {
+      if (error?.code === '23505') return apiError(409, 'That tenant slug or account already exists.');
+      console.error('Platform control request failed:', error.message);
+      return apiError(500, 'Platform control request failed.');
+    }
+  }
+
+  return { handle };
+}
