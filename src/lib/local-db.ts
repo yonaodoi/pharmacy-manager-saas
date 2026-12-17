@@ -300,6 +300,7 @@ export async function setupStatus(): Promise<{
   setupComplete: boolean;
   businessDate: string;
   businessTimeZone: string;
+  pharmacyId: string;
   pharmacyName?: string;
   logoDataUrl?: string | null;
 }> {
@@ -309,8 +310,8 @@ export async function localSignUp(email: string, username: string, password: str
   const result = await apiRequest<{ user: { id: string; email: string; username: string }; token: string }>('/api/auth/signup', { email, username, password, fullName }, 'POST');
   writeStorage(SESSION_KEY, result.user.id); writeStorage(TOKEN_KEY, result.token); return result.user;
 }
-export async function localSignIn(username: string, password: string) {
-  const result = await apiRequest<{ user: { id: string; email: string; username: string }; token: string }>('/api/auth/signin', { username, password }, 'POST');
+export async function localSignIn(pharmacyId: string, username: string, password: string) {
+  const result = await apiRequest<{ user: { id: string; email: string; username: string }; token: string }>('/api/auth/signin', { pharmacyId, username, password }, 'POST');
   writeStorage(SESSION_KEY, result.user.id); writeStorage(TOKEN_KEY, result.token); return result.user;
 }
 export async function localGetSession() {

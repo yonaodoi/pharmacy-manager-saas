@@ -119,7 +119,7 @@ for (const legacyFile of [legacyRecoveryCredentialPath, path.join(DATA_DIR, 'acc
 const SHARED_TABLES = new Set(['profiles', 'local_users', 'products', 'batches', 'categories', 'suppliers', 'stock_ledger', 'stocktakes', 'stocktake_items', 'till_devices', 'glovo_orders']);
 const INVENTORY_TABLES = ['categories', 'suppliers', 'products', 'batches', 'stock_ledger', 'stocktakes', 'stocktake_items'];
 /* Settings that belong to the whole system, not to one mode (kept in the Retail settings). */
-const SYSTEM_SETTING_KEYS = ['preferred_lan_ip', 'update_url', 'wholesale_enabled', 'app_name', 'edition', 'backup_time', 'backup_folder', 'session_timeout_minutes', 'hide_owner_account', 'hide_glovo_sales_card', 'report_watermark', 'feedback_sounds'];
+const SYSTEM_SETTING_KEYS = ['preferred_lan_ip', 'update_url', 'wholesale_enabled', 'app_name', 'edition', 'backup_time', 'backup_folder', 'session_timeout_minutes', 'hide_owner_account', 'hide_glovo_sales_card', 'report_watermark', 'feedback_sounds', 'pharmacy_id'];
 function makeStore(name, dir) {
   return { name, dir, dbFile: path.join(dir, 'pharmacy-manager.json'), logFile: path.join(dir, 'pharmacy-manager.log'), backupDir: path.join(dir, 'backups'), tables: new Map(), revision: 0, logFd: null, logLines: 0, lastAutoBackup: null, ready: false };
 }
@@ -673,13 +673,16 @@ const DEFAULT_ACCOUNTS = [
 function ensureSeed() {
   tx(() => {
     if (!byId('settings', 1)) {
-      put('settings', { id: 1, pharmacy_name: 'My Pharmacy', address: null, phone: null, email: null, tin: null, currency: 'UGX', tax_rate: 0, tax_inclusive: false, receipt_footer: 'Thank you for shopping with us. Medicines sold are not returnable.', receipt_width: 80, receipt_font_size: 'medium', receipt_margin_mm: 3, low_stock_threshold: 10, expiry_alert_days: 90, session_timeout_minutes: 15, hide_audit_from_dispenser: true, hide_settings_from_dispenser: true, require_prescription_ref: true, prevent_below_cost_price: false, stock_adjustments_enabled: true, security_notifications_enabled: true, feedback_sounds: false });
+      put('settings', { id: 1, pharmacy_id: createPharmacyId(), pharmacy_name: 'My Pharmacy', address: null, phone: null, email: null, tin: null, currency: 'UGX', tax_rate: 0, tax_inclusive: false, receipt_footer: 'Thank you for shopping with us. Medicines sold are not returnable.', receipt_width: 80, receipt_font_size: 'medium', receipt_margin_mm: 3, low_stock_threshold: 10, expiry_alert_days: 90, session_timeout_minutes: 15, hide_audit_from_dispenser: true, hide_settings_from_dispenser: true, require_prescription_ref: true, prevent_below_cost_price: false, stock_adjustments_enabled: true, security_notifications_enabled: true, feedback_sounds: false });
+    } else if (!/^PH-[0-9A-F]{16}$/i.test(String(byId('settings', 1).pharmacy_id || ''))) {
+      put('settings', { ...byId('settings', 1), pharmacy_id: createPharmacyId() });
     }
     const existing = new Set(rows('accounts').map((a) => a.code));
     const missing = DEFAULT_ACCOUNTS.filter(([code]) => !existing.has(code)).map(([code, name, type]) => ({ code, name, type, opening_balance: 0 }));
     if (missing.length) put('accounts', missing);
   });
 }
+function createPharmacyId() { return `PH-${crypto.randomBytes(8).toString('hex').toUpperCase()}`; }
 const settings = () => byId('settings', 1) || {};
 const retailSettings = () => RETAIL.tables.get('settings')?.get(keyOf('settings', 1))?.data || {};
 const DEFAULT_APP_NAME = 'Pharmacy Manager';
@@ -1371,6 +1374,7 @@ function runQuery(auth, q) {
     };
     const written = [];
     const write = (oldRow, data, kind) => {
+      if (table === 'settings') data = { ...data, pharmacy_id: oldRow?.pharmacy_id || createPharmacyId() };
       if (PHONE_TABLES.has(table) && typeof data.phone === 'string') data = { ...data, phone: formatPhone(data.phone) };
       if (table === 'products') {
         const restrictionFields = ['restrict_small_unit_sales', 'restrict_to_small_unit_sales'];
@@ -3709,6 +3713,7 @@ const server = http.createServer(async (req, res) => {
         const cfg = settings();
         return json(req, res, 200, {
           setupComplete: hasExistingUsers(),
+          pharmacyId: cfg.pharmacy_id,
           businessDate: today(),
           businessTimeZone: TIMEZONE,
           appName: appName(),
@@ -3734,10 +3739,14 @@ const server = http.createServer(async (req, res) => {
       }
       if (route === '/api/auth/signin' && req.method === 'POST') {
         const body = await readBody(req);
+        const pharmacyId = String(body.pharmacyId || '').trim().toUpperCase();
         const username = String(body.username || '').trim().toLowerCase();
         checkLockout(username);
         const user = rows('local_users').find((u) => String(u.username || '').toLowerCase() === username);
-        if (!user || !passwordMatches(user, body.password || '')) { noteFailedLogin(username); fail('Username or password is incorrect.'); }
+        if (pharmacyId !== String(settings().pharmacy_id || '').toUpperCase() || !user || !passwordMatches(user, body.password || '')) {
+          noteFailedLogin(username);
+          fail('Pharmacy ID, username or password is incorrect.');
+        }
         failedLogins.delete(username);
         if (!profileFor(user.id)) fail('This staff account is inactive. Contact your administrator.');
         return json(req, res, 200, { user: { id: user.id, email: user.email, username: user.username }, token: createToken(user.id, deviceId, req.headers['x-pharmacy-tab-id']) });

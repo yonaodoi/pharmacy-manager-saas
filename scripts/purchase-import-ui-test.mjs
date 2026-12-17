@@ -145,6 +145,7 @@ async function main() {
     password: 'ui-test-password',
     fullName: 'UI Test Owner',
   });
+  const pharmacyId = (await api(apiBase, '/api/auth/status')).pharmacyId;
   assert.ok(login.token && login.user?.id, 'temporary UI test owner was created');
   const authHeaders = {
     'X-Pharmacy-User-ID': login.user.id,
@@ -217,6 +218,7 @@ async function main() {
   });
   const toneFrequencies = () => page.evaluate(() => window.__pmToneFrequencies);
   await page.goto(uiBase);
+  await page.getByPlaceholder('PH-XXXXXXXXXXXXXXXX').fill(pharmacyId);
   await page.getByPlaceholder('3-30 letters, numbers, . _ -').fill('ui-test-owner');
   await page.getByPlaceholder('Enter your account password').fill('ui-test-password');
   await page.getByRole('button', { name: 'Sign in' }).click();
@@ -900,7 +902,7 @@ async function main() {
       },
     },
   }, authHeaders);
-  const limitedLogin = await api(apiBase, '/api/auth/signin', { username: 'ui-limited-admin', password: 'ui-limited-password' });
+  const limitedLogin = await api(apiBase, '/api/auth/signin', { pharmacyId, username: 'ui-limited-admin', password: 'ui-limited-password' });
   const limitedHeaders = {
     'X-Pharmacy-User-ID': limitedLogin.user.id,
     'X-Pharmacy-Session': limitedLogin.token,

@@ -31,7 +31,7 @@ interface AuthContextValue {
   /** Is the main administrator and may open Main Admin. */
   hasMainAdmin: boolean;
   signUp: (email: string, username: string, password: string, fullName: string) => Promise<{ error: string | null }>;
-  signIn: (username: string, password: string) => Promise<{ error: string | null }>;
+  signIn: (pharmacyId: string, username: string, password: string) => Promise<{ error: string | null }>;
   signOut: () => Promise<void>;
   refreshProfile: () => Promise<void>;
   refreshSettings: () => Promise<void>;
@@ -150,8 +150,8 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     try { await afterLogin(await localSignUp(email, username, password, fullName)); return { error: null }; }
     catch (error) { return { error: error instanceof Error ? error.message : String(error) }; }
   };
-  const signIn = async (username: string, password: string) => {
-    try { await afterLogin(await localSignIn(username, password)); return { error: null }; }
+  const signIn = async (pharmacyId: string, username: string, password: string) => {
+    try { await afterLogin(await localSignIn(pharmacyId, username, password)); return { error: null }; }
     catch (error) { return { error: error instanceof Error ? error.message : String(error) }; }
   };
   const signOut = async () => { localSignOut(); setProfile(null); setSession(null); };

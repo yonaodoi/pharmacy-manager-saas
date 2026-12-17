@@ -155,6 +155,7 @@ export const OWNER_AREAS: { key: OwnerArea; label: string; description: string }
 
 export interface Settings {
   id: number;
+  pharmacy_id?: string;
   pharmacy_name: string;
   address: string | null;
   phone: string | null;

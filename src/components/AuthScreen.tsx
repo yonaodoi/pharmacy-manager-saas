@@ -15,6 +15,7 @@ export function AuthScreen() {
   const { signIn, signUp } = useAuth();
   const appName = useAppName();
   const [pharmacyName, setPharmacyName] = useState('');
+  const [pharmacyId, setPharmacyId] = useState('');
   const [logoDataUrl, setLogoDataUrl] = useState<string | null>(null);
   const [mode, setMode] = useState<AuthMode>(null);
   const [email, setEmail] = useState('');
@@ -32,6 +33,7 @@ export function AuthScreen() {
   useEffect(() => {
     setupStatus().then((status) => {
       setMode(status.setupComplete ? 'signin' : 'signup');
+      setPharmacyId(status.pharmacyId || '');
       setPharmacyName(status.pharmacyName || '');
       setLogoDataUrl(status.logoDataUrl || null);
     }).catch(() => setMode('signin'));
@@ -54,7 +56,7 @@ export function AuthScreen() {
     setBusy(true);
     try {
       if (mode === 'signin') {
-        const result = await signIn(username.trim(), password);
+        const result = await signIn(pharmacyId.trim(), username.trim(), password);
         if (result.error) setError(result.error);
       } else if (mode === 'signup') {
         const result = await signUp(email.trim(), username.trim(), password, fullName.trim() || 'Pharmacy Owner');
@@ -70,7 +72,7 @@ export function AuthScreen() {
   const field = 'w-full px-3 py-2.5 rounded-lg border border-slate-300 bg-white outline-none transition focus:border-brand-500 focus:ring-2 focus:ring-brand-100';
   const title = mode === 'signin' ? 'Sign in to your pharmacy' : 'Set up your pharmacy';
   const description = mode === 'signin'
-    ? 'Sign in with your username and password. Email is used only when creating an account.'
+    ? 'Sign in with your pharmacy ID, username, and password.'
     : 'Create the main administrator only on a fresh data store with no existing users. Restoring pharmacy data keeps its existing accounts.';
 
   return (
@@ -109,6 +111,9 @@ export function AuthScreen() {
                   <p className="mt-2 text-sm leading-6 text-slate-500">{description}</p>
                 </div>
                 <form onSubmit={submit} className="space-y-4">
+                  {mode === 'signin' && (
+                    <div><label className="mb-1.5 block text-sm font-medium text-slate-700">Pharmacy ID</label><input type="text" autoComplete="organization" value={pharmacyId} onChange={(event) => setPharmacyId(event.target.value.toUpperCase())} required pattern="PH-[0-9A-Fa-f]{16}" className={`${field} font-mono uppercase`} placeholder="PH-XXXXXXXXXXXXXXXX" /><p className="mt-1 text-xs text-slate-500">Ask your pharmacy manager for this ID.</p></div>
+                  )}
                   {mode === 'signup' && (
                     <div>
                       <label className="mb-1.5 block text-sm font-medium text-slate-700">Email address</label>

@@ -504,6 +504,7 @@ function BusinessSettings() {
       <CollapsibleSection id="settings-business-pharmacy-details" title="Pharmacy details" subtitle="On receipts and reports">
         <div className="p-4 grid grid-cols-2 gap-3">
           <Input label="Pharmacy / facility name" required className="col-span-2" value={s.pharmacy_name || ''} onChange={(e) => set({ pharmacy_name: e.target.value })} />
+          <div className="col-span-2 rounded-lg border border-slate-200 bg-slate-50 px-3 py-2"><span className="block text-sm font-medium text-slate-700">Pharmacy ID</span><code className="mt-1 block font-mono text-sm text-slate-900">{s.pharmacy_id || 'Unavailable'}</code><p className="mt-1 text-xs text-slate-500">Share this ID with staff so they can sign in to this pharmacy.</p></div>
           <div className="col-span-2 rounded-lg border border-slate-200 bg-slate-50 px-3 py-2 text-sm"><span className="font-medium text-slate-700">System name</span><span className="ml-2 text-slate-600">Pharmacy Manager</span><p className="mt-1 text-xs text-slate-500">The product name is fixed and cannot be changed.</p></div>
           <Input label="Address / location" className="col-span-2" value={s.address || ''} onChange={(e) => set({ address: e.target.value })} placeholder="e.g. Plot 4, Kampala Road, Kampala" />
           <PhoneInput label="Phone" value={s.phone || ''} onChange={(v) => set({ phone: v })} hint="Two numbers: use /" />

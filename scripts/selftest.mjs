@@ -74,6 +74,7 @@ const TEST_DEVICE_ID = 'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa';
 const TEST_TAB_ID = 'bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb';
 let server; let passed = 0; let failed = 0;
 let durablePurchaseImportDraftId = '';
+let selftestPharmacyId = '';
 
 // A stand-in for the Tailscale command-line tool (not on Windows, where the real one is used read-only).
 const FAKE_TS = process.platform === 'win32' ? null : path.join(DATA, 'fake-tailscale');
@@ -88,6 +89,13 @@ async function waitReady() { for (let i = 0; i < 60; i++) { try { const r = awai
 async function stop(signal = 'SIGTERM') { if (!server) return; const s = server; server = null; await new Promise((r) => { s.on('exit', r); s.kill(signal); }); }
 
 async function call(p, body, h = {}) {
+  if (p === '/api/auth/signin' && body && typeof body === 'object' && !('pharmacyId' in body)) {
+    if (!selftestPharmacyId) {
+      const status = await fetch(`${BASE}/api/auth/status`);
+      selftestPharmacyId = (await status.json()).pharmacyId;
+    }
+    body = { ...body, pharmacyId: selftestPharmacyId };
+  }
   const res = await fetch(BASE + p, { method: body === undefined ? 'GET' : 'POST', headers: { 'Content-Type': 'application/json', 'X-Pharmacy-Device-ID': TEST_DEVICE_ID, 'X-Pharmacy-Tab-ID': TEST_TAB_ID, ...h }, body: body === undefined ? undefined : JSON.stringify(body) });
   return { status: res.status, mode: res.headers.get('x-pharmacy-mode-used'), body: await res.json().catch(() => ({})) };
 }
@@ -1147,7 +1155,7 @@ async function main() {
   check('unmatched purchase products return to the import modal, refresh matching, and preserve the original file and row drafts', purchasesSource.includes("import { ProductModal } from '@/components/Products'") && purchasesSource.includes('refreshAfterProductAdded') && productsSource.includes('export function ProductModal') && productsSource.includes('initialName =') && purchasesSource.includes('validateImportRecords(importDrafts, refreshed)') && purchasesSource.includes('setImportFile(file)') && purchasesSource.includes('setImportFile(null)') && purchasesSource.includes('setImportTab(\'matched\')'));
   check('product and supplier imports preserve incomplete document rows and expose Close on preview and correction', productsSource.includes('Complete product row') && productsSource.includes('Save row') && suppliersSource.includes('Complete supplier row') && suppliersSource.includes('Save row') && productsSource.includes('parsed.some((row) => !!rowIssue(row))') && suppliersSource.includes('parsed.some((row) => !!rowIssue(row))') && productsSource.includes('onClose={onClose}') && suppliersSource.includes('onClose={onClose}') && productsSource.includes('onClick={onClose}>Close</Button>') && suppliersSource.includes('onClick={onClose}>Close</Button>') && !productsSource.includes('onClose={() => {}}') && !suppliersSource.includes('onClose={() => {}}'));
   check('bulk document extraction reads Word tables and text-positioned PDF columns for non-template records', bulkImportSource.includes('mammoth.convertToHtml') && bulkImportSource.includes('parseHtmlTablesAs') && bulkImportSource.includes('parsePositionedPdfTableAs') && bulkImportSource.includes('Save this legacy Word document as .docx'));
-  check('sign-in uses username and password while email is limited to account creation', authScreenSource.includes('signIn(username.trim(), password)') && authScreenSource.includes("mode === 'signup' && (") && authScreenSource.includes('Email address') && !authScreenSource.includes('recover-username') && !authScreenSource.includes('mail-setup'));
+  check('sign-in uses pharmacy ID, username and password while email is limited to account creation', authScreenSource.includes('signIn(pharmacyId.trim(), username.trim(), password)') && authScreenSource.includes("mode === 'signup' && (") && authScreenSource.includes('Email address') && !authScreenSource.includes('recover-username') && !authScreenSource.includes('mail-setup'));
   check('product document import flags incomplete pricing and unit conversions for row-wise correction', productsSource.includes('Base units per purchase unit') && productsSource.includes('Base units per selling unit') && productsSource.includes('Enter a valid purchase price') && productsSource.includes('Complete product row'));
   check('accounting statement cards expand to the available report width', accountingUiSource.includes('flex w-full min-w-0 flex-col gap-4') && accountingUiSource.includes('pm-table w-full'));
   check('accounting presents four separate workbook-linked statements with the shared report table', ['Profit and Loss', 'Cash Flows', 'Statement of Equity', 'Financial Position'].every((label) => accountingUiSource.includes(`label: '${label}'`)) && accountingUiSource.includes('<StatementLinesTable rows={plRows} />') && accountingUiSource.includes('<StatementLinesTable rows={cashFlowRows} />') && accountingUiSource.includes('<StatementLinesTable rows={equityRows} />') && accountingUiSource.includes('<StatementLinesTable rows={bsRows} />'));
@@ -1339,7 +1347,11 @@ async function main() {
   check('security monitoring endpoints require sign-in', (await call('/api/security/status')).status === 401);
   check('API requests without a stable browser identity are rejected', (await call('/api/auth/status', undefined, { 'X-Pharmacy-Device-ID': '' })).status === 400);
   check('second setup is refused', (await call('/api/auth/signup', { email: 'x@y.ug', password: 'secret1' })).status === 400);
-  check('username and password sign-in succeeds', !!(await call('/api/auth/signin', { username: 'owner', password: 'owner123' })).body.token);
+  const pharmacyAuthStatus = await call('/api/auth/status');
+  check('pharmacy has a stable unique sign-in ID', /^PH-[0-9A-F]{16}$/.test(pharmacyAuthStatus.body.pharmacyId));
+  selftestPharmacyId = pharmacyAuthStatus.body.pharmacyId;
+  check('pharmacy ID, username and password sign-in succeeds', !!(await call('/api/auth/signin', { username: 'owner', password: 'owner123' })).body.token);
+  check('sign-in rejects a different pharmacy ID', (await call('/api/auth/signin', { pharmacyId: 'PH-FFFFFFFFFFFFFFFF', username: 'owner', password: 'owner123' })).status === 400);
   check('email is no longer accepted as a sign-in identifier', (await call('/api/auth/signin', { email: 'owner@pharmacy.ug', password: 'owner123' })).status === 400);
   check('wrong password refused', (await call('/api/auth/signin', { username: 'owner', password: 'nope' })).status === 400);
   check('data requires sign-in', (await call('/api/query', { table: 'products' })).status === 401);
