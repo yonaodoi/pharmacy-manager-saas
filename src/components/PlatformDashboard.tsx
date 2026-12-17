@@ -126,7 +126,7 @@ export function PlatformDashboard() {
     try {
       const result = await request<{ inviteToken: string }>(`/api/platform/tenants/${inviteTenant.id}/owner`, token, { email: data.get('email'), displayName: data.get('displayName') });
       setNewInvite(result.inviteToken); setInviteTenant(null); setInviteEmail('');
-      setNotice('Invite token is shown once below. Invite redemption and pharmacy sign-in are not yet connected to this control plane.');
+      setNotice('Invite token is shown once below. The owner can redeem it at /tenant; pharmacy business workflows remain disabled until their tenant migration is complete.');
       await load(token);
     } catch (cause) { setError(cause instanceof Error ? cause.message : String(cause)); }
   };

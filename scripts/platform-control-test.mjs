@@ -158,4 +158,7 @@ assert.match(businessMigration, /PRIMARY KEY \(tenant_id, record_type, record_id
 assert.match(businessMigration, /jsonb_typeof\(data\) = 'object'/);
 assert.match(businessMigration, /FORCE ROW LEVEL SECURITY/);
 assert.match(businessMigration, /current_setting\('app\.tenant_id', true\)/);
+const categoryMigration = await readFile(new URL('../migrations/004_tenant_category_uniqueness.sql', import.meta.url), 'utf8');
+assert.match(categoryMigration, /tenant_id,[\s\S]*lower\(regexp_replace/);
+assert.match(categoryMigration, /WHERE record_type = 'categories'/);
 console.log('PASS platform control: tenant membership isolation, scoped tenant-record storage contracts, independent platform auth, and RLS migrations.');

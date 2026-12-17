@@ -3628,6 +3628,9 @@ const server = http.createServer(async (req, res) => {
           }, body);
           return json(req, res, 200, { data, error: null });
         } catch (error) {
+          if (error?.code === '23505') {
+            return json(req, res, 409, { data: null, error: { message: 'A category with this name already exists.', code: 'duplicate_category' } });
+          }
           if (error?.status) return json(req, res, error.status, { data: null, error: { message: error.message, code: error.code } });
           throw error;
         }
