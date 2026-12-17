@@ -4,8 +4,8 @@ import { Building2, CircleAlert, LogOut, ShieldCheck } from 'lucide-react';
 const TOKEN_KEY = 'pharmacy-tenant-owner-session';
 
 type TenantIdentity = {
-  owner: { id: string; email: string; displayName: string; role: 'owner' };
-  tenant: { id: string; slug: string; name: string };
+  owner: { id: string; username: string; email: string; displayName: string; role: 'owner' };
+  tenant: { id: string; pharmacyId: string; slug: string; name: string };
   token: string;
 };
 
@@ -47,6 +47,7 @@ export function TenantLogin() {
     try {
       const result = await request<TenantIdentity>('/api/tenant-auth/redeem', '', {
         inviteToken: data.get('inviteToken'),
+        username: data.get('username'),
         password: data.get('password'),
       });
       sessionStorage.setItem(TOKEN_KEY, result.token);
@@ -62,8 +63,8 @@ export function TenantLogin() {
     setLoading(true); setError('');
     try {
       const result = await request<TenantIdentity>('/api/tenant-auth/signin', '', {
-        tenantSlug: data.get('tenantSlug'),
-        email: data.get('email'),
+        pharmacyId: data.get('pharmacyId'),
+        username: data.get('username'),
         password: data.get('password'),
       });
       sessionStorage.setItem(TOKEN_KEY, result.token);
@@ -112,7 +113,7 @@ export function TenantLogin() {
               <div className="mb-7 flex items-start justify-between gap-4">
                 <div className="flex items-center gap-3">
                   <span className="hidden rounded-xl bg-brand-50 p-3 text-brand-700 sm:inline-flex"><Building2 /></span>
-                  <div><h1 className="text-2xl font-semibold tracking-tight text-slate-950">{identity.tenant.name}</h1><p className="text-sm text-slate-500">{identity.owner.displayName} · {identity.owner.email}</p></div>
+                  <div><h1 className="text-2xl font-semibold tracking-tight text-slate-950">{identity.tenant.name}</h1><p className="text-sm text-slate-500">{identity.owner.displayName} · Pharmacy ID {identity.tenant.pharmacyId} · Username {identity.owner.username}</p></div>
                 </div>
                 <button onClick={() => void signOut()} className="inline-flex shrink-0 items-center gap-2 rounded-lg border border-slate-200 bg-slate-50 px-3 py-2 text-sm font-medium text-slate-700 transition hover:border-brand-200 hover:bg-brand-50"><LogOut size={16} />Sign out</button>
               </div>
@@ -157,7 +158,7 @@ export function TenantLogin() {
             <div className="mb-7">
               <p className="text-xs font-semibold uppercase tracking-[0.18em] text-brand-700">{mode === 'signin' ? 'Welcome back' : 'Getting started'}</p>
               <h1 className="mt-2 text-3xl font-semibold tracking-tight text-slate-950">Pharmacy owner portal</h1>
-              <p className="mt-2 text-sm leading-6 text-slate-500">{mode === 'signin' ? 'Sign in to your pharmacy workspace.' : 'Activate your owner account using the invitation from your platform administrator.'}</p>
+              <p className="mt-2 text-sm leading-6 text-slate-500">{mode === 'signin' ? 'Sign in with your pharmacy ID, username, and password.' : 'Activate your owner account using the invitation from your platform administrator.'}</p>
             </div>
             <div className="mb-5 flex rounded-lg border border-slate-200 bg-slate-50 p-1">
               <button type="button" onClick={() => { setMode('signin'); setError(''); }} className={`flex-1 rounded-md px-3 py-2 text-sm font-medium transition ${mode === 'signin' ? 'bg-white text-brand-800 shadow-sm' : 'text-slate-600 hover:text-slate-900'}`}>Sign in</button>
@@ -167,13 +168,14 @@ export function TenantLogin() {
               {error && <div role="alert" className="flex items-start gap-2 rounded-lg border border-red-200 bg-red-50 px-3 py-2.5 text-sm text-red-700"><CircleAlert size={16} className="mt-0.5 shrink-0" /><span>{error}</span></div>}
               {mode === 'signin' ? (
                 <>
-                  <div><label className="mb-1.5 block text-sm font-medium text-slate-700">Workspace slug</label><input className={fieldClass} name="tenantSlug" autoComplete="organization" required pattern="[a-z0-9](?:[a-z0-9-]{0,48}[a-z0-9])" placeholder="e.g. northside-pharmacy" /></div>
-                  <div><label className="mb-1.5 block text-sm font-medium text-slate-700">Owner email</label><input className={fieldClass} name="email" type="email" autoComplete="username" required placeholder="name@example.com" /></div>
+                  <div><label className="mb-1.5 block text-sm font-medium text-slate-700">Pharmacy ID</label><input className={`${fieldClass} font-mono uppercase`} name="pharmacyId" autoComplete="organization" required pattern="PH-[0-9A-Fa-f]{16}" placeholder="PH-XXXXXXXXXXXXXXXX" /></div>
+                  <div><label className="mb-1.5 block text-sm font-medium text-slate-700">Username</label><input className={fieldClass} name="username" autoComplete="username" required minLength={3} maxLength={30} pattern="[A-Za-z0-9][A-Za-z0-9._-]{2,29}" placeholder="Your pharmacy username" /></div>
                   <div><label className="mb-1.5 block text-sm font-medium text-slate-700">Password</label><input className={fieldClass} name="password" type="password" autoComplete="current-password" minLength={12} required placeholder="Enter your account password" /></div>
                 </>
               ) : (
                 <>
                   <div><label className="mb-1.5 block text-sm font-medium text-slate-700">Single-use invite token</label><input className={`${fieldClass} font-mono`} name="inviteToken" defaultValue={inviteFromUrl} required placeholder="Paste your invitation token" /></div>
+                  <div><label className="mb-1.5 block text-sm font-medium text-slate-700">Choose a username</label><input className={fieldClass} name="username" autoComplete="username" required minLength={3} maxLength={30} pattern="[A-Za-z0-9][A-Za-z0-9._-]{2,29}" placeholder="3–30 letters, numbers, . _ -" /></div>
                   <div><label className="mb-1.5 block text-sm font-medium text-slate-700">Create owner password</label><input className={fieldClass} name="password" type="password" autoComplete="new-password" minLength={12} maxLength={1024} required placeholder="At least 12 characters" /></div>
                 </>
               )}

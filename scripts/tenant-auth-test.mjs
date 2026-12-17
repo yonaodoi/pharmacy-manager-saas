@@ -7,16 +7,19 @@ const hash = (value) => crypto.createHash('sha256').update(value).digest('hex');
 const inviteToken = 'invite-token-'.padEnd(43, 'x');
 const owner = {
   membership_id: 'membership-1',
+  username: null,
   email: 'owner@example.com',
   display_name: 'Pharmacy Owner',
   role: 'owner',
   tenant_id: 'tenant-1',
+  pharmacy_id: 'PH-0123ABCDEF456789',
   slug: 'northside',
   name: 'Northside Pharmacy',
 };
 let inviteHash = hash(inviteToken);
 let membershipStatus = 'invited';
 let tenantStatus = 'active';
+let rejectUsername = true;
 let credentials = null;
 const sessions = new Map();
 const attempts = [];
@@ -54,6 +57,18 @@ const pool = {
           credentials = { salt: params[1], passwordHash: params[2] };
           return { rows: [], rowCount: 1 };
         }
+        if (sql.startsWith('UPDATE tenant_memberships\n         SET username')) {
+          if (rejectUsername) {
+            const error = new Error('duplicate username');
+            error.code = '23505';
+            error.constraint = 'tenant_memberships_tenant_username_uq';
+            throw error;
+          }
+          owner.username = params[1];
+          membershipStatus = 'active';
+          inviteHash = null;
+          return { rows: [], rowCount: 1 };
+        }
         if (sql.startsWith('UPDATE tenant_memberships')) {
           membershipStatus = 'active';
           inviteHash = null;
@@ -69,7 +84,7 @@ const pool = {
           return { rows: [{ attempts: attempts.length }], rowCount: 1 };
         }
         if (sql.includes('FROM tenant_memberships m') && sql.includes('LEFT JOIN tenant_owner_credentials')) {
-          const matching = params[0] === owner.slug && params[1] === owner.email
+          const matching = params[0] === owner.pharmacy_id && params[1] === owner.username
             && membershipStatus === 'active' && tenantStatus === 'active' && credentials;
           return { rows: matching ? [{ ...owner, password_salt: credentials.salt, password_hash: credentials.passwordHash }] : [], rowCount: matching ? 1 : 0 };
         }
@@ -89,14 +104,23 @@ const pool = {
 };
 
 const auth = createTenantAuth({ pool });
+const duplicateUsername = await auth.handle({
+  method: 'POST',
+  route: '/api/tenant-auth/redeem',
+  headers: {},
+  body: { inviteToken, username: 'OwnerOne', password: 'a-secure-owner-password' },
+});
+assert.equal(duplicateUsername.status, 409, 'duplicate usernames within a pharmacy are rejected');
+rejectUsername = false;
 const redeemed = await auth.handle({
   method: 'POST',
   route: '/api/tenant-auth/redeem',
   headers: {},
-  body: { inviteToken, password: 'a-secure-owner-password' },
+  body: { inviteToken, username: 'OwnerOne', password: 'a-secure-owner-password' },
 });
 assert.equal(redeemed.status, 201, 'an active tenant owner can redeem a valid invitation');
 assert.equal(redeemed.body.owner.email, owner.email);
+assert.equal(redeemed.body.owner.username, 'ownerone', 'the owner chooses a normalized username during activation');
 assert.equal(membershipStatus, 'active');
 assert.equal([...sessions.values()][0].membershipId, owner.membership_id);
 assert.ok(calls.some(({ sql }) => sql === 'COMMIT'));
@@ -105,7 +129,7 @@ const repeated = await auth.handle({
   method: 'POST',
   route: '/api/tenant-auth/redeem',
   headers: {},
-  body: { inviteToken, password: 'another-secure-password' },
+  body: { inviteToken, username: 'ownerone', password: 'another-secure-password' },
 });
 assert.equal(repeated.status, 400, 'an invitation cannot be redeemed twice');
 
@@ -117,20 +141,24 @@ const session = await auth.handle({
 });
 assert.equal(session.status, 200);
 assert.equal(session.body.tenant.slug, owner.slug);
+assert.equal(session.body.tenant.pharmacyId, owner.pharmacy_id);
+assert.equal(session.body.owner.username, owner.username);
 
 const signedIn = await auth.handle({
   method: 'POST',
   route: '/api/tenant-auth/signin',
   headers: {},
-  body: { tenantSlug: owner.slug, email: owner.email, password: 'a-secure-owner-password' },
+  body: { pharmacyId: owner.pharmacy_id, username: owner.username, password: 'a-secure-owner-password' },
 });
 assert.equal(signedIn.status, 200, 'the owner can sign in to the named tenant workspace');
+assert.equal(signedIn.body.tenant.pharmacyId, owner.pharmacy_id);
+assert.equal(signedIn.body.owner.username, owner.username);
 
 const wrongPassword = await auth.handle({
   method: 'POST',
   route: '/api/tenant-auth/signin',
   headers: {},
-  body: { tenantSlug: owner.slug, email: owner.email, password: 'a-different-owner-password' },
+  body: { pharmacyId: owner.pharmacy_id, username: owner.username, password: 'a-different-owner-password' },
 });
 assert.equal(wrongPassword.status, 401, 'wrong passwords are rejected');
 assert.equal(attempts.length, 1, 'failed sign-ins are rate-limit tracked');
@@ -150,14 +178,26 @@ const limited = await auth.handle({
   method: 'POST',
   route: '/api/tenant-auth/signin',
   headers: {},
-  body: { tenantSlug: owner.slug, email: owner.email, password: 'a-secure-owner-password' },
+  body: { pharmacyId: owner.pharmacy_id, username: owner.username, password: 'a-secure-owner-password' },
 });
 assert.equal(limited.status, 429, 'excessive password attempts are blocked');
+const invalidUsername = await auth.handle({
+  method: 'POST',
+  route: '/api/tenant-auth/signin',
+  headers: {},
+  body: { pharmacyId: owner.pharmacy_id, username: 'x', password: 'a-secure-owner-password' },
+});
+assert.equal(invalidUsername.status, 400, 'usernames outside the supported format are rejected');
 
 const migration = await readFile(new URL('../migrations/003_tenant_owner_auth.sql', import.meta.url), 'utf8');
 assert.match(migration, /tenant_owner_credentials/);
 assert.match(migration, /tenant_owner_sessions/);
 assert.match(migration, /tenant_auth_attempts/);
+const identifiers = await readFile(new URL('../migrations/005_tenant_login_identifiers.sql', import.meta.url), 'utf8');
+assert.match(identifiers, /pharmacy_tenants_pharmacy_id_uq/);
+assert.match(identifiers, /tenant_memberships_tenant_username_uq/);
+assert.match(identifiers, /SET pharmacy_id =/);
+assert.match(identifiers, /SET username =/);
 assert.ok(calls.every(({ params }) => !params.some((value) => value === inviteToken)),
   'raw invitation tokens are never persisted in SQL parameters');
 

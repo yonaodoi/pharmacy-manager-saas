@@ -189,10 +189,11 @@ export function createPlatformControl({ pool, bootstrapSecret }) {
 
       if (route === '/api/platform/tenants' && method === 'GET') {
         const tenants = await pool.query(
-          `SELECT t.id, t.slug, t.name, t.status, t.plan_code, t.subscription_status,
+          `SELECT t.id, t.pharmacy_id, t.slug, t.name, t.status, t.plan_code, t.subscription_status,
                   t.created_at, t.updated_at,
                   (SELECT m.email FROM tenant_memberships m WHERE m.tenant_id = t.id AND m.role = 'owner' LIMIT 1) AS owner_email,
-                  (SELECT m.status FROM tenant_memberships m WHERE m.tenant_id = t.id AND m.role = 'owner' LIMIT 1) AS owner_status
+                  (SELECT m.status FROM tenant_memberships m WHERE m.tenant_id = t.id AND m.role = 'owner' LIMIT 1) AS owner_status,
+                  (SELECT m.username FROM tenant_memberships m WHERE m.tenant_id = t.id AND m.role = 'owner' LIMIT 1) AS owner_username
            FROM pharmacy_tenants t ORDER BY t.created_at DESC`,
         );
         return { status: 200, body: { tenants: tenants.rows } };
@@ -206,7 +207,7 @@ export function createPlatformControl({ pool, bootstrapSecret }) {
           const result = await client.query(
             `INSERT INTO pharmacy_tenants (name, slug, status, plan_code, subscription_status)
              VALUES ($1, $2, 'provisioning', $3, $4)
-             RETURNING id, slug, name, status, plan_code, subscription_status, created_at, updated_at`,
+             RETURNING id, pharmacy_id, slug, name, status, plan_code, subscription_status, created_at, updated_at`,
             [name, slug, String(body.planCode || 'trial').trim().slice(0, 40), String(body.subscriptionStatus || 'trial').trim().slice(0, 40)],
           );
           await audit(client, admin.id, 'tenant_created', result.rows[0].id, { name, slug });
@@ -223,7 +224,7 @@ export function createPlatformControl({ pool, bootstrapSecret }) {
           const updated = await transaction(async (client) => {
             const result = await client.query(
               `UPDATE pharmacy_tenants SET status = $2, updated_at = now()
-               WHERE id = $1 RETURNING id, slug, name, status, plan_code, subscription_status, created_at, updated_at`,
+               WHERE id = $1 RETURNING id, pharmacy_id, slug, name, status, plan_code, subscription_status, created_at, updated_at`,
               [tenantId, body.status],
             );
             if (!result.rowCount) return null;
@@ -277,7 +278,7 @@ export function createPlatformControl({ pool, bootstrapSecret }) {
               const result = await client.query(
                 `UPDATE tenant_memberships SET email = $2, display_name = $3, status = 'invited',
                    invite_token_hash = $4, invite_expires_at = now() + interval '7 days'
-                 WHERE id = $1 RETURNING id, tenant_id, email, display_name, role, status, created_at`,
+                 WHERE id = $1 RETURNING id, tenant_id, username, email, display_name, role, status, created_at`,
                 [existing.rows[0].id, email, displayName, inviteHash],
               );
               membership = result.rows[0];
@@ -285,7 +286,7 @@ export function createPlatformControl({ pool, bootstrapSecret }) {
               const result = await client.query(
                 `INSERT INTO tenant_memberships (tenant_id, email, display_name, role, status, invite_token_hash, invite_expires_at)
                  VALUES ($1, $2, $3, 'owner', 'invited', $4, now() + interval '7 days')
-                 RETURNING id, tenant_id, email, display_name, role, status, created_at`,
+                 RETURNING id, tenant_id, username, email, display_name, role, status, created_at`,
                 [tenantId, email, displayName, inviteHash],
               );
               membership = result.rows[0];

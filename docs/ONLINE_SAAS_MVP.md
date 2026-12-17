@@ -6,7 +6,8 @@ This work adds a separate **platform control plane**, not a multi-tenant Pharmac
 
 - Separate platform-admin bootstrap, password sign-in, and 12-hour bearer sessions. Bootstrap creates only the first admin, requires a server-side secret of at least 32 characters, and is permanently disabled after that admin exists. Passwords use Node's scrypt; session and invitation tokens are stored as SHA-256 hashes.
 - PostgreSQL metadata for registering tenants, activating/suspending them, tracking descriptive plan/subscription values, recording owner invitations, and listing control activity.
-- Owner invitations are single-use random tokens stored only as hashes, shown once in the dashboard, and expire after seven days. The tenant-auth API can redeem an invite and issue a 12-hour owner session; there is no email delivery or owner-facing sign-in screen yet.
+- Owner invitations are single-use random tokens stored only as hashes, shown once in the dashboard, and expire after seven days. Owners choose a username while redeeming an invite; tenant sign-in uses the generated unique pharmacy ID, username, and password. There is no email delivery.
+- Migration `005_tenant_login_identifiers.sql` backfills unique pharmacy IDs and usernames for existing records. Usernames are unique within each pharmacy.
 - Fail-closed tenant context/transaction helpers and a record-store adapter that accepts only known Pharmacy Manager record types. Tenant identity must come from a server-resolved active membership; an untrusted tenant ID is only a membership selector, never authority.
 - A follow-up migration prepares a tenant-scoped JSONB record envelope that preserves existing record IDs and payloads while workflows are ported. **No pharmacy business API currently reads or writes this table, so owner sessions cannot access pharmacy workflows. There is no PostgreSQL end-to-end validation yet.**
 - A separate dashboard at `/platform`. Its tenant lifecycle actions manage control-plane metadata only. Usage reporting is deliberately marked as untracked. No payment processing is integrated.
@@ -37,10 +38,10 @@ If PostgreSQL is not configured, `/api/platform/*` fails closed with HTTP 503. I
 
 This repository's existing `backend/central-server.mjs` data engine, auth/session handling, offline synchronization, reports, integrations, backups and generic `/api/query`/`/api/rpc` routes still use a single global JSON store. The RLS proof table is not that business database. Do **not** make the current free Render demo a multi-pharmacy production service or create real tenants there.
 
-Before any tenant can sign into Pharmacy Manager:
+Before any tenant can use pharmacy business workflows:
 
 1. Port every business table and operation to PostgreSQL-backed tenant records, preserving tenant-aware uniqueness and referential integrity, tenant-scoped transactions, and enforced RLS. The new record table is not connected to the business API yet.
-2. Integrate owner invite redemption and tenant membership into authentication. Resolve the active tenant from server-side membership and check its active status on every business read, write, export, backup, websocket/sync and background job. Never authorize from a browser-provided tenant ID.
+2. Integrate owner sessions into every business route. Resolve the active tenant from server-side membership and check its active status on every business read, write, export, backup, websocket/sync and background job. Never authorize from a browser-provided tenant ID.
 3. Migrate or retain existing local pharmacy JSON data safely as a distinct, explicitly identified tenant; verify rollback, backup/restore and isolation with cross-tenant integration tests.
 4. Remove or disable all legacy endpoints and offline paths that could bypass tenant context; add operational monitoring, retention, recovery, rate limiting, and deployment secrets.
 5. Run end-to-end tests against a provisioned PostgreSQL service, then select and configure the paid hosting/storage plan and backup policy before production use.
