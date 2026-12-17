@@ -1,0 +1,94 @@
+PHARMACY MANAGER - ONE OFFLINE INSTALLER FOR DESKTOP COMPUTERS
+===============================================================
+
+Use one file for a fresh installation on any supported 64-bit desktop:
+updates\CARRY_ME_ONLY_TO_INSTALL_ANOTHER_COMPUTER.zip
+
+The ZIP is refreshed after each successful in-app update or rollback on Windows
+x64. The ZIP is limited to 230 MiB compressed and is stored in the updates folder.
+It contains the app, its production build, and official Node.js runtimes
+for Windows x64/ARM64, macOS x64/ARM64, and Linux x64/ARM64. The destination
+computer does not need Node.js, npm, internet access, or separate app files.
+The ZIP includes a clean `updates` folder for future updates, but does not copy
+cached update ZIPs or staging files from the source computer. Before transferring
+the ZIP, wait for `CARRY_ME_INSTALLER_REFRESH.log` to report the verified ZIP
+and included version. If refresh fails, the previous verified ZIP is kept but
+may be older than the app now running.
+
+The app automatically removes unused platform runtime copies and old/incomplete
+rollback snapshots as storage approaches 2 GB. It keeps the active runtime,
+newest valid rollback, rollback safety copies, and all pharmacy data; updates
+are not blocked. The live database is not compressed or deleted. If data growth
+alone pushes the folder above 2 GB, the updater warns and continues.
+
+SUPPORTED COMPUTERS
+-------------------
+- 64-bit Windows 10/11 (x64 or ARM64).
+- 64-bit macOS (Intel x64 or Apple silicon ARM64).
+- 64-bit Linux (x64 or ARM64; a distribution compatible with the bundled
+  official Node.js runtime).
+- About 1 GB of free disk space is recommended for extraction, installation,
+  and initial database backups.
+
+FRESH INSTALLATION
+------------------
+1. Copy the single installer ZIP to the pharmacy computer and extract it fully.
+   Do not run it inside the ZIP preview.
+2. Windows: extract the folder to C:\PharmacyManager and double-click
+   INSTALL_PHARMACY.cmd. Approve the one-time Windows Administrator prompt.
+   The database is kept in C:\PharmacyManager\data.
+3. macOS/Linux: extract the ZIP, open Terminal in the extracted folder, and run
+   `sh INSTALL_UNIX.sh`. The app is installed for the current user:
+   macOS: ~/Applications/Pharmacy Manager
+   Linux: ~/.local/share/pharmacy-manager (or $XDG_DATA_HOME/pharmacy-manager)
+   The database is in the installed app's data folder.
+4. Open Pharmacy Manager from the Desktop shortcut, then create the main
+   administrator account.
+
+The installer verifies the bundled runtime and app, creates a per-user
+start-at-login server service, and does not download anything. Windows also
+sets the private-network firewall rule. macOS/Linux may require a local
+firewall rule to allow TCP 4174 from trusted private-network devices. Do not
+open this port to the public internet.
+
+MOVE AN EXISTING PHARMACY (PRESERVE STAFF AND RECORDS)
+------------------------------------------------------
+1. On the old computer, back up in Settings and stop the Pharmacy Manager
+   server so the data folder is not being written.
+2. Copy the entire `data` folder from the old installation to the extracted
+   installer folder on the new computer, next to INSTALL_PHARMACY.cmd or
+   INSTALL_UNIX.sh. Do this before installation; never copy only the main JSON
+   file.
+3. Install using the steps above. The installer carries that `data` folder
+   into the new installation. Do not copy the old `.env` file.
+4. Sign in with the existing administrator account and verify products,
+   batches, sales, purchases, staff, and backups before resuming business.
+
+Alternatively, export a full database backup in Settings and restore it from
+the new installation. A spreadsheet backup does not move staff logins.
+
+NETWORK ACCESS
+--------------
+- Same private Wi-Fi/LAN: other devices open the host address shown under
+  Settings > Network & VPN, using port 4174.
+- Remote access: install and authorize Tailscale separately on the host and
+  each approved device. Tailscale is optional and is not part of this app ZIP.
+- Keep the host computer powered on and awake while other devices need access.
+- Do not configure public internet port forwarding.
+- The database is local to the host; other computers should use a web browser,
+  not install a second independent copy that writes to the same data.
+
+PLATFORM LIMITS AND SAFETY
+--------------------------
+- EFRIS and Glovo credential integrations currently require Windows DPAPI;
+  they are not available on macOS/Linux. Core pharmacy workflows are available.
+- Windows configures its private LAN/Tailscale firewall access automatically.
+  macOS/Linux firewall rules are left to the computer administrator.
+- Keep the whole `data` folder backed up on a separate, protected drive.
+- If an installation folder already exists, the installer stops rather than
+  replacing it or risking the existing database.
+- Build the transferable ZIP on Windows x64 using `npm run make-installer`.
+  Creating the ZIP requires internet to fetch and verify official runtime
+  archives; installing that ZIP on a new computer does not.
+
+Help: Nayotec Solutions  +256 778 453 970 / +256 757 138 745

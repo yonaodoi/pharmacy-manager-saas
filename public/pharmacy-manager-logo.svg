@@ -1,0 +1,18 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1100" height="360" viewBox="0 0 1100 360">
+<defs><linearGradient id="bg" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#8CC63E"/><stop offset=".52" stop-color="#6DA92D"/><stop offset="1" stop-color="#2F6724"/></linearGradient></defs>
+<rect width="1100" height="360" rx="28" fill="#fff"/>
+<g transform="translate(34 24) scale(.61)">
+<rect x="16" y="16" width="480" height="480" rx="112" fill="#F6F9F2"/>
+<path d="M190 56h132a36 36 0 0 1 36 36v62h62a36 36 0 0 1 36 36v132a36 36 0 0 1-36 36h-62v62a36 36 0 0 1-36 36H190a36 36 0 0 1-36-36v-62H92a36 36 0 0 1-36-36V190a36 36 0 0 1 36-36h62V92a36 36 0 0 1 36-36Z" fill="url(#bg)"/>
+<path d="M178 211c-12-23-3-49 18-64 22-16 55-19 80-7 18 9 25 24 35 37 8 10 21 14 31 7 10-8 9-24 0-34-8-10-22-15-34-14" fill="none" stroke="#fff" stroke-width="20" stroke-linecap="round" stroke-linejoin="round"/>
+<path d="M153 229h206l-13 40c-10 30-41 51-90 51s-80-21-90-51Z" fill="#fff"/>
+<path d="M278 305c-4 14-18 20-30 30-13 11-13 26 0 36 10 8 18 16 18 27h-68c6-14 18-22 31-30 15-10 16-24 3-35" fill="none" stroke="#fff" stroke-width="17" stroke-linecap="round" stroke-linejoin="round"/>
+<circle cx="346" cy="144" r="13" fill="#fff"/>
+<path d="M334 333v-41q0-10 10-16l28-17q10-6 10 7v67ZM390 333v-71q0-10 10-16l28-17q10-6 10 7v97Z" fill="#4F8C28"/>
+<path d="M84 351c45 77 181 99 300 56 36-13 60-33 76-58-28 20-61 31-97 37-107 19-211-3-279-35Z" fill="#8CC63E"/>
+</g>
+<text x="390" y="155" font-family="Arial, Helvetica, sans-serif" font-size="82" font-weight="800" fill="#26372A">Pharmacy</text>
+<text x="394" y="237" font-family="Arial, Helvetica, sans-serif" font-size="82" font-weight="800" fill="#6DA92D">Manager</text>
+<path d="M395 268h48M1000 268h48" stroke="#8CC63E" stroke-width="3" stroke-linecap="round"/>
+<text x="720" y="278" text-anchor="middle" font-family="Arial, Helvetica, sans-serif" font-size="17" letter-spacing="3" font-weight="600" fill="#667260">RETAIL PHARMACY MANAGEMENT SYSTEM</text>
+</svg>

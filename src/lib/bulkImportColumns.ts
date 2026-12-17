@@ -1,0 +1,43 @@
+import type { ExportColumn } from '@/lib/exports';
+
+export const BULK_PRODUCT_COLUMNS: ExportColumn[] = [
+  { key: 'name', label: 'Product Name' },
+  { key: 'generic_name', label: 'Generic Name' },
+  { key: 'brand_name', label: 'Brand Name' },
+  { key: 'strength', label: 'Strength' },
+  { key: 'dosage_form', label: 'Dosage Form' },
+  { key: 'base_unit', label: 'Base Unit' },
+  { key: 'sell_unit', label: 'Sell Unit' },
+  { key: 'purchase_unit', label: 'Purchase Unit' },
+  { key: 'purchase_to_base', label: 'Base per Purchase' },
+  { key: 'sell_to_base', label: 'Base per Sell' },
+  { key: 'purchase_price', label: 'Purchase Price' },
+  { key: 'sell_price', label: 'Sell Price' },
+  { key: 'wholesale_price', label: 'Wholesale Price' },
+  { key: 'min_stock', label: 'Min Stock' },
+  { key: 'max_stock', label: 'Max Stock' },
+  { key: 'reorder_qty', label: 'Reorder Qty' },
+  { key: 'barcode', label: 'Barcode' },
+  { key: 'product_code', label: 'Product Code' },
+  { key: 'nda_number', label: 'NDA Number' },
+  { key: 'category', label: 'Category' },
+  { key: 'supplier', label: 'Supplier' },
+  { key: 'prescription', label: 'Prescription (Y/N)' },
+  { key: 'controlled', label: 'Controlled (Y/N)' },
+  { key: 'is_otc', label: 'OTC (Y/N)' },
+  { key: 'status', label: 'Status' },
+  { key: 'location', label: 'Location' },
+  { key: 'item_type', label: 'Item Type' },
+  { key: 'track_expiry', label: 'Track Expiry (Y/N)' },
+];
+
+export const BULK_SUPPLIER_COLUMNS: ExportColumn[] = [
+  { key: 'name', label: 'Supplier Name' },
+  { key: 'contact_person', label: 'Contact Person' },
+  { key: 'phone', label: 'Phone' },
+  { key: 'email', label: 'Email' },
+  { key: 'address', label: 'Address' },
+  { key: 'credit_days', label: 'Credit Days' },
+  { key: 'opening_balance', label: 'Opening Balance (You Owe)' },
+  { key: 'notes', label: 'Notes' },
+];

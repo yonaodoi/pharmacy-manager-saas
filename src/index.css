@@ -1,0 +1,100 @@
+@font-face { font-family: 'Inter'; font-style: normal; font-weight: 400; font-display: swap; src: url('/fonts/Inter-Regular.woff') format('woff'); }
+@font-face { font-family: 'Inter'; font-style: normal; font-weight: 500; font-display: swap; src: url('/fonts/Inter-Medium.woff') format('woff'); }
+@font-face { font-family: 'Inter'; font-style: normal; font-weight: 600; font-display: swap; src: url('/fonts/Inter-SemiBold.woff') format('woff'); }
+@font-face { font-family: 'Inter'; font-style: normal; font-weight: 700; font-display: swap; src: url('/fonts/Inter-Bold.woff') format('woff'); }
+
+@tailwind base;
+@tailwind components;
+@tailwind utilities;
+
+:root {
+  color-scheme: light;
+  --pm-font-size: 14px;
+  --pm-font-family: Inter, "Segoe UI", system-ui, -apple-system, sans-serif;
+  --pm-bg: #f5f7f4;
+  --pm-ink: #1c2420;
+  --pm-sidebar: #15291b;
+  --pm-sidebar-ink: rgba(255,255,255,.78);
+  --pm-accent: 140 205 95;
+  /* Brand colour scale (pharmacy green). Settings → Appearance can switch theme. */
+  --brand-50: 241 248 236; --brand-100: 224 240 212; --brand-200: 194 225 171; --brand-300: 155 205 121;
+  --brand-400: 119 182 77; --brand-500: 92 155 51; --brand-600: 71 127 39; --brand-700: 58 101 34;
+  --brand-800: 48 81 31; --brand-900: 41 68 28; --brand-950: 20 37 12;
+}
+
+html { -webkit-text-size-adjust: 100%; font-size: var(--pm-font-size); }
+body {
+  margin: 0; min-width: 320px; background: var(--pm-bg); color: var(--pm-ink);
+  font-family: var(--pm-font-family); line-height: 1.5;
+  font-feature-settings: "cv11", "ss01"; -webkit-font-smoothing: antialiased;
+  -webkit-tap-highlight-color: transparent;
+}
+button, input, select, textarea { font: inherit; letter-spacing: inherit; }
+input::placeholder, textarea::placeholder { color: #9aa49d; }
+::selection { background: rgb(var(--brand-500) / .22); }
+:focus-visible { outline: 2px solid rgb(var(--brand-500)); outline-offset: 2px; }
+select { cursor: pointer; }
+
+/* Numbers line up in tables and totals */
+.num, td.num, th.num { font-variant-numeric: tabular-nums; text-align: right; white-space: nowrap; }
+.tabular { font-variant-numeric: tabular-nums; }
+
+/* Scrollbars */
+* { scrollbar-width: thin; scrollbar-color: #c8d0ca transparent; }
+*::-webkit-scrollbar { width: 9px; height: 9px; }
+*::-webkit-scrollbar-thumb { background: #c8d0ca; border-radius: 999px; border: 2px solid transparent; background-clip: padding-box; }
+
+/* Data tables */
+.pm-table { width: 100%; border-collapse: separate; border-spacing: 0; font-size: 0.93rem; }
+.pm-table thead th {
+  position: sticky; top: 0; z-index: 1;
+  background: rgb(var(--brand-50) / .7); color: #5d6b61; font-size: 0.72rem; font-weight: 600;
+  text-transform: uppercase; letter-spacing: .04em; text-align: left;
+  padding: .6rem .85rem; border-bottom: 1px solid #e3e9e4; white-space: nowrap;
+}
+.pm-table tbody td { padding: .62rem .85rem; border-bottom: 1px solid #eef2ee; vertical-align: middle; }
+.pm-table tbody tr:last-child td { border-bottom: 0; }
+.pm-table tbody tr:hover td { background: rgb(var(--brand-50) / .6); }
+.pm-table tfoot td { padding: .65rem .85rem; border-top: 2px solid #e3e9e4; font-weight: 600; background: rgb(var(--brand-50) / .45); }
+.pm-table .num { text-align: right; }
+
+/* Shell */
+.pm-shell { display: grid; grid-template-columns: 244px minmax(0, 1fr); min-height: 100vh; }
+.pm-shell-sidebar-collapsed { grid-template-columns: minmax(0, 1fr); }
+.pm-sidebar { background: var(--pm-sidebar); color: var(--pm-sidebar-ink); }
+.pm-nav-btn { color: var(--pm-sidebar-ink); }
+.pm-nav-btn:hover { background: rgba(255,255,255,.06); color: #fff; }
+.pm-nav-btn[aria-current="page"] { background: rgb(var(--pm-accent) / .16); color: #fff; box-shadow: inset 3px 0 0 rgb(var(--pm-accent)); }
+@media (max-width: 1023px) { .pm-shell { grid-template-columns: minmax(0, 1fr); } }
+@media (max-width: 639px) {
+  .pm-modal-content .grid.grid-cols-2 { grid-template-columns: minmax(0, 1fr); }
+  .pm-modal-content .grid.grid-cols-2 > .col-span-2 { grid-column: auto; }
+}
+.pm-modal-content .grid > * { min-width: 0; }
+html:fullscreen [role="dialog"] .pm-modal-panel { max-width: min(96vw, 1800px); max-height: 96vh; }
+
+.pm-page-enter { animation: pm-rise .18s ease-out both; }
+.pm-modal-backdrop { animation: pm-fade .12s ease-out both; }
+.pm-modal-panel { animation: pm-modal-enter .14s ease-out both; }
+.pm-modal-backdrop-closing { animation: pm-fade-out .12s ease-in both; pointer-events: none; }
+.pm-modal-panel-closing { animation: pm-modal-exit .12s ease-in both; pointer-events: none; }
+@keyframes pm-rise { from { opacity: .6; transform: translateY(3px); } to { opacity: 1; transform: none; } }
+@keyframes pm-toast { from { opacity: 0; transform: translateY(8px); } to { opacity: 1; transform: none; } }
+@keyframes pm-fade { from { opacity: 0; } to { opacity: 1; } }
+@keyframes pm-fade-out { from { opacity: 1; } to { opacity: 0; } }
+@keyframes pm-modal-enter { from { opacity: 0; transform: translateY(5px) scale(.99); } to { opacity: 1; transform: none; } }
+@keyframes pm-modal-exit { from { opacity: 1; transform: none; } to { opacity: 0; transform: translateY(3px) scale(.995); } }
+.pm-fade-in { animation: pm-fade .15s ease-out; }
+.pm-toast { animation: pm-toast .2s ease-out both; }
+@media (prefers-reduced-motion: reduce) { *, *::before, *::after { animation-duration: .01ms !important; transition-duration: .01ms !important; } }
+
+/* Avoid iOS zoom on focus */
+@media (max-width: 1024px) { input, select, textarea { font-size: 16px; } }
+
+/* Number inputs: hide spinners (they are easy to nudge by accident) */
+input[type=number]::-webkit-inner-spin-button, input[type=number]::-webkit-outer-spin-button { -webkit-appearance: none; margin: 0; }
+input[type=number] { -moz-appearance: textfield; }
+
+@media print {
+  .no-print { display: none !important; }
+}

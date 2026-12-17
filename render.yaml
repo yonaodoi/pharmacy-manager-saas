@@ -1,0 +1,23 @@
+services:
+  - type: web
+    name: pharmacy-manager
+    runtime: node
+    plan: starter
+    buildCommand: npm ci && npm run build
+    startCommand: npm start
+    healthCheckPath: /api/health
+    envVars:
+      - key: PHARMACY_HOST
+        value: 0.0.0.0
+      - key: PHARMACY_DATA_DIR
+        value: /var/data
+      - key: PHARMACY_TIMEZONE
+        value: Africa/Kampala
+      - key: PHARMACY_SESSION_DAYS
+        value: 30
+      - key: PHARMACY_BACKUP_KEEP
+        value: 30
+    disk:
+      name: pharmacy-data
+      mountPath: /var/data
+      sizeGB: 10

@@ -1,0 +1,6 @@
+MOVING PHARMACY MANAGER TO A NEW COMPUTER
+=========================================
+
+Use START_HERE_FOR_BUSINESS_INSTALLATION.txt for the safe data-transfer steps
+and platform-specific installation instructions. Copy the complete `data`
+folder into the extracted offline installer before running its installer.

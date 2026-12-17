@@ -1,0 +1,9 @@
+INSTALLING ON ANOTHER COMPUTER
+==============================
+
+Use the one universal offline installer and follow:
+START_HERE_FOR_BUSINESS_INSTALLATION.txt
+
+That guide covers Windows, macOS and Linux, first installation, data transfer,
+network access, locations, and troubleshooting. No extra Node.js or app
+downloads are required on the new computer.

@@ -1,0 +1,36 @@
+import fs from 'node:fs';
+import path from 'node:path';
+const root = process.cwd(); let failures = 0; let warnings = 0;
+const pass = (m) => console.log(`PASS  ${m}`); const fail = (m) => { failures++; console.log(`FAIL  ${m}`); }; const warn = (m) => { warnings++; console.log(`WARN  ${m}`); };
+console.log('\n=== Pharmacy Manager central-local audit ===\n');
+for (const file of ['package.json','index.html','src/App.tsx','src/lib/local-db.ts','src/lib/connectionError.ts','src/lib/auth.tsx','src/lib/purchaseImportMatching.ts','src/components/POS.tsx','src/components/Products.tsx','src/components/Purchases.tsx','src/components/Customers.tsx','src/components/Suppliers.tsx','src/components/Expenses.tsx','src/components/Reports.tsx','src/components/Accounting.tsx','src/components/Stocktake.tsx','src/components/Settings.tsx','INSTALL_PHARMACY.cmd','INSTALL_UNIX.sh','SETUP_LOCAL_NETWORK.cmd','ONE_TIME_INSTALL.cmd','INSTALL_WINDOWS.ps1','OPEN_PHARMACY.vbs','scripts/verify-installer.mjs','scripts/installer-integrity.mjs','scripts/installer-publish.mjs','scripts/open-pharmacy.mjs','scripts/setup-unix-autostart.mjs','scripts/start-central-server.cmd','scripts/start-server.mjs','scripts/setup-firewall.ps1','scripts/central-server.mjs','scripts/dev.mjs','scripts/selftest.mjs','scripts/updater.mjs','scripts/update-archive.mjs','scripts/tailscale.mjs','scripts/phone.mjs','scripts/restart-server.mjs','scripts/make-update.mjs','scripts/make-installer.mjs','scripts/update-files.mjs','backend/central-server.mjs','backend/security-monitor.mjs','src/components/Updates.tsx','src/components/PartyShared.tsx','public/fonts/Inter-Regular.woff','.env.example']) fs.existsSync(path.join(root,file)) ? pass(`Required file: ${file}`) : fail(`Missing required file: ${file}`);
+const pkg = JSON.parse(fs.readFileSync(path.join(root,'package.json'),'utf8'));
+for (const script of ['dev','build','typecheck','audit','selftest']) pkg.scripts?.[script] ? pass(`npm script: ${script}`) : fail(`Missing npm script: ${script}`);
+if (pkg.dependencies?.['@supabase/supabase-js']) fail('Supabase SDK remains in package dependencies.'); else pass('Supabase SDK removed from package dependencies.');
+const srcFiles = []; const walk = (dir) => { for (const ent of fs.readdirSync(dir,{withFileTypes:true})) { const p=path.join(dir,ent.name); if(ent.isDirectory()) walk(p); else if(/\.(ts|tsx|js|mjs)$/.test(ent.name)) srcFiles.push(p); } };
+walk(path.join(root,'src'));
+const src = srcFiles.map((f)=>fs.readFileSync(f,'utf8')).join('\n');
+if (/@supabase\/supabase-js|VITE_SUPABASE_URL|VITE_SUPABASE_ANON_KEY|https:\/\/[^\s'"`]*supabase\.co/i.test(src)) fail('Cloud Supabase dependency or endpoint remains in source.'); else pass('No Supabase SDK, URL, or cloud key referenced by app source.');
+for (const token of ['localSignIn','localSignUp','exportLocalBackup','importLocalBackup','complete_sale','complete_purchase','record_expense','close_business_day','can_view_profits','receive_customer_payment','pay_supplier','void_sale','complete_stocktake','add_batch']) src.includes(token) ? pass(`Offline feature found: ${token}`) : fail(`Offline feature missing: ${token}`);
+const viteConfig = fs.readFileSync(path.join(root,'vite.config.ts'),'utf8');
+if (viteConfig.includes("'/api'") && viteConfig.includes('proxy:')) pass('Vite development API proxy configured.'); else fail('Vite development API proxy is missing.');
+const devSource = fs.readFileSync(path.join(root,'scripts/dev.mjs'),'utf8');
+if (devSource.includes('central-server.mjs') && devSource.includes('vite.js') && devSource.includes('/api/health')) pass('Development startup checks and starts the central API before Vite.'); else fail('Development startup does not verify the central API.');
+const installerSource = fs.readFileSync(path.join(root,'scripts/make-installer.mjs'),'utf8');
+if (installerSource.includes('all-desktop') && installerSource.includes('SHASUMS256.txt') &&
+    ['win32-x64','win32-arm64','darwin-x64','darwin-arm64','linux-x64','linux-arm64'].every((target) => installerSource.includes(target))) {
+  pass('One offline installer bundles checksum-verified runtimes for all supported desktop targets.');
+} else fail('The all-desktop installer runtime matrix or official checksum verification is incomplete.');
+const updatePackageSource = fs.readFileSync(path.join(root,'scripts/make-update.mjs'),'utf8');
+if (updatePackageSource.includes('zipSync') && updatePackageSource.includes('level: 9')) pass('Generated update ZIPs use maximum deflate compression.'); else fail('Generated update ZIPs are not configured for maximum compression.');
+const updateArchiveSource = fs.readFileSync(path.join(root,'scripts/update-archive.mjs'),'utf8');
+const updaterSource = fs.readFileSync(path.join(root,'scripts/updater.mjs'),'utf8');
+if (updateArchiveSource.toLowerCase().includes('install_package_manifest') && updateArchiveSource.includes('isCarryArchive') && updaterSource.includes('isUpdateArchive') && updatePackageSource.includes("'INSTALL_PACKAGE_MANIFEST.json'")) pass('Carry installers are filtered from updates, and update packages exclude the installer manifest.'); else fail('Carry installer filtering is incomplete.');
+const serverSource = fs.readFileSync(path.join(root,'backend/central-server.mjs'),'utf8'); serverSource.includes("'0.0.0.0'") ? pass('Central server binds for host and Tailscale clients.') : fail('Central server host binding is missing.');
+const backendEntry = fs.readFileSync(path.join(root,'scripts/central-server.mjs'),'utf8');
+if (backendEntry.includes('../backend/central-server.mjs') && pkg.scripts?.start?.includes('backend/central-server.mjs')) pass('Backend is organized under backend/ with a legacy compatibility entry point.'); else fail('Backend entry-point compatibility is incomplete.');
+if (!serverSource.includes('SMTP_HOST') && !serverSource.includes('smtpSend') && serverSource.includes('closeBusinessDay')) pass('Email-reporting code removed; local day closing retained.'); else fail('Unexpected email-reporting code remains.');
+if (fs.existsSync(path.join(root,'.env'))) warn('A .env file exists; verify it contains only private host settings and no secrets.'); else pass('No live .env secrets bundled in package.');
+if (fs.existsSync(path.join(root,'dist','index.html'))) pass('Production build output exists.') ; else warn('Production build output is created during installation.');
+warn('Static audit cannot replace testing actual sales, purchases, stock, restore, Tailscale access, and login workflows on the target computer.');
+console.log(`\nSummary: ${failures} failure(s), ${warnings} warning(s).`); process.exitCode = failures ? 1 : 0;
