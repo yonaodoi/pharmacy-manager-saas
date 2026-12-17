@@ -30,14 +30,14 @@ npm start         # run the server (http://127.0.0.1:4174)
 
 ## Render deployment
 
-The repository includes `render.yaml` for a Render Node web service with a persistent 10 GB disk.
+The repository includes `render.yaml` for a free Render Node web service intended for demos only. It has no persistent disk.
 
 1. Push this branch to GitHub.
 2. In Render, select **New > Blueprint** and connect this repository.
 3. Apply the `pharmacy-manager` blueprint. Render will run `npm ci && npm run build` and start `npm start`.
-4. Keep the generated `/var/data` disk and take regular application backups; the disk stores the pharmacy database, sessions, and backup files.
+4. Do not enter real pharmacy or customer data in this demo deployment. Its `/tmp/pharmacy-data` directory is ephemeral, so the database, sessions, and backups can be lost when Render restarts or redeploys the service.
 
-The server accepts Render's `PORT` environment variable automatically and serves both the API and production frontend from the same service.
+The server accepts Render's `PORT` environment variable automatically and serves both the API and production frontend from the same service. For a live deployment, use persistent storage and a paid Render plan, and verify your backup and recovery process before entering business data.
 
 The package builder runs the audit, typecheck, business self-test and production build in temporary space before creating the installer, so it does not replace the running app's production build. The destination computer needs no separately installed Node.js/npm and makes no application or runtime downloads. The installer does not include pharmacy records; move them separately using the documented backup procedure.
 
