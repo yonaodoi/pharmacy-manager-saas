@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
 import { readFile } from 'node:fs/promises';
 import { createPlatformControl, createTenantScope, withTenantTransaction } from '../backend/platform-control.mjs';
+import { createOwnerInviteMailer } from '../backend/owner-invitation-email.mjs';
 import { createTenantBusinessStore } from '../backend/tenant-business-store.mjs';
 import { shouldBlockLegacyRequest } from '../backend/deployment-mode.mjs';
 
@@ -146,6 +147,107 @@ const rateLimited = await createPlatformControl({
 }).handle({ method: 'POST', route: '/api/platform/login', headers: {}, body: { email: 'admin@example.com', password: 'bad-password' } });
 assert.equal(rateLimited.status, 429, 'platform password guessing is rate limited');
 assert.equal(loginQueries.some((sql) => sql.includes('FROM platform_admins')), false, 'rate-limited attempts do not run password verification');
+
+const missingMailer = createOwnerInviteMailer({});
+assert.equal(missingMailer.send, null, 'owner email delivery fails closed without SMTP configuration');
+assert.match(missingMailer.error, /SMTP_HOST/);
+
+let smtpOptions;
+let sentEmail;
+const configuredMailer = createOwnerInviteMailer({
+  PUBLIC_APP_URL: 'https://pharmacy-manager.example',
+  SMTP_HOST: 'smtp.example.com',
+  SMTP_PORT: '587',
+  SMTP_USER: 'mailer',
+  SMTP_PASS: 'test-secret',
+  SMTP_FROM: 'Pharmacy Manager <no-reply@example.com>',
+}, (options) => {
+  smtpOptions = options;
+  return { sendMail: async (message) => { sentEmail = message; return { accepted: [message.to] }; } };
+});
+await configuredMailer.send({
+  email: 'owner@example.com',
+  displayName: 'Pharmacy Owner',
+  pharmacyId: 'PH123',
+  pharmacyName: 'North Pharmacy',
+  inviteToken: 'one_time_test_token',
+  expiresInDays: 7,
+});
+assert.equal(smtpOptions.secure, false, 'port 587 uses STARTTLS');
+assert.equal(smtpOptions.requireTLS, true);
+assert.equal(sentEmail.to, 'owner@example.com');
+assert.match(sentEmail.text, /Pharmacy ID: PH123/);
+assert.match(sentEmail.text, /https:\/\/pharmacy-manager\.example\/tenant\?invite=one_time_test_token/);
+
+const inviteTenantId = '11111111-1111-4111-8111-111111111111';
+const inviteQueryLog = [];
+let invitationPoolConnections = 0;
+const invitationPool = {
+  query: async (sql) => {
+    if (sql.includes('FROM platform_admin_sessions')) return { rows: [{ id: 'admin-1', email: 'admin@example.com' }] };
+    throw new Error(`Unexpected invitation pool query: ${sql}`);
+  },
+  connect: async () => {
+    invitationPoolConnections += 1;
+    return {
+      query: async (sql, params = []) => {
+        inviteQueryLog.push(sql);
+        if (['BEGIN', 'COMMIT', 'ROLLBACK'].includes(sql)) return { rows: [], rowCount: 0 };
+        if (sql.startsWith('SELECT id, pharmacy_id, name FROM pharmacy_tenants')) {
+          return { rows: [{ id: inviteTenantId, pharmacy_id: 'PH123', name: 'North Pharmacy' }], rowCount: 1 };
+        }
+        if (sql.includes('FROM tenant_memberships') && sql.includes('FOR UPDATE')) return { rows: [], rowCount: 0 };
+        if (sql.startsWith('INSERT INTO tenant_memberships')) {
+          return { rows: [{ id: 'membership-1', tenant_id: params[0], email: params[1], display_name: params[2], role: 'owner', status: 'invited' }], rowCount: 1 };
+        }
+        if (sql.startsWith('DELETE FROM tenant_owner_sessions')
+          || sql.startsWith('DELETE FROM tenant_owner_credentials')
+          || sql.startsWith('INSERT INTO platform_activity')) return { rows: [], rowCount: 1 };
+        throw new Error(`Unexpected invitation transaction query: ${sql}`);
+      },
+      release: () => undefined,
+    };
+  },
+};
+const inviteRequest = {
+  method: 'POST',
+  route: `/api/platform/tenants/${inviteTenantId}/owner`,
+  headers: { authorization: 'Bearer test-token' },
+  body: { email: 'Owner@Example.com', displayName: 'Pharmacy Owner' },
+};
+const unconfiguredInvite = await createPlatformControl({
+  pool: invitationPool,
+  bootstrapSecret: '',
+  ownerInviteMailer: missingMailer,
+}).handle(inviteRequest);
+assert.equal(unconfiguredInvite.status, 503);
+assert.equal(invitationPoolConnections, 0, 'unconfigured email does not create an invitation');
+
+const deliveredInvite = await createPlatformControl({
+  pool: invitationPool,
+  bootstrapSecret: '',
+  ownerInviteMailer: configuredMailer,
+}).handle(inviteRequest);
+assert.equal(deliveredInvite.status, 201);
+assert.equal(deliveredInvite.body.delivery, 'email');
+assert.equal(deliveredInvite.body.owner.email, 'owner@example.com');
+assert.equal(Object.hasOwn(deliveredInvite.body, 'inviteToken'), false, 'the raw invite token is never returned to the dashboard');
+assert.ok(inviteQueryLog.includes('COMMIT'), 'email delivery is committed with the invitation');
+assert.equal(sentEmail.to, 'owner@example.com', 'the invitation email goes to the normalized owner address');
+const deliveredUrl = sentEmail.text.split('\n').find((line) => line.startsWith('https://'));
+assert.ok(deliveredUrl, 'the email contains the activation link');
+assert.match(new URL(deliveredUrl).searchParams.get('invite'), /^[A-Za-z0-9_-]{40,64}$/,
+  'the email link contains the raw single-use token');
+
+inviteQueryLog.length = 0;
+const failedDelivery = await createPlatformControl({
+  pool: invitationPool,
+  bootstrapSecret: '',
+  ownerInviteMailer: { send: async () => { throw Object.assign(new Error('SMTP unavailable'), { code: 'ESMTP' }); } },
+}).handle(inviteRequest);
+assert.equal(failedDelivery.status, 502);
+assert.match(failedDelivery.body.error, /No invitation was saved/);
+assert.ok(inviteQueryLog.includes('ROLLBACK'), 'failed email delivery rolls back the invitation');
 
 const migration = await readFile(new URL('../migrations/001_platform_control.sql', import.meta.url), 'utf8');
 assert.match(migration, /ENABLE ROW LEVEL SECURITY/);

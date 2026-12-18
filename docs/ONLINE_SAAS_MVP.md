@@ -5,8 +5,8 @@ This work adds a separate **platform control plane**, not a multi-tenant Pharmac
 ## What is implemented
 
 - Separate platform-admin bootstrap, password sign-in, and 12-hour bearer sessions. Bootstrap creates only the first admin, requires a server-side secret of at least 32 characters, and is permanently disabled after that admin exists. Passwords use Node's scrypt; session and invitation tokens are stored as SHA-256 hashes.
-- PostgreSQL metadata for registering tenants, activating/suspending them, tracking descriptive plan/subscription values, recording owner invitations, and listing control activity.
-- Owner invitations are single-use random tokens stored only as hashes, shown once in the dashboard, and expire after seven days. Owners choose a username while redeeming an invite; tenant sign-in uses the generated unique pharmacy ID, username, and password. There is no email delivery.
+- PostgreSQL metadata for registering tenants, activating/suspending them, tracking descriptive plan/subscription values, recording owner invitations, and listing control activity. The plan dropdown offers Trial, Basic, Standard, Premium, and Enterprise; these labels are metadata only and do not enable billing.
+- Owner invitations are single-use random tokens stored only as hashes and expire after seven days. The activation link and pharmacy ID are emailed to the invited owner; the token is not returned to the dashboard. Owners choose a username while redeeming an invite; tenant sign-in uses the generated unique pharmacy ID, username, and password.
 - Migration `005_tenant_login_identifiers.sql` backfills unique pharmacy IDs and usernames for existing records. Usernames are unique within each pharmacy.
 - Fail-closed tenant context/transaction helpers and a record-store adapter that accepts only known Pharmacy Manager record types. Tenant identity must come from a server-resolved active membership; an untrusted tenant ID is only a membership selector, never authority.
 - A follow-up migration prepares a tenant-scoped JSONB record envelope that preserves existing record IDs and payloads while workflows are ported. **No pharmacy business API currently reads or writes this table, so owner sessions cannot access pharmacy workflows. There is no PostgreSQL end-to-end validation yet.**
@@ -19,6 +19,7 @@ This work adds a separate **platform control plane**, not a multi-tenant Pharmac
 3. Generate a high-entropy secret of at least 32 characters and set it as `PLATFORM_ADMIN_BOOTSTRAP_SECRET` in the server environment. Do not commit the value or put it in frontend build variables. Set it before first bootstrap; remove it from the environment after platform administrator setup.
 4. Start the server and open `/platform`. Create the first platform administrator using the bootstrap secret and a unique password of at least 12 characters.
 5. Configure normal admin sign-in and tenant metadata from the dashboard. Do not put real pharmacy data into this deployment.
+6. To send owner invitations, configure `PUBLIC_APP_URL`, `SMTP_HOST`, `SMTP_PORT`, `SMTP_USER`, `SMTP_PASS`, and `SMTP_FROM` in the server environment. Use SMTP port 587 with STARTTLS or 465 with TLS, and store credentials as Render environment secrets. Invites fail closed with a clear configuration error until all required settings are present.
 
 ## Legacy data migration
 
