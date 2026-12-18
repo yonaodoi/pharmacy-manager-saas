@@ -29,6 +29,7 @@ import { clearEfrisCredentials, configureEfrisCredentials, efrisCredentialStatus
 import { clearGlovoPartner, configureGlovoPartner, glovoPartnerConfig, glovoPartnerStatus } from '../scripts/glovo-partner.mjs';
 import { createSecurityMonitor } from './security-monitor.mjs';
 import { createPlatformControl } from './platform-control.mjs';
+import { createOwnerInviteMailer } from './owner-invitation-email.mjs';
 import { createTenantAuth } from './tenant-auth.mjs';
 import { BUSINESS_RECORD_TYPES } from './business-record-types.mjs';
 import { shouldBlockLegacyRequest } from './deployment-mode.mjs';
@@ -77,6 +78,7 @@ if (process.env.DATABASE_URL) {
 const platformControl = createPlatformControl({
   pool: platformPool,
   bootstrapSecret: process.env.PLATFORM_ADMIN_BOOTSTRAP_SECRET || '',
+  ownerInviteMailer: createOwnerInviteMailer(process.env),
 });
 const tenantAuth = createTenantAuth({ pool: platformPool });
 const tenantBusinessStore = platformPool ? createTenantBusinessStore(platformPool) : null;

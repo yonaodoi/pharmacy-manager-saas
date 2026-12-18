@@ -20,6 +20,13 @@ type Overview = {
   activity: Array<{ id: number; action: string; tenant_id: string | null; created_at: string }>;
   usage: { tracked: boolean };
 };
+const PLAN_OPTIONS = [
+  { value: 'trial', label: 'Trial' },
+  { value: 'basic', label: 'Basic' },
+  { value: 'standard', label: 'Standard' },
+  { value: 'premium', label: 'Premium' },
+  { value: 'enterprise', label: 'Enterprise' },
+];
 const TOKEN_KEY = 'pharmacy-platform-session';
 const request = async <T,>(route: string, token: string, body?: unknown, method?: string): Promise<T> => {
   const response = await fetch(route, {
@@ -55,8 +62,6 @@ export function PlatformDashboard() {
   const [overview, setOverview] = useState<Overview | null>(null);
   const [inviteTenant, setInviteTenant] = useState<Tenant | null>(null);
   const [inviteEmail, setInviteEmail] = useState('');
-  const [newInvite, setNewInvite] = useState('');
-  const [newInvitePharmacyId, setNewInvitePharmacyId] = useState('');
   const [createOpen, setCreateOpen] = useState(false);
   const [tenantName, setTenantName] = useState('');
   const [tenantSlug, setTenantSlug] = useState('');
@@ -162,10 +167,9 @@ export function PlatformDashboard() {
     if (!inviteTenant) return;
     const data = new FormData(event.currentTarget);
     try {
-      const result = await request<{ inviteToken: string }>(`/api/platform/tenants/${inviteTenant.id}/owner`, token, { email: data.get('email'), displayName: data.get('displayName') });
-      setNewInvite(result.inviteToken); setInviteTenant(null); setInviteEmail('');
-      setNewInvitePharmacyId(inviteTenant.pharmacy_id);
-      setNotice('Invite token is shown once below. The owner can redeem it at /tenant; pharmacy business workflows remain disabled until their tenant migration is complete.');
+      const result = await request<{ owner: { email: string }; expiresInDays: number; delivery: 'email' }>(`/api/platform/tenants/${inviteTenant.id}/owner`, token, { email: data.get('email'), displayName: data.get('displayName') });
+      setInviteTenant(null); setInviteEmail('');
+      setNotice(`Invitation sent to ${result.owner.email}. It includes the pharmacy ID and a one-time activation link that expires in ${result.expiresInDays} days.`);
       await load(token);
     } catch (cause) { setError(cause instanceof Error ? cause.message : String(cause)); }
   };
@@ -187,9 +191,6 @@ export function PlatformDashboard() {
   };
   const platformDashboardUrl = new URL('/platform', window.location.origin).toString();
   const ownerActivationUrl = new URL('/tenant', window.location.origin).toString();
-  const ownerInviteUrl = newInvite
-    ? new URL(`/tenant?invite=${encodeURIComponent(newInvite)}`, window.location.origin).toString()
-    : '';
   const summaryCards: Array<{ title: string; value: string | number; Icon: typeof Building2 }> = [
     { title: 'Registered tenants', value: overview?.tenants.total ?? '—', Icon: Building2 },
     { title: 'Active tenants', value: overview?.tenants.active ?? '—', Icon: ShieldCheck },
@@ -232,30 +233,20 @@ export function PlatformDashboard() {
             </article>
             <article className="rounded-lg border border-slate-200 p-4">
               <h3 className="font-semibold">Pharmacy owner account activation</h3>
-              <p className="mt-1 text-sm text-slate-500">Share this with an owner after generating their invite token. They will also need the pharmacy ID and token.</p>
+              <p className="mt-1 text-sm text-slate-500">Email the owner an invitation; it includes their pharmacy ID and one-time activation link.</p>
               <a className="mt-3 block break-all text-sm text-teal-800 underline" href={ownerActivationUrl} target="_blank" rel="noreferrer">{ownerActivationUrl}</a>
               <button type="button" className="mt-3 inline-flex items-center gap-2 rounded border border-slate-300 px-3 py-2 text-sm" onClick={() => void copyAccountLink(ownerActivationUrl, 'Owner activation link')}><Copy size={14} />Copy owner link</button>
             </article>
           </div>
-          <p className="mt-4 rounded-lg bg-slate-50 p-3 text-sm text-slate-600"><strong>Workflow:</strong> Register the pharmacy, choose <strong>Generate invite token</strong> in its row, then share the pharmacy ID, token, and owner activation link.</p>
-          {newInvite && <div className="mt-4 rounded-lg border border-indigo-200 bg-indigo-50 p-4">
-            <h3 className="font-semibold">One-time owner invitation</h3>
-            <p className="mt-2 text-sm">Pharmacy ID: <code className="font-semibold">{newInvitePharmacyId}</code></p>
-            <p className="mt-3 text-sm font-medium">Activation token</p>
-            <code className="mt-1 block break-all rounded bg-white p-3 text-sm">{newInvite}</code>
-            <a className="mt-3 block break-all text-sm text-indigo-900 underline" href={ownerInviteUrl} target="_blank" rel="noreferrer">Open owner activation link</a>
-            <button type="button" className="mt-3 inline-flex items-center gap-2 rounded border border-indigo-300 px-3 py-2 text-sm" onClick={() => void copyAccountLink(ownerInviteUrl, 'One-time owner activation link')}><Copy size={14} />Copy one-time link</button>
-            <p className="mt-2 text-xs text-indigo-900">Share this link and the pharmacy ID with the owner. The token expires in 7 days and is shown only once.</p>
-            <button type="button" className="mt-3 text-sm underline" onClick={() => { setNewInvite(''); setNewInvitePharmacyId(''); }}>Dismiss</button>
-          </div>}
+          <p className="mt-4 rounded-lg bg-slate-50 p-3 text-sm text-slate-600"><strong>Workflow:</strong> Register the pharmacy, choose <strong>Email owner invite</strong> in its row, and the owner receives their pharmacy ID and activation link by email.</p>
         </section>
         <section className="mb-8 grid gap-4 sm:grid-cols-2 lg:grid-cols-4">
           {summaryCards.map(({ title, value, Icon }) => <article key={title} className="rounded-xl border border-slate-200 bg-white p-5 shadow-sm"><div className="flex items-center justify-between text-sm text-slate-500"><span>{title}</span><Icon size={18} /></div><div className="mt-3 text-2xl font-bold">{value}</div></article>)}
         </section>
         <section className="mb-8 rounded-xl border border-slate-200 bg-white p-5">
-          <div className="mb-4 flex flex-wrap items-center justify-between gap-3"><div><h2 className="text-lg font-semibold">Pharmacy tenants</h2><p className="text-sm text-slate-500">Register a pharmacy first, then generate an owner invite token from its row.</p></div><button className={buttonClass} onClick={openTenantForm}><Plus size={16} />Register tenant</button></div>
+          <div className="mb-4 flex flex-wrap items-center justify-between gap-3"><div><h2 className="text-lg font-semibold">Pharmacy tenants</h2><p className="text-sm text-slate-500">Register a pharmacy first, then email an owner invitation from its row.</p></div><button className={buttonClass} onClick={openTenantForm}><Plus size={16} />Register tenant</button></div>
           <div className="overflow-x-auto"><table className="w-full min-w-[900px] text-left text-sm"><thead className="border-b border-slate-200 text-xs uppercase text-slate-500"><tr><th className="py-3">Pharmacy</th><th>Lifecycle</th><th>Owner</th><th>Plan</th><th>Subscription</th><th>Actions</th></tr></thead><tbody className="divide-y divide-slate-100">
-            {tenants.map((tenant) => <tr key={tenant.id} className="align-top"><td className="py-4"><div className="font-semibold">{tenant.name}</div><div className="font-mono text-xs text-slate-600">{tenant.pharmacy_id}</div><div className="text-xs text-slate-500">{tenant.slug}</div></td><td className="py-4"><span className="rounded-full bg-slate-100 px-2 py-1 text-xs">{label(tenant.status)}</span></td><td className="py-4">{tenant.owner_email || <span className="text-slate-400">Not created</span>}<div className="font-mono text-xs text-slate-600">{tenant.owner_username ? `@${tenant.owner_username}` : ''}</div><div className="text-xs text-slate-500">{tenant.owner_status ? label(tenant.owner_status) : ''}</div></td><td className="py-4">{tenant.plan_code}</td><td className="py-4">{tenant.subscription_status}</td><td className="py-4"><div className="flex flex-wrap gap-2"><button className="rounded border border-slate-300 px-2 py-1 text-xs" onClick={() => void setStatus(tenant)}>{tenant.status === 'active' ? 'Suspend' : 'Activate'}</button><button className="rounded border border-slate-300 px-2 py-1 text-xs" onClick={() => { setInviteTenant(tenant); setInviteEmail(tenant.owner_email || ''); }}>Generate invite token</button></div><form onSubmit={(event) => void savePlan(event, tenant)} className="mt-2 flex gap-1"><input aria-label={`${tenant.name} plan`} name="plan" defaultValue={tenant.plan_code} className="w-24 rounded border border-slate-300 px-2 py-1 text-xs" /><input aria-label={`${tenant.name} subscription`} name="subscription" defaultValue={tenant.subscription_status} className="w-28 rounded border border-slate-300 px-2 py-1 text-xs" /><button className="rounded border border-slate-300 px-2 py-1 text-xs">Save</button></form></td></tr>)}
+            {tenants.map((tenant) => <tr key={tenant.id} className="align-top"><td className="py-4"><div className="font-semibold">{tenant.name}</div><div className="font-mono text-xs text-slate-600">{tenant.pharmacy_id}</div><div className="text-xs text-slate-500">{tenant.slug}</div></td><td className="py-4"><span className="rounded-full bg-slate-100 px-2 py-1 text-xs">{label(tenant.status)}</span></td><td className="py-4">{tenant.owner_email || <span className="text-slate-400">Not created</span>}<div className="font-mono text-xs text-slate-600">{tenant.owner_username ? `@${tenant.owner_username}` : ''}</div><div className="text-xs text-slate-500">{tenant.owner_status ? label(tenant.owner_status) : ''}</div></td><td className="py-4">{tenant.plan_code}</td><td className="py-4">{tenant.subscription_status}</td><td className="py-4"><div className="flex flex-wrap gap-2"><button className="rounded border border-slate-300 px-2 py-1 text-xs" onClick={() => void setStatus(tenant)}>{tenant.status === 'active' ? 'Suspend' : 'Activate'}</button><button className="rounded border border-slate-300 px-2 py-1 text-xs" onClick={() => { setInviteTenant(tenant); setInviteEmail(tenant.owner_email || ''); }}>Email owner invite</button></div><form onSubmit={(event) => void savePlan(event, tenant)} className="mt-2 flex gap-1"><select aria-label={`${tenant.name} plan`} name="plan" defaultValue={tenant.plan_code} className="w-28 rounded border border-slate-300 bg-white px-2 py-1 text-xs">{!PLAN_OPTIONS.some((option) => option.value === tenant.plan_code) && <option value={tenant.plan_code}>{label(tenant.plan_code)}</option>}{PLAN_OPTIONS.map((option) => <option key={option.value} value={option.value}>{option.label}</option>)}</select><input aria-label={`${tenant.name} subscription`} name="subscription" defaultValue={tenant.subscription_status} className="w-28 rounded border border-slate-300 px-2 py-1 text-xs" /><button className="rounded border border-slate-300 px-2 py-1 text-xs">Save</button></form></td></tr>)}
             {!tenants.length && <tr><td colSpan={6} className="py-8 text-center text-slate-500">{loading ? 'Loading tenants…' : 'No tenants have been registered.'}</td></tr>}
           </tbody></table></div>
         </section>
@@ -265,7 +256,7 @@ export function PlatformDashboard() {
         </div>
       </div>
       {createOpen && <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-950/40 p-4"><form onSubmit={(event) => void createTenant(event)} className="w-full max-w-md rounded-2xl bg-white p-6 shadow-xl"><h2 className="mb-4 text-lg font-bold">Register a pharmacy tenant</h2><label className="mb-4 block text-sm">Pharmacy name<input name="name" className={`${fieldClass} mt-1`} value={tenantName} onChange={(event) => updateTenantName(event.currentTarget.value)} required minLength={2} maxLength={120} /></label><label className="mb-5 block text-sm">Pharmacy short ID<input name="slug" className={`${fieldClass} mt-1`} value={tenantSlug} onChange={(event) => updateTenantSlug(event.currentTarget.value)} required maxLength={50} pattern="[a-z0-9](?:[a-z0-9-]{0,48}[a-z0-9])" autoCapitalize="none" /><span className="mt-1 block text-xs text-slate-500">Suggested from the pharmacy name. Use lowercase letters, numbers and hyphens; keep it unique. You can edit it.</span></label><div className="flex justify-end gap-2"><button type="button" className="rounded-lg border border-slate-300 px-4 py-2 text-sm" onClick={closeTenantForm}>Cancel</button><button className={buttonClass}>Register</button></div></form></div>}
-      {inviteTenant && <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-950/40 p-4"><form onSubmit={(event) => void issueOwnerInvite(event)} className="w-full max-w-md rounded-2xl bg-white p-6 shadow-xl"><h2 className="mb-1 text-lg font-bold">Generate owner invite token</h2><p className="mb-1 text-sm text-slate-500">{inviteTenant.name}</p><p className="mb-4 font-mono text-xs text-slate-600">Pharmacy ID: {inviteTenant.pharmacy_id}</p><label className="mb-4 block text-sm">Owner name<input name="displayName" className={`${fieldClass} mt-1`} required minLength={2} maxLength={120} /></label><label className="mb-5 block text-sm">Owner email<input name="email" type="email" className={`${fieldClass} mt-1`} defaultValue={inviteEmail} required /></label><p className="mb-4 text-xs text-amber-800">The owner chooses their username while activating their account. Provide them with the pharmacy ID and the activation link.</p><div className="flex justify-end gap-2"><button type="button" className="rounded-lg border border-slate-300 px-4 py-2 text-sm" onClick={() => setInviteTenant(null)}>Cancel</button><button className={buttonClass}>Generate token</button></div></form></div>}
+      {inviteTenant && <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-950/40 p-4"><form onSubmit={(event) => void issueOwnerInvite(event)} className="w-full max-w-md rounded-2xl bg-white p-6 shadow-xl"><h2 className="mb-1 text-lg font-bold">Email owner invitation</h2><p className="mb-1 text-sm text-slate-500">{inviteTenant.name}</p><p className="mb-4 font-mono text-xs text-slate-600">Pharmacy ID: {inviteTenant.pharmacy_id}</p><label className="mb-4 block text-sm">Owner name<input name="displayName" className={`${fieldClass} mt-1`} required minLength={2} maxLength={120} /></label><label className="mb-5 block text-sm">Owner email<input name="email" type="email" className={`${fieldClass} mt-1`} defaultValue={inviteEmail} required /></label><p className="mb-4 text-xs text-amber-800">We’ll email the owner their pharmacy ID and one-time activation link. They choose their username when activating the account.</p><div className="flex justify-end gap-2"><button type="button" className="rounded-lg border border-slate-300 px-4 py-2 text-sm" onClick={() => setInviteTenant(null)}>Cancel</button><button className={buttonClass}>Send invitation</button></div></form></div>}
     </main>
   );
 }

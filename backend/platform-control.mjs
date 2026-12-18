@@ -55,7 +55,7 @@ export async function withTenantTransaction(pool, context, operation) {
   }
 }
 
-export function createPlatformControl({ pool, bootstrapSecret }) {
+export function createPlatformControl({ pool, bootstrapSecret, ownerInviteMailer }) {
   const readAdmin = async (headers) => {
     const token = String(headers.authorization || '').replace(/^Bearer\s+/i, '');
     if (!token) return null;
@@ -262,10 +262,13 @@ export function createPlatformControl({ pool, bootstrapSecret }) {
           const email = normalizeEmail(body.email);
           const displayName = String(body.displayName || '').trim().slice(0, 120);
           if (!validEmail(email) || displayName.length < 2) return apiError(400, 'Enter a valid owner email and name.');
+          if (!ownerInviteMailer?.send) {
+            return apiError(503, ownerInviteMailer?.error || 'Owner invitation email is not configured.');
+          }
           const inviteToken = crypto.randomBytes(32).toString('base64url');
           const inviteHash = hashToken(inviteToken);
           const outcome = await transaction(async (client) => {
-            const tenant = await client.query('SELECT id FROM pharmacy_tenants WHERE id = $1 FOR UPDATE', [tenantId]);
+            const tenant = await client.query('SELECT id, pharmacy_id, name FROM pharmacy_tenants WHERE id = $1 FOR UPDATE', [tenantId]);
             if (!tenant.rowCount) return { error: 'Tenant not found.' };
             const existing = await client.query(
               `SELECT id, status FROM tenant_memberships
@@ -294,14 +297,30 @@ export function createPlatformControl({ pool, bootstrapSecret }) {
             await client.query('DELETE FROM tenant_owner_sessions WHERE membership_id = $1', [membership.id]);
             await client.query('DELETE FROM tenant_owner_credentials WHERE membership_id = $1', [membership.id]);
             await audit(client, admin.id, 'owner_invited', tenantId, { email });
+            try {
+              await ownerInviteMailer.send({
+                email,
+                displayName,
+                pharmacyId: tenant.rows[0].pharmacy_id,
+                pharmacyName: tenant.rows[0].name,
+                inviteToken,
+                expiresInDays: 7,
+              });
+            } catch (error) {
+              console.error('Owner invitation email delivery failed:', error?.code || 'unknown error');
+              const deliveryError = new Error('Owner invitation email could not be sent. No invitation was saved; check SMTP settings and try again.');
+              deliveryError.code = 'owner_invite_email_delivery_failed';
+              throw deliveryError;
+            }
             return { membership };
           });
           if (outcome.error) return apiError(outcome.conflict ? 409 : 404, outcome.error);
-          return { status: 201, body: { owner: outcome.membership, inviteToken, expiresInDays: 7, delivery: 'displayed_once' } };
+          return { status: 201, body: { owner: outcome.membership, expiresInDays: 7, delivery: 'email' } };
         }
       }
       return apiError(404, 'Platform control route not found.');
     } catch (error) {
+      if (error?.code === 'owner_invite_email_delivery_failed') return apiError(502, error.message);
       if (error?.code === '23505') return apiError(409, 'That tenant slug or account already exists.');
       console.error('Platform control request failed:', error.message);
       return apiError(500, 'Platform control request failed.');
