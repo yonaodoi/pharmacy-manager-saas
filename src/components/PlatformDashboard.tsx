@@ -49,6 +49,13 @@ const PLAN_OPTIONS = [
   { value: 'enterprise', label: 'Enterprise' },
 ];
 const TOKEN_KEY = 'pharmacy-platform-session';
+class ApiError extends Error {
+  status: number;
+  constructor(message: string, status: number) {
+    super(message);
+    this.status = status;
+  }
+}
 const request = async <T,>(route: string, token: string, body?: unknown, method?: string): Promise<T> => {
   const response = await fetch(route, {
     method: method || (body === undefined ? 'GET' : 'POST'),
@@ -56,7 +63,7 @@ const request = async <T,>(route: string, token: string, body?: unknown, method?
     body: body === undefined ? undefined : JSON.stringify(body),
   });
   const result = await response.json().catch(() => ({}));
-  if (!response.ok) throw new Error(result.error || `Request failed (${response.status}).`);
+  if (!response.ok) throw new ApiError(result.error || `Request failed (${response.status}).`, response.status);
   return result as T;
 };
 const label = (value: string) => value.replace(/_/g, ' ').replace(/\b\w/g, (letter: string) => letter.toUpperCase());
@@ -127,8 +134,22 @@ export function PlatformDashboard() {
     if (!token || authMode !== 'sign-in') return;
     setLoading(true);
     request<{ admin: { email: string } }>('/api/platform/session', token)
-      .then((result) => { setAdminEmail(result.admin.email); return load(token); })
-      .catch(() => { sessionStorage.removeItem(TOKEN_KEY); setToken(''); })
+      .then(async (result) => {
+        setAdminEmail(result.admin.email);
+        try {
+          await load(token);
+        } catch (cause) {
+          setError(cause instanceof Error ? cause.message : String(cause));
+        }
+      })
+      .catch((cause) => {
+        if (cause instanceof ApiError && cause.status === 401) {
+          sessionStorage.removeItem(TOKEN_KEY);
+          setToken('');
+          return;
+        }
+        setError(cause instanceof Error ? cause.message : String(cause));
+      })
       .finally(() => setLoading(false));
   }, [token, load, authMode]);
 
@@ -150,8 +171,7 @@ export function PlatformDashboard() {
       const result = await request<{ token: string; admin: { email: string } }>(path, '', body);
       sessionStorage.setItem(TOKEN_KEY, result.token);
       setAuthMode('sign-in');
-      setAdminEmail(result.admin.email); setToken(result.token); setNotice('');
-      await load(result.token);
+      setAdminEmail(result.admin.email); setToken(result.token); setNotice(''); setError('');
     } catch (cause) { setError(cause instanceof Error ? cause.message : String(cause)); }
     finally { setLoading(false); }
   };
