@@ -279,6 +279,7 @@ const resetAdminId = '22222222-2222-4222-8222-222222222222';
 const resetRows = new Map();
 const resetQueries = [];
 let resetAdminExists = false;
+let resetAttempts = 0;
 let deliveredResetEmail;
 let savedPassword;
 let resetSessionsDeleted = false;
@@ -289,11 +290,14 @@ const resetPool = {
   query: async (sql, params = []) => {
     resetQueries.push({ sql, params });
     if (sql.startsWith('DELETE FROM platform_auth_attempts')) return { rows: [], rowCount: 0 };
-    if (sql.includes('SELECT count(*)')) return { rows: [{ attempts: 0 }] };
+    if (sql.includes('SELECT count(*)')) return { rows: [{ attempts: resetAttempts }] };
     if (sql.startsWith('SELECT id, email FROM platform_admins')) {
       return { rows: resetAdminExists ? [{ id: resetAdminId, email: 'admin@example.com' }] : [], rowCount: Number(resetAdminExists) };
     }
-    if (sql.startsWith('INSERT INTO platform_auth_attempts')) return { rows: [], rowCount: 1 };
+    if (sql.startsWith('INSERT INTO platform_auth_attempts')) {
+      resetAttempts++;
+      return { rows: [], rowCount: 1 };
+    }
     throw new Error(`Unexpected password-reset pool query: ${sql}`);
   },
   connect: async () => ({
@@ -388,9 +392,32 @@ const reusedReset = await createPlatformControl({
   method: 'POST',
   route: '/api/platform/password-reset/confirm',
   headers: {},
-  body: { token: resetUrl.searchParams.get('reset'), password: 'another-new-password' },
+  body: { token: resetUrl.pathname.split('/').pop(), password: 'another-new-password' },
 });
 assert.equal(reusedReset.status, 400, 'a reset token cannot be reused');
+
+resetAttempts = 5;
+deliveredResetEmail = undefined;
+const sixthResetRequest = await createPlatformControl({
+  pool: resetPool,
+  bootstrapSecret: '',
+  ownerInviteMailer: resetMailer,
+}).handle(resetRequest);
+assert.deepEqual(sixthResetRequest, unknownAccountReset, 'the sixth reset request is allowed');
+await new Promise((resolve) => setImmediate(resolve));
+assert.equal(deliveredResetEmail.email, 'admin@example.com');
+assert.equal(resetAttempts, 6);
+
+deliveredResetEmail = undefined;
+const seventhResetRequest = await createPlatformControl({
+  pool: resetPool,
+  bootstrapSecret: '',
+  ownerInviteMailer: resetMailer,
+}).handle(resetRequest);
+assert.deepEqual(seventhResetRequest, unknownAccountReset, 'rate-limited reset requests keep the generic response');
+await new Promise((resolve) => setImmediate(resolve));
+assert.equal(deliveredResetEmail, undefined, 'the seventh reset request is rate-limited');
+assert.equal(resetAttempts, 6, 'a rate-limited request does not consume another attempt');
 
 const migration = await readFile(new URL('../migrations/001_platform_control.sql', import.meta.url), 'utf8');
 assert.match(migration, /ENABLE ROW LEVEL SECURITY/);

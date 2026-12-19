@@ -174,7 +174,7 @@ export function createPlatformControl({ pool, bootstrapSecret, ownerInviteMailer
            WHERE subject_hash = $1 AND attempted_at > now() - interval '1 hour'`,
           [subjectHash],
         );
-        if (attempts.rows[0].attempts >= 3) return genericResponse;
+        if (attempts.rows[0].attempts >= 6) return genericResponse;
         await pool.query('INSERT INTO platform_auth_attempts (subject_hash) VALUES ($1)', [subjectHash]);
         if (!validEmail(email) || !ownerInviteMailer?.sendPasswordReset) return genericResponse;
 
