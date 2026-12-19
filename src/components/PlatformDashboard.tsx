@@ -34,6 +34,12 @@ type PlatformToken = {
   tenant_name?: string;
   tenant_pharmacy_id?: string;
 };
+type PlatformAdmin = {
+  id: string;
+  email: string;
+  active: boolean;
+  created_at: string;
+};
 type AuthMode = 'sign-in' | 'request-reset' | 'confirm-reset';
 const PLAN_OPTIONS = [
   { value: 'trial', label: 'Trial' },
@@ -86,7 +92,9 @@ export function PlatformDashboard() {
   const [bootstrapConfigured, setBootstrapConfigured] = useState(false);
   const [tenants, setTenants] = useState<Tenant[]>([]);
   const [tokens, setTokens] = useState<PlatformToken[]>([]);
+  const [admins, setAdmins] = useState<PlatformAdmin[]>([]);
   const [overview, setOverview] = useState<Overview | null>(null);
+  const [adminOpen, setAdminOpen] = useState(false);
   const [inviteTenant, setInviteTenant] = useState<Tenant | null>(null);
   const [inviteEmail, setInviteEmail] = useState('');
   const [inviteNotice, setInviteNotice] = useState<{ tenantId: string; email: string; expiresInDays: number } | null>(null);
@@ -98,13 +106,15 @@ export function PlatformDashboard() {
   const [slugManuallyEdited, setSlugManuallyEdited] = useState(false);
 
   const load = useCallback(async (sessionToken: string) => {
-    const [tenantResult, summary, tokenResult] = await Promise.all([
+    const [tenantResult, summary, tokenResult, adminResult] = await Promise.all([
       request<{ tenants: Tenant[] }>('/api/platform/tenants', sessionToken),
       request<Overview>('/api/platform/overview', sessionToken),
       request<{ tokens: PlatformToken[] }>('/api/platform/tokens', sessionToken).catch(() => ({ tokens: [] })),
+      request<{ admins: PlatformAdmin[] }>('/api/platform/admins', sessionToken).catch(() => ({ admins: [] })),
     ]);
     setTenants(tenantResult.tenants);
     setTokens(tokenResult.tokens);
+    setAdmins(adminResult.admins);
     setOverview(summary);
   }, []);
 
@@ -180,6 +190,24 @@ export function PlatformDashboard() {
       setCreateOpen(false);
       resetTenantForm();
       setNotice('Tenant registered in control-plane metadata. Business access remains disabled until tenant data migration and membership authentication are completed.');
+      await load(token);
+    } catch (cause) { setError(cause instanceof Error ? cause.message : String(cause)); }
+  };
+
+  const createAdmin = async (event: FormEvent<HTMLFormElement>) => {
+    event.preventDefault();
+    const data = new FormData(event.currentTarget);
+    const email = String(data.get('email') || '').trim();
+    const password = String(data.get('password') || '');
+    if (password !== data.get('confirmPassword')) {
+      setError('The passwords do not match.');
+      return;
+    }
+    setError(''); setNotice('');
+    try {
+      const result = await request<{ admin: PlatformAdmin }>('/api/platform/admins', token, { email, password });
+      setAdminOpen(false);
+      setNotice(`Platform administrator account created for ${result.admin.email}. They can sign in at /platform using that email and password.`);
       await load(token);
     } catch (cause) { setError(cause instanceof Error ? cause.message : String(cause)); }
   };
@@ -284,7 +312,7 @@ export function PlatformDashboard() {
 
   const signOut = async () => {
     await request('/api/platform/logout', token, {}).catch(() => undefined);
-    sessionStorage.removeItem(TOKEN_KEY); setToken(''); setOverview(null); setTenants([]);
+    sessionStorage.removeItem(TOKEN_KEY); setToken(''); setOverview(null); setTenants([]); setTokens([]); setAdmins([]); setAdminOpen(false);
   };
   const copyAccountLink = async (url: string, label: string) => {
     setError('');
@@ -352,6 +380,16 @@ export function PlatformDashboard() {
           </div>
           <p className="mt-4 rounded-lg bg-slate-50 p-3 text-sm text-slate-600"><strong>Workflow:</strong> Register the pharmacy, choose <strong>Email owner invite</strong> in its row, and the owner receives their pharmacy ID and activation link by email.</p>
         </section>
+        <section className="mb-8 rounded-xl border border-slate-200 bg-white p-5">
+          <div className="mb-4 flex flex-wrap items-center justify-between gap-3">
+            <div><h2 className="text-lg font-semibold">Platform administrators</h2><p className="text-sm text-slate-500">Create additional accounts that can sign in here to manage pharmacies, subscriptions and platform admins.</p></div>
+            <button className={buttonClass} onClick={() => { setError(''); setNotice(''); setAdminOpen(true); }}><Plus size={16} />Create admin account</button>
+          </div>
+          <div className="overflow-x-auto"><table className="w-full min-w-[600px] text-left text-sm"><thead className="border-b border-slate-200 text-xs uppercase text-slate-500"><tr><th className="py-3">Administrator</th><th>Role</th><th>Status</th><th>Created</th></tr></thead><tbody className="divide-y divide-slate-100">
+            {admins.map((account) => <tr key={account.id}><td className="py-3 font-medium">{account.email}{account.email.toLowerCase() === adminEmail.toLowerCase() && <span className="ml-2 rounded-full bg-teal-50 px-2 py-0.5 text-xs font-normal text-teal-800">You</span>}</td><td className="py-3 text-xs">Platform admin</td><td className="py-3"><span className={`rounded-full px-2 py-1 text-xs ${account.active ? 'bg-teal-50 text-teal-800' : 'bg-slate-100 text-slate-600'}`}>{account.active ? 'Active' : 'Inactive'}</span></td><td className="py-3 text-xs">{new Date(account.created_at).toLocaleString()}</td></tr>)}
+            {!admins.length && <tr><td colSpan={4} className="py-6 text-center text-slate-500">No platform administrators loaded. Refresh after signing in again.</td></tr>}
+          </tbody></table></div>
+        </section>
         <section className="mb-8 grid gap-4 sm:grid-cols-2 lg:grid-cols-4">
           {summaryCards.map(({ title, value, Icon }) => <article key={title} className="rounded-xl border border-slate-200 bg-white p-5 shadow-sm"><div className="flex items-center justify-between text-sm text-slate-500"><span>{title}</span><Icon size={18} /></div><div className="mt-3 text-2xl font-bold">{value}</div></article>)}
         </section>
@@ -381,6 +419,7 @@ export function PlatformDashboard() {
       {createOpen && <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-950/40 p-4"><form onSubmit={(event) => void createTenant(event)} className="w-full max-w-md rounded-2xl bg-white p-6 shadow-xl"><h2 className="mb-4 text-lg font-bold">Register a pharmacy tenant</h2><label className="mb-4 block text-sm">Pharmacy name<input name="name" className={`${fieldClass} mt-1`} value={tenantName} onChange={(event) => updateTenantName(event.currentTarget.value)} required minLength={2} maxLength={120} /></label><label className="mb-5 block text-sm">Pharmacy short ID<input name="slug" className={`${fieldClass} mt-1`} value={tenantSlug} onChange={(event) => updateTenantSlug(event.currentTarget.value)} required maxLength={50} pattern="[a-z0-9](?:[a-z0-9-]{0,48}[a-z0-9])" autoCapitalize="none" /><span className="mt-1 block text-xs text-slate-500">Suggested from the pharmacy name. Use lowercase letters, numbers and hyphens; keep it unique. You can edit it.</span></label><div className="flex justify-end gap-2"><button type="button" className="rounded-lg border border-slate-300 px-4 py-2 text-sm" onClick={closeTenantForm}>Cancel</button><button className={buttonClass}>Register</button></div></form></div>}
       {inviteTenant && <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-950/40 p-4"><form onSubmit={(event) => void issueOwnerInvite(event)} className="w-full max-w-md rounded-2xl bg-white p-6 shadow-xl"><h2 className="mb-1 text-lg font-bold">Email owner invitation</h2><p className="mb-1 text-sm text-slate-500">{inviteTenant.name}</p><p className="mb-4 font-mono text-xs text-slate-600">Pharmacy ID: {inviteTenant.pharmacy_id}</p><label className="mb-4 block text-sm">Owner name<input name="displayName" className={`${fieldClass} mt-1`} required minLength={2} maxLength={120} /></label><label className="mb-5 block text-sm">Owner email<input name="email" type="email" className={`${fieldClass} mt-1`} defaultValue={inviteEmail} required /></label><p className="mb-4 text-xs text-amber-800">We’ll email the owner their pharmacy ID and one-time activation link. They choose their username when activating the account.</p><div className="flex justify-end gap-2"><button type="button" className="rounded-lg border border-slate-300 px-4 py-2 text-sm" onClick={() => setInviteTenant(null)}>Cancel</button><button className={buttonClass}>Send invitation</button></div></form></div>}
       {tokenTenant && <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-950/40 p-4"><form onSubmit={(event) => void issueToken(event)} className="w-full max-w-md rounded-2xl bg-white p-6 shadow-xl"><h2 className="mb-1 text-lg font-bold">Issue subscription token</h2><p className="mb-4 text-sm text-slate-500">{tokenTenant.name} · {tokenTenant.pharmacy_id}</p><label className="mb-4 block text-sm">Token label<input name="label" className={`${fieldClass} mt-1`} defaultValue="Subscription access" maxLength={120} required /></label><label className="mb-4 block text-sm">Expiry date (optional)<input name="expiresAt" type="date" className={`${fieldClass} mt-1`} /></label><p className="mb-4 text-xs text-amber-800">The full token is shown only once. Store it safely or share it with the pharmacy owner.</p><div className="flex justify-end gap-2"><button type="button" className="rounded-lg border border-slate-300 px-4 py-2 text-sm" onClick={() => setTokenTenant(null)}>Cancel</button><button className={buttonClass}>Create token</button></div></form></div>}
+      {adminOpen && <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-950/40 p-4"><form onSubmit={(event) => void createAdmin(event)} className="w-full max-w-md rounded-2xl bg-white p-6 shadow-xl"><h2 className="mb-1 text-lg font-bold">Create platform admin account</h2><p className="mb-4 text-sm text-slate-500">This account can sign in at /platform and manage pharmacies, subscriptions and other platform admins. It is separate from pharmacy owner accounts.</p><label className="mb-4 block text-sm">Administrator email<input name="email" type="email" autoComplete="off" className={`${fieldClass} mt-1`} required /></label><label className="mb-4 block text-sm">Password<input name="password" type="password" autoComplete="new-password" minLength={12} maxLength={1024} className={`${fieldClass} mt-1`} required /><span className="mt-1 block text-xs text-slate-500">Use 12 to 1024 characters.</span></label><label className="mb-5 block text-sm">Confirm password<input name="confirmPassword" type="password" autoComplete="new-password" minLength={12} maxLength={1024} className={`${fieldClass} mt-1`} required /></label><div className="flex justify-end gap-2"><button type="button" className="rounded-lg border border-slate-300 px-4 py-2 text-sm" onClick={() => setAdminOpen(false)}>Cancel</button><button className={buttonClass}>Create admin account</button></div></form></div>}
     </main>
   );
 }

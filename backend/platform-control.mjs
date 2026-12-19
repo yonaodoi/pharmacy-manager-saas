@@ -264,6 +264,35 @@ export function createPlatformControl({ pool, bootstrapSecret, ownerInviteMailer
         return { status: 200, body: { ok: true } };
       }
 
+      if (route === '/api/platform/admins' && method === 'GET') {
+        const result = await pool.query(
+          'SELECT id, email, active, created_at FROM platform_admins ORDER BY created_at ASC',
+        );
+        return { status: 200, body: { admins: result.rows } };
+      }
+
+      if (route === '/api/platform/admins' && method === 'POST') {
+        const email = normalizeEmail(body.email);
+        const password = String(body.password || '');
+        if (!validEmail(email) || password.length < 12 || password.length > 1024) {
+          return apiError(400, 'Enter a valid email and a password of 12 to 1024 characters.');
+        }
+        const existing = await pool.query('SELECT id FROM platform_admins WHERE email = $1', [email]);
+        if (existing.rowCount) return apiError(409, 'A platform administrator with this email already exists.');
+        const credential = passwordHash(password);
+        const created = await transaction(async (client) => {
+          const inserted = await client.query(
+            `INSERT INTO platform_admins (email, password_salt, password_hash)
+             VALUES ($1, $2, $3)
+             RETURNING id, email, active, created_at`,
+            [email, credential.salt, credential.hash],
+          );
+          await audit(client, admin.id, 'platform_admin_created', null, { email });
+          return inserted.rows[0];
+        });
+        return { status: 201, body: { admin: created } };
+      }
+
       if (route === '/api/platform/overview' && method === 'GET') {
         const [tenants, activity, owners] = await Promise.all([
           pool.query(`SELECT count(*)::int AS total,
@@ -484,7 +513,7 @@ export function createPlatformControl({ pool, bootstrapSecret, ownerInviteMailer
       return apiError(404, 'Platform control route not found.');
     } catch (error) {
       if (error?.code === 'owner_invite_email_delivery_failed') return apiError(502, error.message);
-      if (error?.code === '23505') return apiError(409, 'That tenant slug or account already exists.');
+      if (error?.code === '23505') return apiError(409, 'That email, tenant slug, or account already exists.');
       console.error('Platform control request failed:', error.message);
       return apiError(500, 'Platform control request failed.');
     }
