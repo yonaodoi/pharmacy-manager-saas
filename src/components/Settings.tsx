@@ -28,7 +28,7 @@ export function Settings({ initialTab }: { initialTab?: Tab } = {}) {
   const { adminCan, isOwner, profile } = useAuth();
   const localMainComputer = typeof window !== 'undefined' && ['localhost', '127.0.0.1', '::1'].includes(window.location.hostname.toLowerCase());
   const localTailscaleAccess = profile?.role === 'admin' && localMainComputer;
-  const allowed = useMemo<Record<Tab, boolean>>(() => ({ business: adminCan('admin_settings'), security: adminCan('admin_settings'), reports: adminCan('admin_letterhead'), staff: adminCan('admin_manage_staff'), backup: adminCan('admin_backups'), network: adminCan('admin_network') || adminCan('admin_device_access') || localTailscaleAccess, tracking: adminCan('admin_settings'), admin: isOwner, appearance: true, about: true }), [adminCan, isOwner, localTailscaleAccess]);
+  const allowed = useMemo<Record<Tab, boolean>>(() => ({ business: adminCan('admin_settings'), security: adminCan('admin_settings'), reports: adminCan('admin_letterhead'), staff: adminCan('admin_manage_staff'), backup: adminCan('admin_backups'), network: localMainComputer ? (adminCan('admin_network') || adminCan('admin_device_access') || localTailscaleAccess) : adminCan('admin_device_access'), tracking: adminCan('admin_settings'), admin: isOwner, appearance: true, about: true }), [adminCan, isOwner, localMainComputer, localTailscaleAccess]);
   const firstTab = useMemo(() => (Object.keys(allowed) as Tab[]).find((t) => allowed[t]) || 'appearance', [allowed]);
   // Opens on the tab asked for (Update ready), else the one last used, also after switching Retail / Wholesale.
   const [tab, setTabState] = useState<Tab>(() => {
@@ -70,15 +70,15 @@ export function Settings({ initialTab }: { initialTab?: Tab } = {}) {
   useEffect(() => { void serverVersion().then(setVersion); }, []);
   return (
     <div>
-      <PageHeader title={getMode() === 'wholesale' ? 'Admin Controls - Wholesale' : 'Admin Controls'} subtitle="One place for authorized business, staff, security, integrations, backup, network, and system controls." />
-      <Tabs tabs={[{ id: 'business', label: 'Business', hidden: !allowed.business }, { id: 'tracking', label: 'Product tracking', hidden: !allowed.tracking }, { id: 'security', label: 'Security & sign-out', hidden: !allowed.security }, { id: 'reports', label: 'Reports & letterhead', hidden: !allowed.reports }, { id: 'staff', label: 'Staff & access', hidden: !allowed.staff }, { id: 'backup', label: 'Backups', hidden: !allowed.backup }, { id: 'network', label: 'Network & VPN', hidden: !allowed.network }, { id: 'admin', label: 'Main Administrator Only', hidden: !allowed.admin }, { id: 'appearance', label: 'Appearance' }, { id: 'about', label: 'About & support' }]} value={show} onChange={setTab} />
+      <PageHeader title={getMode() === 'wholesale' ? 'Admin Controls - Wholesale' : 'Admin Controls'} subtitle="One place for authorized business, staff, security, integrations, backups and system controls." />
+      <Tabs tabs={[{ id: 'business', label: 'Business', hidden: !allowed.business }, { id: 'tracking', label: 'Product tracking', hidden: !allowed.tracking }, { id: 'security', label: 'Security & sign-out', hidden: !allowed.security }, { id: 'reports', label: 'Reports & letterhead', hidden: !allowed.reports }, { id: 'staff', label: 'Staff & access', hidden: !allowed.staff }, { id: 'backup', label: 'Backups', hidden: !allowed.backup }, { id: 'network', label: localMainComputer ? 'Network & VPN' : 'Device access', hidden: !allowed.network }, { id: 'admin', label: 'Main Administrator Only', hidden: !allowed.admin }, { id: 'appearance', label: 'Appearance' }, { id: 'about', label: 'About & support' }]} value={show} onChange={setTab} />
       {show === 'business' && <BusinessSettings />}
       {show === 'tracking' && <ProductTrackingSettings />}
       {show === 'security' && <SecuritySettings />}
       {show === 'reports' && <ReportSettings />}
       {show === 'staff' && <StaffSettings />}
       {show === 'backup' && <BackupSettings />}
-      {show === 'network' && <div className="max-w-5xl space-y-4">{adminCan('admin_network') && <ConnectDevicesCard />}{(adminCan('admin_network') || localTailscaleAccess) && <TailscalePanel />}{adminCan('admin_device_access') && <DeviceAccessCard />}</div>}
+      {show === 'network' && <div className="max-w-5xl space-y-4">{localMainComputer && adminCan('admin_network') && <ConnectDevicesCard />}{localMainComputer && (adminCan('admin_network') || localTailscaleAccess) && <TailscalePanel />}{adminCan('admin_device_access') && <DeviceAccessCard />}</div>}
       {show === 'admin' && <MainAdmin embedded />}
       {show === 'appearance' && <div className="grid grid-cols-1 xl:grid-cols-2 gap-4 items-start"><ThemePicker /><div className="space-y-4"><GlobalFeedbackSoundCard /><NotificationsCard /><AppearanceSettings /><InstallAppCard /></div></div>}
       {show === 'about' && <div className="max-w-xl"><AboutCard version={version} /></div>}
@@ -1022,6 +1022,8 @@ function WorksIn({ retail, wholesale, onChange }: { retail: boolean; wholesale: 
 function StaffSettings() {
   const { user, isOwner, settings } = useAuth();
   const sides = editionOf(settings);
+  const localMainComputer = typeof window !== 'undefined' && ['localhost', '127.0.0.1', '::1'].includes(window.location.hostname.toLowerCase());
+  const visibleAdminPermissions = localMainComputer ? ALL_ADMIN_PERMISSIONS : ALL_ADMIN_PERMISSIONS.filter((permission) => permission.key !== 'admin_network');
   const [staff, setStaff] = useState<Profile[] | null>(null);
   const [form, setForm] = useState({ email: '', username: '', full_name: '', role: 'dispenser' as Role, password: '', title: 'Cashier', customTitle: '' });
   const [busy, setBusy] = useState(false);
@@ -1080,7 +1082,7 @@ function StaffSettings() {
   // Counts only the restrictions that are shown (Use Retail / Use Wholesale are hidden unless the system is both).
   // Blocked items on the side(s) the person works in.
   const blocked = (p: Profile) => sidesShown(sides, !isBlocked(p.dispenser_permissions, 'can_use_retail'), !isBlocked(p.dispenser_permissions, 'can_use_wholesale')).reduce((t, side) => t + noSideKeys(ALL_DISPENSER_PERMISSIONS, GLOBAL_STAFF_KEYS).filter((x) => isBlocked(side === 'retail' ? p.dispenser_permissions : (p.wholesale_permissions ?? p.dispenser_permissions), x.key)).length, 0);
-  const adminBlocked = (p: Profile) => sidesShown(sides, p.admin_permissions?.admin_retail !== true, p.admin_permissions?.admin_wholesale !== true).reduce((t, side) => t + noSideKeys(ALL_ADMIN_PERMISSIONS, GLOBAL_ADMIN_KEYS).filter((x) => (side === 'retail' ? p.admin_permissions : (p.admin_permissions_ws ?? p.admin_permissions))?.[x.key] === true).length, 0) + ALL_ADMIN_PERMISSIONS.filter((x) => GLOBAL_ADMIN_KEYS.has(x.key) && !SIDE_KEYS.has(x.key) && p.admin_permissions?.[x.key] === true).length;
+  const adminBlocked = (p: Profile) => sidesShown(sides, p.admin_permissions?.admin_retail !== true, p.admin_permissions?.admin_wholesale !== true).reduce((t, side) => t + noSideKeys(visibleAdminPermissions, GLOBAL_ADMIN_KEYS).filter((x) => (side === 'retail' ? p.admin_permissions : (p.admin_permissions_ws ?? p.admin_permissions))?.[x.key] === true).length, 0) + visibleAdminPermissions.filter((x) => GLOBAL_ADMIN_KEYS.has(x.key) && !SIDE_KEYS.has(x.key) && p.admin_permissions?.[x.key] === true).length;
   return (
     <div className="space-y-4">
     <CollapsibleSection id="settings-staff-access" title="Staff accounts and access" subtitle="Accounts, role restrictions, and per-module archive permissions.">
@@ -1145,13 +1147,13 @@ function StaffSettings() {
         </Modal>
       )}
       {adminPerms && (
-        <Modal open onClose={() => setAdminPerms(null)} title={`Administrator restrictions for ${adminPerms.p.full_name}`} subtitle="Tick what they must NOT do." size="lg" footer={<><Button variant="ghost" className="mr-auto" onClick={() => setAdminPerms({ ...adminPerms, draft: Object.fromEntries(ALL_ADMIN_PERMISSIONS.map((x) => [x.key, false])), draftW: {} })}>Clear all</Button><Button variant="secondary" onClick={() => setAdminPerms(null)}>Cancel</Button><Button onClick={async () => { if (await update(adminPerms.p, { adminPerms: adminPerms.draft, adminPermsW: adminPerms.draftW })) { toast('Administrator restrictions saved.', 'success'); setAdminPerms(null); } }}>Save restrictions</Button></>}>
+        <Modal open onClose={() => setAdminPerms(null)} title={`Administrator restrictions for ${adminPerms.p.full_name}`} subtitle="Tick what they must NOT do." size="lg" footer={<><Button variant="ghost" className="mr-auto" onClick={() => setAdminPerms({ ...adminPerms, draft: { ...adminPerms.draft, ...Object.fromEntries(visibleAdminPermissions.map((x) => [x.key, false])) }, draftW: {} })}>Clear all</Button><Button variant="secondary" onClick={() => setAdminPerms(null)}>Cancel</Button><Button onClick={async () => { if (await update(adminPerms.p, { adminPerms: adminPerms.draft, adminPermsW: adminPerms.draftW })) { toast('Administrator restrictions saved.', 'success'); setAdminPerms(null); } }}>Save restrictions</Button></>}>
           <p className="text-sm text-slate-600 mb-3">Only the main administrator manages administrators.</p>
           {sides === 'both' && <WorksIn retail={adminPerms.draft.admin_retail !== true} wholesale={adminPerms.draft.admin_wholesale !== true} onChange={(r, w) => setAdminPerms({ ...adminPerms, draft: { ...adminPerms.draft, admin_retail: !r, admin_wholesale: !w } })} />}
           <RestrictionList sections={[...sidesShown(sides, adminPerms.draft.admin_retail !== true, adminPerms.draft.admin_wholesale !== true).map((side): RSection => side === 'retail'
-            ? { id: 'retail', title: 'Retail', items: noSideKeys(ALL_ADMIN_PERMISSIONS, GLOBAL_ADMIN_KEYS), isBlocked: (k) => adminPerms.draft[k as AdminPermission] === true, onChange: (k, v) => setAdminPerms({ ...adminPerms, draft: { ...adminPerms.draft, [k]: v } }) }
-            : { id: 'wholesale', title: 'Wholesale', items: noSideKeys(ALL_ADMIN_PERMISSIONS, GLOBAL_ADMIN_KEYS), isBlocked: (k) => adminPerms.draftW[k as AdminPermission] === true, onChange: (k, v) => setAdminPerms({ ...adminPerms, draftW: { ...adminPerms.draftW, [k]: v } }) }),
-            { id: 'general', title: 'Both sides', items: ALL_ADMIN_PERMISSIONS.filter((x) => GLOBAL_ADMIN_KEYS.has(x.key) && !SIDE_KEYS.has(x.key)), isBlocked: (k) => adminPerms.draft[k as AdminPermission] === true, onChange: (k, v) => setAdminPerms({ ...adminPerms, draft: { ...adminPerms.draft, [k]: v } }) }]} />
+            ? { id: 'retail', title: 'Retail', items: noSideKeys(visibleAdminPermissions, GLOBAL_ADMIN_KEYS), isBlocked: (k) => adminPerms.draft[k as AdminPermission] === true, onChange: (k, v) => setAdminPerms({ ...adminPerms, draft: { ...adminPerms.draft, [k]: v } }) }
+            : { id: 'wholesale', title: 'Wholesale', items: noSideKeys(visibleAdminPermissions, GLOBAL_ADMIN_KEYS), isBlocked: (k) => adminPerms.draftW[k as AdminPermission] === true, onChange: (k, v) => setAdminPerms({ ...adminPerms, draftW: { ...adminPerms.draftW, [k]: v } }) }),
+            { id: 'general', title: 'Both sides', items: visibleAdminPermissions.filter((x) => GLOBAL_ADMIN_KEYS.has(x.key) && !SIDE_KEYS.has(x.key)), isBlocked: (k) => adminPerms.draft[k as AdminPermission] === true, onChange: (k, v) => setAdminPerms({ ...adminPerms, draft: { ...adminPerms.draft, [k]: v } }) }]} />
         </Modal>
       )}
       {archivePerms && (
