@@ -8,23 +8,24 @@ export function createOwnerInviteMailer(env = process.env, createTransport = nod
     return {
       error: `Owner invitation email is not configured. Set ${missing.join(', ')} in the server environment.`,
       send: null,
+      sendPasswordReset: null,
     };
   }
 
   const port = Number(env.SMTP_PORT);
   if (!Number.isInteger(port) || port < 1 || port > 65535) {
-    return { error: 'SMTP_PORT must be a valid port number.', send: null };
+    return { error: 'SMTP_PORT must be a valid port number.', send: null, sendPasswordReset: null };
   }
 
   let appUrl;
   try {
     appUrl = new URL(env.PUBLIC_APP_URL);
   } catch {
-    return { error: 'PUBLIC_APP_URL must be a valid HTTPS URL.', send: null };
+    return { error: 'PUBLIC_APP_URL must be a valid HTTPS URL.', send: null, sendPasswordReset: null };
   }
   const isLocalHttp = appUrl.protocol === 'http:' && ['localhost', '127.0.0.1'].includes(appUrl.hostname);
   if ((appUrl.protocol !== 'https:' && !isLocalHttp) || appUrl.username || appUrl.password) {
-    return { error: 'PUBLIC_APP_URL must use HTTPS, except for localhost development.', send: null };
+    return { error: 'PUBLIC_APP_URL must use HTTPS, except for localhost development.', send: null, sendPasswordReset: null };
   }
 
   const secure = port === 465;
@@ -38,13 +39,21 @@ export function createOwnerInviteMailer(env = process.env, createTransport = nod
     greetingTimeout: 10_000,
     socketTimeout: 20_000,
   });
+  const send = async (message) => {
+    const delivery = await transport.sendMail(message);
+    if (!delivery.accepted?.some((recipient) => String(recipient).toLowerCase() === message.to.toLowerCase())) {
+      const error = new Error('SMTP server did not accept the recipient.');
+      error.code = 'EENVELOPE';
+      throw error;
+    }
+  };
 
   return {
     error: null,
     send: async ({ email, displayName, pharmacyId, pharmacyName, inviteToken, expiresInDays }) => {
       const activationUrl = new URL('/tenant', appUrl);
       activationUrl.searchParams.set('invite', inviteToken);
-      const delivery = await transport.sendMail({
+      await send({
         from: String(env.SMTP_FROM).trim(),
         to: email,
         subject: 'Your Pharmacy Manager owner invitation',
@@ -63,11 +72,24 @@ export function createOwnerInviteMailer(env = process.env, createTransport = nod
           'If you were not expecting this invitation, you can ignore this email.',
         ].join('\n'),
       });
-      if (!delivery.accepted?.some((recipient) => String(recipient).toLowerCase() === email.toLowerCase())) {
-        const error = new Error('SMTP server did not accept the invitation recipient.');
-        error.code = 'EENVELOPE';
-        throw error;
-      }
+    },
+    sendPasswordReset: async ({ email, resetToken, expiresInMinutes }) => {
+      const resetUrl = new URL('/platform', appUrl);
+      resetUrl.searchParams.set('reset', resetToken);
+      await send({
+        from: String(env.SMTP_FROM).trim(),
+        to: email,
+        subject: 'Reset your Pharmacy Manager platform password',
+        text: [
+          'A password reset was requested for your Pharmacy Manager platform administrator account.',
+          '',
+          'Set a new password using this one-time link:',
+          resetUrl.toString(),
+          '',
+          `This link expires in ${expiresInMinutes} minutes and can only be used once.`,
+          'If you did not request this reset, you can ignore this email.',
+        ].join('\n'),
+      });
     },
   };
 }

@@ -178,6 +178,15 @@ assert.equal(smtpOptions.requireTLS, true);
 assert.equal(sentEmail.to, 'owner@example.com');
 assert.match(sentEmail.text, /Pharmacy ID: PH123/);
 assert.match(sentEmail.text, /https:\/\/pharmacy-manager\.example\/tenant\?invite=one_time_test_token/);
+await configuredMailer.sendPasswordReset({
+  email: 'admin@example.com',
+  resetToken: 'one_time_reset_token',
+  expiresInMinutes: 30,
+});
+assert.equal(sentEmail.to, 'admin@example.com');
+assert.match(sentEmail.subject, /reset your Pharmacy Manager platform password/i);
+assert.match(sentEmail.text, /https:\/\/pharmacy-manager\.example\/platform\?reset=one_time_reset_token/);
+assert.match(sentEmail.text, /expires in 30 minutes/);
 
 const inviteTenantId = '11111111-1111-4111-8111-111111111111';
 const inviteQueryLog = [];
@@ -249,11 +258,131 @@ assert.equal(failedDelivery.status, 502);
 assert.match(failedDelivery.body.error, /No invitation was saved/);
 assert.ok(inviteQueryLog.includes('ROLLBACK'), 'failed email delivery rolls back the invitation');
 
+const resetAdminId = '22222222-2222-4222-8222-222222222222';
+const resetRows = new Map();
+const resetQueries = [];
+let resetAdminExists = false;
+let deliveredResetEmail;
+let savedPassword;
+let resetSessionsDeleted = false;
+const resetMailer = {
+  sendPasswordReset: async (message) => { deliveredResetEmail = message; },
+};
+const resetPool = {
+  query: async (sql, params = []) => {
+    resetQueries.push({ sql, params });
+    if (sql.startsWith('DELETE FROM platform_auth_attempts')) return { rows: [], rowCount: 0 };
+    if (sql.includes('SELECT count(*)')) return { rows: [{ attempts: 0 }] };
+    if (sql.startsWith('SELECT id, email FROM platform_admins')) {
+      return { rows: resetAdminExists ? [{ id: resetAdminId, email: 'admin@example.com' }] : [], rowCount: Number(resetAdminExists) };
+    }
+    if (sql.startsWith('INSERT INTO platform_auth_attempts')) return { rows: [], rowCount: 1 };
+    throw new Error(`Unexpected password-reset pool query: ${sql}`);
+  },
+  connect: async () => ({
+    query: async (sql, params = []) => {
+      resetQueries.push({ sql, params });
+      if (['BEGIN', 'COMMIT', 'ROLLBACK'].includes(sql)) return { rows: [], rowCount: 0 };
+      if (sql.startsWith('DELETE FROM platform_admin_password_resets WHERE expires_at')) {
+        for (const [hash, entry] of resetRows) {
+          if (entry.adminId === params[0]) resetRows.delete(hash);
+        }
+        return { rows: [], rowCount: 1 };
+      }
+      if (sql.startsWith('INSERT INTO platform_admin_password_resets')) {
+        resetRows.set(params[0], { adminId: params[1] });
+        return { rows: [], rowCount: 1 };
+      }
+      if (sql.startsWith('SELECT admin_id FROM platform_admin_password_resets')) {
+        const entry = resetRows.get(params[0]);
+        return { rows: entry ? [{ admin_id: entry.adminId }] : [], rowCount: Number(Boolean(entry)) };
+      }
+      if (sql.startsWith('UPDATE platform_admins')) {
+        savedPassword = params;
+        return { rows: [{ id: params[0] }], rowCount: 1 };
+      }
+      if (sql.startsWith('DELETE FROM platform_admin_password_resets WHERE admin_id')) {
+        for (const [hash, entry] of resetRows) {
+          if (entry.adminId === params[0]) resetRows.delete(hash);
+        }
+        return { rows: [], rowCount: 1 };
+      }
+      if (sql.startsWith('DELETE FROM platform_admin_sessions')) {
+        resetSessionsDeleted = true;
+        return { rows: [], rowCount: 1 };
+      }
+      throw new Error(`Unexpected password-reset transaction query: ${sql}`);
+    },
+    release: () => undefined,
+  }),
+};
+const resetRequest = {
+  method: 'POST',
+  route: '/api/platform/password-reset/request',
+  headers: {},
+  body: { email: 'ADMIN@example.com' },
+};
+const unknownAccountReset = await createPlatformControl({
+  pool: resetPool,
+  bootstrapSecret: '',
+  ownerInviteMailer: resetMailer,
+}).handle(resetRequest);
+assert.equal(unknownAccountReset.status, 200);
+resetAdminExists = true;
+const knownAccountReset = await createPlatformControl({
+  pool: resetPool,
+  bootstrapSecret: '',
+  ownerInviteMailer: resetMailer,
+}).handle(resetRequest);
+assert.deepEqual(knownAccountReset, unknownAccountReset, 'password-reset responses do not reveal whether the email is registered');
+assert.equal(deliveredResetEmail, undefined, 'password-reset responses do not wait for email delivery');
+await new Promise((resolve) => setImmediate(resolve));
+assert.equal(deliveredResetEmail.email, 'admin@example.com');
+const resetUrl = new URL(deliveredResetEmail.resetToken
+  ? `https://pharmacy-manager.example/platform?reset=${deliveredResetEmail.resetToken}`
+  : 'https://pharmacy-manager.example/platform');
+assert.match(resetUrl.searchParams.get('reset'), /^[A-Za-z0-9_-]{43}$/, 'reset email receives a high-entropy single-use token');
+assert.equal(Object.hasOwn(knownAccountReset.body, 'token'), false, 'the raw reset token is never returned by the API');
+const storedResetHash = [...resetRows.keys()][0];
+assert.notEqual(storedResetHash, resetUrl.searchParams.get('reset'), 'only the token hash is stored');
+
+const resetConfirmation = await createPlatformControl({
+  pool: resetPool,
+  bootstrapSecret: '',
+  ownerInviteMailer: resetMailer,
+}).handle({
+  method: 'POST',
+  route: '/api/platform/password-reset/confirm',
+  headers: {},
+  body: { token: resetUrl.searchParams.get('reset'), password: 'a-new-secret-password' },
+});
+assert.equal(resetConfirmation.status, 200);
+assert.equal(savedPassword[0], resetAdminId);
+assert.notEqual(savedPassword[2], 'a-new-secret-password', 'the password is stored as a scrypt hash, not plaintext');
+assert.equal(savedPassword[1].length, 32, 'the password receives a fresh 16-byte salt');
+assert.equal(savedPassword[2].length, 128, 'the password is stored as a 64-byte scrypt hash');
+assert.equal(resetSessionsDeleted, true, 'password reset revokes existing admin sessions');
+assert.equal(resetRows.size, 0, 'successful password reset consumes reset tokens');
+const reusedReset = await createPlatformControl({
+  pool: resetPool,
+  bootstrapSecret: '',
+  ownerInviteMailer: resetMailer,
+}).handle({
+  method: 'POST',
+  route: '/api/platform/password-reset/confirm',
+  headers: {},
+  body: { token: resetUrl.searchParams.get('reset'), password: 'another-new-password' },
+});
+assert.equal(reusedReset.status, 400, 'a reset token cannot be reused');
+
 const migration = await readFile(new URL('../migrations/001_platform_control.sql', import.meta.url), 'utf8');
 assert.match(migration, /ENABLE ROW LEVEL SECURITY/);
 assert.match(migration, /FORCE ROW LEVEL SECURITY/);
 assert.match(migration, /current_setting\('app\.tenant_id', true\)/);
 assert.match(migration, /platform_auth_attempts/);
+const passwordResetMigration = await readFile(new URL('../migrations/006_platform_admin_password_resets.sql', import.meta.url), 'utf8');
+assert.match(passwordResetMigration, /token_hash text PRIMARY KEY/);
+assert.match(passwordResetMigration, /REFERENCES platform_admins\(id\) ON DELETE CASCADE/);
 const businessMigration = await readFile(new URL('../migrations/002_tenant_business_records.sql', import.meta.url), 'utf8');
 assert.match(businessMigration, /record_id TYPE text USING record_id::text/);
 assert.match(businessMigration, /PRIMARY KEY \(tenant_id, record_type, record_id\)/);

@@ -1,6 +1,7 @@
 import crypto from 'node:crypto';
 
 const SESSION_TTL_MS = 12 * 60 * 60 * 1000;
+const PASSWORD_RESET_TTL_MS = 30 * 60 * 1000;
 const hashToken = (token) => crypto.createHash('sha256').update(String(token)).digest('hex');
 const safeEqual = (left, right) => {
   const a = Buffer.from(String(left || ''));
@@ -158,6 +159,97 @@ export function createPlatformControl({ pool, bootstrapSecret, ownerInviteMailer
         }
         await pool.query('DELETE FROM platform_auth_attempts WHERE subject_hash = $1', [subjectHash]);
         return { status: 200, body: { admin: { id: admin.id, email: admin.email }, token: await issueSession(admin.id) } };
+      }
+
+      if (route === '/api/platform/password-reset/request' && method === 'POST') {
+        const email = normalizeEmail(body.email).slice(0, 254);
+        const subjectHash = hashToken(`password-reset:${email}`);
+        const genericResponse = {
+          status: 200,
+          body: { ok: true, message: 'If an active platform administrator account matches that email, a reset link will be sent.' },
+        };
+        await pool.query('DELETE FROM platform_auth_attempts WHERE attempted_at < now() - interval \'1 day\'');
+        const attempts = await pool.query(
+          `SELECT count(*)::int AS attempts FROM platform_auth_attempts
+           WHERE subject_hash = $1 AND attempted_at > now() - interval '1 hour'`,
+          [subjectHash],
+        );
+        if (attempts.rows[0].attempts >= 3) return genericResponse;
+        await pool.query('INSERT INTO platform_auth_attempts (subject_hash) VALUES ($1)', [subjectHash]);
+        if (!validEmail(email) || !ownerInviteMailer?.sendPasswordReset) return genericResponse;
+
+        const adminResult = await pool.query(
+          'SELECT id, email FROM platform_admins WHERE email = $1 AND active = true',
+          [email],
+        );
+        const admin = adminResult.rows[0];
+        if (!admin) return genericResponse;
+
+        const resetToken = crypto.randomBytes(32).toString('base64url');
+        const resetTokenHash = hashToken(resetToken);
+        await transaction(async (client) => {
+          await client.query('DELETE FROM platform_admin_password_resets WHERE expires_at <= now() OR admin_id = $1', [admin.id]);
+          await client.query(
+            `INSERT INTO platform_admin_password_resets (token_hash, admin_id, expires_at)
+             VALUES ($1, $2, now() + ($3 * interval '1 millisecond'))`,
+            [resetTokenHash, admin.id, PASSWORD_RESET_TTL_MS],
+          );
+        });
+        setImmediate(() => {
+          void (async () => {
+            try {
+              await ownerInviteMailer.sendPasswordReset({
+                email: admin.email,
+                resetToken,
+                expiresInMinutes: PASSWORD_RESET_TTL_MS / 60_000,
+              });
+            } catch (error) {
+              console.error('Platform admin password reset email delivery failed:', error?.code || 'unknown error');
+              try {
+                await pool.query('DELETE FROM platform_admin_password_resets WHERE token_hash = $1', [resetTokenHash]);
+              } catch (cleanupError) {
+                console.error('Platform admin password reset cleanup failed:', cleanupError?.code || 'unknown error');
+              }
+            }
+          })();
+        });
+        return genericResponse;
+      }
+
+      if (route === '/api/platform/password-reset/confirm' && method === 'POST') {
+        const resetToken = String(body.token || '');
+        const password = body.password;
+        if (!/^[A-Za-z0-9_-]{43}$/.test(resetToken)) return apiError(400, 'This reset link is invalid or expired.');
+        if (typeof password !== 'string' || password.length < 12 || password.length > 1024) {
+          return apiError(400, 'Choose a password between 12 and 1024 characters.');
+        }
+        const resetTokenHash = hashToken(resetToken);
+        const updated = await transaction(async (client) => {
+          const reset = await client.query(
+            `SELECT admin_id FROM platform_admin_password_resets
+             WHERE token_hash = $1 AND expires_at > now()
+             FOR UPDATE`,
+            [resetTokenHash],
+          );
+          if (!reset.rowCount) return false;
+          const credential = passwordHash(password);
+          const adminResult = await client.query(
+            `UPDATE platform_admins
+             SET password_salt = $2, password_hash = $3
+             WHERE id = $1 AND active = true
+             RETURNING id`,
+            [reset.rows[0].admin_id, credential.salt, credential.hash],
+          );
+          if (!adminResult.rowCount) {
+            await client.query('DELETE FROM platform_admin_password_resets WHERE admin_id = $1', [reset.rows[0].admin_id]);
+            return false;
+          }
+          await client.query('DELETE FROM platform_admin_password_resets WHERE admin_id = $1', [reset.rows[0].admin_id]);
+          await client.query('DELETE FROM platform_admin_sessions WHERE admin_id = $1', [reset.rows[0].admin_id]);
+          return true;
+        });
+        if (!updated) return apiError(400, 'This reset link is invalid or expired.');
+        return { status: 200, body: { ok: true } };
       }
 
       const admin = await readAdmin(headers);
