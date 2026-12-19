@@ -30,6 +30,7 @@ import { clearGlovoPartner, configureGlovoPartner, glovoPartnerConfig, glovoPart
 import { createSecurityMonitor } from './security-monitor.mjs';
 import { createPlatformControl } from './platform-control.mjs';
 import { ensurePlatformAdminPasswordResetSchema } from './platform-admin-password-reset-migration.mjs';
+import { ensurePlatformSubscriptionSchema } from './platform-subscription-migration.mjs';
 import { createOwnerInviteMailer } from './owner-invitation-email.mjs';
 import { createTenantAuth } from './tenant-auth.mjs';
 import { BUSINESS_RECORD_TYPES } from './business-record-types.mjs';
@@ -95,6 +96,17 @@ if (platformPool) {
   } catch (error) {
     console.error(
       'Platform admin password reset schema migration failed; password recovery is unavailable until it is applied:',
+      error.code || error.message,
+    );
+  }
+  try {
+    const migrated = await ensurePlatformSubscriptionSchema(platformPool);
+    console.info(migrated
+      ? 'Applied the platform subscription token schema migration.'
+      : 'Platform subscription token schema is already present.');
+  } catch (error) {
+    console.error(
+      'Platform subscription token schema migration failed; subscription tokens are unavailable until it is applied:',
       error.code || error.message,
     );
   }

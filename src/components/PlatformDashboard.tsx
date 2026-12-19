@@ -9,6 +9,7 @@ type Tenant = {
   status: 'provisioning' | 'active' | 'suspended';
   plan_code: string;
   subscription_status: string;
+  subscription_expires_at?: string | null;
   owner_email?: string | null;
   owner_username?: string | null;
   owner_status?: string | null;
@@ -19,6 +20,19 @@ type Overview = {
   owners: { invited: number; active: number };
   activity: Array<{ id: number; action: string; tenant_id: string | null; created_at: string }>;
   usage: { tracked: boolean };
+};
+type PlatformToken = {
+  id: string;
+  tenant_id: string;
+  label: string;
+  token_prefix: string;
+  status: 'active' | 'revoked';
+  expires_at?: string | null;
+  created_at: string;
+  revoked_at?: string | null;
+  last_used_at?: string | null;
+  tenant_name?: string;
+  tenant_pharmacy_id?: string;
 };
 type AuthMode = 'sign-in' | 'request-reset' | 'confirm-reset';
 const PLAN_OPTIONS = [
@@ -71,21 +85,26 @@ export function PlatformDashboard() {
   const [setupComplete, setSetupComplete] = useState(true);
   const [bootstrapConfigured, setBootstrapConfigured] = useState(false);
   const [tenants, setTenants] = useState<Tenant[]>([]);
+  const [tokens, setTokens] = useState<PlatformToken[]>([]);
   const [overview, setOverview] = useState<Overview | null>(null);
   const [inviteTenant, setInviteTenant] = useState<Tenant | null>(null);
   const [inviteEmail, setInviteEmail] = useState('');
   const [inviteNotice, setInviteNotice] = useState<{ tenantId: string; email: string; expiresInDays: number } | null>(null);
+  const [tokenTenant, setTokenTenant] = useState<Tenant | null>(null);
+  const [issuedToken, setIssuedToken] = useState<{ tenantName: string; token: string; label: string } | null>(null);
   const [createOpen, setCreateOpen] = useState(false);
   const [tenantName, setTenantName] = useState('');
   const [tenantSlug, setTenantSlug] = useState('');
   const [slugManuallyEdited, setSlugManuallyEdited] = useState(false);
 
   const load = useCallback(async (sessionToken: string) => {
-    const [tenantResult, summary] = await Promise.all([
+    const [tenantResult, summary, tokenResult] = await Promise.all([
       request<{ tenants: Tenant[] }>('/api/platform/tenants', sessionToken),
       request<Overview>('/api/platform/overview', sessionToken),
+      request<{ tokens: PlatformToken[] }>('/api/platform/tokens', sessionToken).catch(() => ({ tokens: [] })),
     ]);
     setTenants(tenantResult.tenants);
+    setTokens(tokenResult.tokens);
     setOverview(summary);
   }, []);
 
@@ -201,10 +220,53 @@ export function PlatformDashboard() {
     event.preventDefault();
     const data = new FormData(event.currentTarget);
     try {
-      await request(`/api/platform/tenants/${tenant.id}`, token, { planCode: data.get('plan'), subscriptionStatus: data.get('subscription') }, 'PATCH');
-      setNotice('Plan/subscription metadata saved. No billing or payment was initiated.');
+      const expiresValue = String(data.get('subscriptionExpiresAt') || '').trim();
+      await request(`/api/platform/tenants/${tenant.id}`, token, {
+        planCode: data.get('plan'),
+        subscriptionStatus: data.get('subscription'),
+        subscriptionExpiresAt: expiresValue ? new Date(`${expiresValue}T23:59:59`).toISOString() : null,
+      }, 'PATCH');
+      setNotice('Plan, subscription status and expiry saved. No billing or payment was initiated.');
       await load(token);
     } catch (cause) { setError(cause instanceof Error ? cause.message : String(cause)); }
+  };
+
+  const issueToken = async (event: FormEvent<HTMLFormElement>) => {
+    event.preventDefault();
+    if (!tokenTenant) return;
+    const data = new FormData(event.currentTarget);
+    setError(''); setNotice('');
+    try {
+      const expiresValue = String(data.get('expiresAt') || '').trim();
+      const result = await request<{ token: string; record: PlatformToken }>(`/api/platform/tenants/${tokenTenant.id}/tokens`, token, {
+        label: data.get('label'),
+        expiresAt: expiresValue ? new Date(`${expiresValue}T23:59:59`).toISOString() : null,
+      }, 'POST');
+      setIssuedToken({ tenantName: tokenTenant.name, token: result.token, label: result.record.label });
+      setTokenTenant(null);
+      await load(token);
+    } catch (cause) { setError(cause instanceof Error ? cause.message : String(cause)); }
+  };
+
+  const revokeToken = async (record: PlatformToken) => {
+    if (!window.confirm(`Revoke token "${record.label}" for ${record.tenant_name || 'this pharmacy'}?`)) return;
+    setError(''); setNotice('');
+    try {
+      await request(`/api/platform/tokens/${record.id}/revoke`, token, {}, 'POST');
+      setNotice('Subscription token revoked.');
+      await load(token);
+    } catch (cause) { setError(cause instanceof Error ? cause.message : String(cause)); }
+  };
+
+  const copyToken = async (value: string) => {
+    setError(''); setNotice('');
+    try {
+      if (!navigator.clipboard?.writeText) throw new Error('Clipboard access is unavailable in this browser.');
+      await navigator.clipboard.writeText(value);
+      setNotice('Subscription token copied to clipboard.');
+    } catch (cause) {
+      setError(cause instanceof Error ? cause.message : String(cause));
+    }
   };
 
   const issueOwnerInvite = async (event: FormEvent<HTMLFormElement>) => {
@@ -297,10 +359,18 @@ export function PlatformDashboard() {
           <div className="mb-4 flex flex-wrap items-center justify-between gap-3"><div><h2 className="text-lg font-semibold">Pharmacy tenants</h2><p className="text-sm text-slate-500">Register a pharmacy first, then email an owner invitation from its row.</p></div><button className={buttonClass} onClick={openTenantForm}><Plus size={16} />Register tenant</button></div>
           <div className="overflow-x-auto"><table className="w-full min-w-[900px] text-left text-sm"><thead className="border-b border-slate-200 text-xs uppercase text-slate-500"><tr><th className="py-3">Pharmacy</th><th>Lifecycle</th><th>Owner</th><th>Plan</th><th>Subscription</th><th>Actions</th></tr></thead><tbody className="divide-y divide-slate-100">
             {tenants.map((tenant) => <Fragment key={tenant.id}>
-              <tr className="align-top"><td className="py-4"><div className="font-semibold">{tenant.name}</div><div className="font-mono text-xs text-slate-600">{tenant.pharmacy_id}</div><div className="text-xs text-slate-500">{tenant.slug}</div></td><td className="py-4"><span className="rounded-full bg-slate-100 px-2 py-1 text-xs">{label(tenant.status)}</span></td><td className="py-4">{tenant.owner_email || <span className="text-slate-400">Not created</span>}<div className="font-mono text-xs text-slate-600">{tenant.owner_username ? `@${tenant.owner_username}` : ''}</div><div className="text-xs text-slate-500">{tenant.owner_status ? label(tenant.owner_status) : ''}</div></td><td className="py-4">{tenant.plan_code}</td><td className="py-4">{tenant.subscription_status}</td><td className="py-4"><div className="flex flex-wrap gap-2"><button className="rounded border border-slate-300 px-2 py-1 text-xs" onClick={() => void setStatus(tenant)}>{tenant.status === 'active' ? 'Suspend' : 'Activate'}</button><button className="rounded border border-slate-300 px-2 py-1 text-xs" onClick={() => { setInviteNotice(null); setInviteTenant(tenant); setInviteEmail(tenant.owner_email || ''); }}>Email owner invite</button></div><form onSubmit={(event) => void savePlan(event, tenant)} className="mt-2 flex gap-1"><select aria-label={`${tenant.name} plan`} name="plan" defaultValue={tenant.plan_code} className="w-28 rounded border border-slate-300 bg-white px-2 py-1 text-xs">{!PLAN_OPTIONS.some((option) => option.value === tenant.plan_code) && <option value={tenant.plan_code}>{label(tenant.plan_code)}</option>}{PLAN_OPTIONS.map((option) => <option key={option.value} value={option.value}>{option.label}</option>)}</select><input aria-label={`${tenant.name} subscription`} name="subscription" defaultValue={tenant.subscription_status} className="w-28 rounded border border-slate-300 px-2 py-1 text-xs" /><button className="rounded border border-slate-300 px-2 py-1 text-xs">Save</button></form></td></tr>
+              <tr className="align-top"><td className="py-4"><div className="font-semibold">{tenant.name}</div><div className="font-mono text-xs text-slate-600">{tenant.pharmacy_id}</div><div className="text-xs text-slate-500">{tenant.slug}</div></td><td className="py-4"><span className="rounded-full bg-slate-100 px-2 py-1 text-xs">{label(tenant.status)}</span></td><td className="py-4">{tenant.owner_email || <span className="text-slate-400">Not created</span>}<div className="font-mono text-xs text-slate-600">{tenant.owner_username ? `@${tenant.owner_username}` : ''}</div><div className="text-xs text-slate-500">{tenant.owner_status ? label(tenant.owner_status) : ''}</div></td><td className="py-4">{tenant.plan_code}</td><td className="py-4">{tenant.subscription_status}{tenant.subscription_expires_at && <div className="text-xs text-slate-500">Expires {new Date(tenant.subscription_expires_at).toLocaleDateString()}</div>}</td><td className="py-4"><div className="flex flex-wrap gap-2"><button className="rounded border border-slate-300 px-2 py-1 text-xs" onClick={() => void setStatus(tenant)}>{tenant.status === 'active' ? 'Suspend' : 'Activate'}</button><button className="rounded border border-slate-300 px-2 py-1 text-xs" onClick={() => { setInviteNotice(null); setInviteTenant(tenant); setInviteEmail(tenant.owner_email || ''); }}>Email owner invite</button><button className="rounded border border-slate-300 px-2 py-1 text-xs" onClick={() => setTokenTenant(tenant)}>New token</button></div><form onSubmit={(event) => void savePlan(event, tenant)} className="mt-2 flex flex-wrap items-center gap-1"><select aria-label={`${tenant.name} plan`} name="plan" defaultValue={tenant.plan_code} className="w-28 rounded border border-slate-300 bg-white px-2 py-1 text-xs">{!PLAN_OPTIONS.some((option) => option.value === tenant.plan_code) && <option value={tenant.plan_code}>{label(tenant.plan_code)}</option>}{PLAN_OPTIONS.map((option) => <option key={option.value} value={option.value}>{option.label}</option>)}</select><input aria-label={`${tenant.name} subscription`} name="subscription" defaultValue={tenant.subscription_status} className="w-28 rounded border border-slate-300 px-2 py-1 text-xs" /><input aria-label={`${tenant.name} subscription expiry`} name="subscriptionExpiresAt" type="date" defaultValue={tenant.subscription_expires_at ? new Date(tenant.subscription_expires_at).toISOString().slice(0, 10) : ''} className="rounded border border-slate-300 bg-white px-2 py-1 text-xs" title="Subscription expiry date" /><button className="rounded border border-slate-300 px-2 py-1 text-xs">Save</button></form></td></tr>
               {inviteNotice?.tenantId === tenant.id && <tr><td colSpan={6} className="pb-3"><div role="status" className="flex items-center justify-between gap-3 rounded-lg bg-teal-50 p-3 text-sm text-teal-900"><span>Invitation sent to {inviteNotice.email}. It includes the pharmacy ID and a one-time activation link that expires in {inviteNotice.expiresInDays} days.</span><button type="button" className="shrink-0 underline" onClick={() => setInviteNotice(null)}>Dismiss</button></div></td></tr>}
             </Fragment>)}
             {!tenants.length && <tr><td colSpan={6} className="py-8 text-center text-slate-500">{loading ? 'Loading tenants…' : 'No tenants have been registered.'}</td></tr>}
+          </tbody></table></div>
+        </section>
+        <section className="mb-8 rounded-xl border border-slate-200 bg-white p-5">
+          <div className="mb-4"><h2 className="text-lg font-semibold">Subscription tokens</h2><p className="text-sm text-slate-500">Issue and revoke per-pharmacy access tokens. Only a token hash is stored; the full token is shown once after creation.</p></div>
+          {issuedToken && <div role="status" className="mb-4 rounded-lg border border-teal-200 bg-teal-50 p-3 text-sm text-teal-950"><div className="flex flex-wrap items-center justify-between gap-2"><strong>{issuedToken.label} — {issuedToken.tenantName}</strong><button type="button" className="rounded border border-teal-300 bg-white px-2 py-1 text-xs" onClick={() => void copyToken(issuedToken.token)}>Copy token</button></div><code className="mt-2 block break-all rounded bg-white px-2 py-1 font-mono text-xs">{issuedToken.token}</code><button type="button" className="mt-2 text-xs underline" onClick={() => setIssuedToken(null)}>Dismiss</button></div>}
+          <div className="overflow-x-auto"><table className="w-full min-w-[900px] text-left text-sm"><thead className="border-b border-slate-200 text-xs uppercase text-slate-500"><tr><th className="py-3">Pharmacy</th><th>Label</th><th>Token</th><th>Status</th><th>Expires</th><th>Created</th><th>Actions</th></tr></thead><tbody className="divide-y divide-slate-100">
+            {tokens.map((record) => <tr key={record.id}><td className="py-3"><div className="font-medium">{record.tenant_name}</div><div className="font-mono text-xs text-slate-500">{record.tenant_pharmacy_id}</div></td><td className="py-3">{record.label}</td><td className="py-3 font-mono text-xs">{record.token_prefix}</td><td className="py-3"><span className={`rounded-full px-2 py-1 text-xs ${record.status === 'active' ? 'bg-teal-50 text-teal-800' : 'bg-slate-100 text-slate-600'}`}>{label(record.status)}</span></td><td className="py-3 text-xs">{record.expires_at ? new Date(record.expires_at).toLocaleDateString() : 'No expiry'}</td><td className="py-3 text-xs">{new Date(record.created_at).toLocaleString()}</td><td className="py-3">{record.status === 'active' ? <button className="rounded border border-slate-300 px-2 py-1 text-xs" onClick={() => void revokeToken(record)}>Revoke</button> : <span className="text-xs text-slate-400">Revoked</span>}</td></tr>)}
+            {!tokens.length && <tr><td colSpan={7} className="py-8 text-center text-slate-500">No subscription tokens have been issued.</td></tr>}
           </tbody></table></div>
         </section>
         <div className="grid gap-6 lg:grid-cols-2">
@@ -310,6 +380,7 @@ export function PlatformDashboard() {
       </div>
       {createOpen && <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-950/40 p-4"><form onSubmit={(event) => void createTenant(event)} className="w-full max-w-md rounded-2xl bg-white p-6 shadow-xl"><h2 className="mb-4 text-lg font-bold">Register a pharmacy tenant</h2><label className="mb-4 block text-sm">Pharmacy name<input name="name" className={`${fieldClass} mt-1`} value={tenantName} onChange={(event) => updateTenantName(event.currentTarget.value)} required minLength={2} maxLength={120} /></label><label className="mb-5 block text-sm">Pharmacy short ID<input name="slug" className={`${fieldClass} mt-1`} value={tenantSlug} onChange={(event) => updateTenantSlug(event.currentTarget.value)} required maxLength={50} pattern="[a-z0-9](?:[a-z0-9-]{0,48}[a-z0-9])" autoCapitalize="none" /><span className="mt-1 block text-xs text-slate-500">Suggested from the pharmacy name. Use lowercase letters, numbers and hyphens; keep it unique. You can edit it.</span></label><div className="flex justify-end gap-2"><button type="button" className="rounded-lg border border-slate-300 px-4 py-2 text-sm" onClick={closeTenantForm}>Cancel</button><button className={buttonClass}>Register</button></div></form></div>}
       {inviteTenant && <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-950/40 p-4"><form onSubmit={(event) => void issueOwnerInvite(event)} className="w-full max-w-md rounded-2xl bg-white p-6 shadow-xl"><h2 className="mb-1 text-lg font-bold">Email owner invitation</h2><p className="mb-1 text-sm text-slate-500">{inviteTenant.name}</p><p className="mb-4 font-mono text-xs text-slate-600">Pharmacy ID: {inviteTenant.pharmacy_id}</p><label className="mb-4 block text-sm">Owner name<input name="displayName" className={`${fieldClass} mt-1`} required minLength={2} maxLength={120} /></label><label className="mb-5 block text-sm">Owner email<input name="email" type="email" className={`${fieldClass} mt-1`} defaultValue={inviteEmail} required /></label><p className="mb-4 text-xs text-amber-800">We’ll email the owner their pharmacy ID and one-time activation link. They choose their username when activating the account.</p><div className="flex justify-end gap-2"><button type="button" className="rounded-lg border border-slate-300 px-4 py-2 text-sm" onClick={() => setInviteTenant(null)}>Cancel</button><button className={buttonClass}>Send invitation</button></div></form></div>}
+      {tokenTenant && <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-950/40 p-4"><form onSubmit={(event) => void issueToken(event)} className="w-full max-w-md rounded-2xl bg-white p-6 shadow-xl"><h2 className="mb-1 text-lg font-bold">Issue subscription token</h2><p className="mb-4 text-sm text-slate-500">{tokenTenant.name} · {tokenTenant.pharmacy_id}</p><label className="mb-4 block text-sm">Token label<input name="label" className={`${fieldClass} mt-1`} defaultValue="Subscription access" maxLength={120} required /></label><label className="mb-4 block text-sm">Expiry date (optional)<input name="expiresAt" type="date" className={`${fieldClass} mt-1`} /></label><p className="mb-4 text-xs text-amber-800">The full token is shown only once. Store it safely or share it with the pharmacy owner.</p><div className="flex justify-end gap-2"><button type="button" className="rounded-lg border border-slate-300 px-4 py-2 text-sm" onClick={() => setTokenTenant(null)}>Cancel</button><button className={buttonClass}>Create token</button></div></form></div>}
     </main>
   );
 }

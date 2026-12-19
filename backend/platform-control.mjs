@@ -282,7 +282,7 @@ export function createPlatformControl({ pool, bootstrapSecret, ownerInviteMailer
       if (route === '/api/platform/tenants' && method === 'GET') {
         const tenants = await pool.query(
           `SELECT t.id, t.pharmacy_id, t.slug, t.name, t.status, t.plan_code, t.subscription_status,
-                  t.created_at, t.updated_at,
+                  t.subscription_expires_at, t.created_at, t.updated_at,
                   (SELECT m.email FROM tenant_memberships m WHERE m.tenant_id = t.id AND m.role = 'owner' LIMIT 1) AS owner_email,
                   (SELECT m.status FROM tenant_memberships m WHERE m.tenant_id = t.id AND m.role = 'owner' LIMIT 1) AS owner_status,
                   (SELECT m.username FROM tenant_memberships m WHERE m.tenant_id = t.id AND m.role = 'owner' LIMIT 1) AS owner_username
@@ -299,7 +299,7 @@ export function createPlatformControl({ pool, bootstrapSecret, ownerInviteMailer
           const result = await client.query(
             `INSERT INTO pharmacy_tenants (name, slug, status, plan_code, subscription_status)
              VALUES ($1, $2, 'provisioning', $3, $4)
-             RETURNING id, pharmacy_id, slug, name, status, plan_code, subscription_status, created_at, updated_at`,
+             RETURNING id, pharmacy_id, slug, name, status, plan_code, subscription_status, subscription_expires_at, created_at, updated_at`,
             [name, slug, String(body.planCode || 'trial').trim().slice(0, 40), String(body.subscriptionStatus || 'trial').trim().slice(0, 40)],
           );
           await audit(client, admin.id, 'tenant_created', result.rows[0].id, { name, slug });
@@ -308,7 +308,7 @@ export function createPlatformControl({ pool, bootstrapSecret, ownerInviteMailer
         return { status: 201, body: { tenant: created } };
       }
 
-      const tenantRoute = /^\/api\/platform\/tenants\/([0-9a-f-]+)(?:\/(status|owner))?$/.exec(route);
+      const tenantRoute = /^\/api\/platform\/tenants\/([0-9a-f-]+)(?:\/(status|owner|tokens))?$/.exec(route);
       if (tenantRoute) {
         const [, tenantId, action] = tenantRoute;
         if (method === 'PATCH' && action === 'status') {
@@ -316,7 +316,7 @@ export function createPlatformControl({ pool, bootstrapSecret, ownerInviteMailer
           const updated = await transaction(async (client) => {
             const result = await client.query(
               `UPDATE pharmacy_tenants SET status = $2, updated_at = now()
-               WHERE id = $1 RETURNING id, pharmacy_id, slug, name, status, plan_code, subscription_status, created_at, updated_at`,
+               WHERE id = $1 RETURNING id, pharmacy_id, slug, name, status, plan_code, subscription_status, subscription_expires_at, created_at, updated_at`,
               [tenantId, body.status],
             );
             if (!result.rowCount) return null;
@@ -337,18 +337,57 @@ export function createPlatformControl({ pool, bootstrapSecret, ownerInviteMailer
           const planCode = String(body.planCode || '').trim().slice(0, 40);
           const subscriptionStatus = String(body.subscriptionStatus || '').trim().slice(0, 40);
           if (!planCode || !subscriptionStatus) return apiError(400, 'Plan and subscription status are required.');
+          const hasExpiryField = Object.prototype.hasOwnProperty.call(body, 'subscriptionExpiresAt');
+          let expiresAt = null;
+          if (hasExpiryField && body.subscriptionExpiresAt) {
+            const parsed = new Date(body.subscriptionExpiresAt);
+            if (Number.isNaN(parsed.getTime())) return apiError(400, 'Enter a valid subscription expiry date.');
+            expiresAt = parsed.toISOString();
+          }
           const updated = await transaction(async (client) => {
             const result = await client.query(
-              `UPDATE pharmacy_tenants SET plan_code = $2, subscription_status = $3, updated_at = now()
-               WHERE id = $1 RETURNING id, slug, name, status, plan_code, subscription_status, created_at, updated_at`,
-              [tenantId, planCode, subscriptionStatus],
+              `UPDATE pharmacy_tenants
+               SET plan_code = $2,
+                   subscription_status = $3,
+                   subscription_expires_at = CASE WHEN $4::boolean THEN $5::timestamptz ELSE subscription_expires_at END,
+                   updated_at = now()
+               WHERE id = $1
+               RETURNING id, slug, name, status, plan_code, subscription_status, subscription_expires_at, created_at, updated_at`,
+              [tenantId, planCode, subscriptionStatus, hasExpiryField, expiresAt],
             );
             if (!result.rowCount) return null;
-            await audit(client, admin.id, 'tenant_plan_updated', tenantId, { planCode, subscriptionStatus });
+            await audit(client, admin.id, 'tenant_plan_updated', tenantId, { planCode, subscriptionStatus, subscriptionExpiresAt: expiresAt });
             return result.rows[0];
           });
           if (!updated) return apiError(404, 'Tenant not found.');
           return { status: 200, body: { tenant: updated } };
+        }
+        if (method === 'POST' && action === 'tokens') {
+          const label = String(body.label || 'Subscription access').trim().slice(0, 120) || 'Subscription access';
+          let expiresAt = null;
+          if (body.expiresAt) {
+            const parsed = new Date(body.expiresAt);
+            if (Number.isNaN(parsed.getTime())) return apiError(400, 'Enter a valid token expiry date.');
+            if (parsed.getTime() <= Date.now()) return apiError(400, 'Token expiry must be in the future.');
+            expiresAt = parsed.toISOString();
+          }
+          const token = `pmt_${crypto.randomBytes(24).toString('base64url')}`;
+          const tokenHash = hashToken(token);
+          const tokenPrefix = `${token.slice(0, 8)}...${token.slice(-4)}`;
+          const outcome = await transaction(async (client) => {
+            const tenant = await client.query('SELECT id, name FROM pharmacy_tenants WHERE id = $1', [tenantId]);
+            if (!tenant.rowCount) return null;
+            const inserted = await client.query(
+              `INSERT INTO platform_subscription_tokens (tenant_id, label, token_prefix, token_hash, expires_at, created_by)
+               VALUES ($1, $2, $3, $4, $5, $6)
+               RETURNING id, tenant_id, label, token_prefix, status, expires_at, created_at, revoked_at, last_used_at`,
+              [tenantId, label, tokenPrefix, tokenHash, expiresAt, admin.id],
+            );
+            await audit(client, admin.id, 'subscription_token_issued', tenantId, { tokenId: inserted.rows[0].id, label, expiresAt });
+            return { record: { ...inserted.rows[0], tenant_name: tenant.rows[0].name } };
+          });
+          if (!outcome) return apiError(404, 'Tenant not found.');
+          return { status: 201, body: { token, record: outcome.record } };
         }
         if (method === 'POST' && action === 'owner') {
           const email = normalizeEmail(body.email);
@@ -410,6 +449,38 @@ export function createPlatformControl({ pool, bootstrapSecret, ownerInviteMailer
           return { status: 201, body: { owner: outcome.membership, expiresInDays: 7, delivery: 'email' } };
         }
       }
+
+      if (route === '/api/platform/tokens' && method === 'GET') {
+        const result = await pool.query(
+          `SELECT st.id, st.tenant_id, st.label, st.token_prefix, st.status, st.expires_at,
+                  st.created_at, st.revoked_at, st.last_used_at,
+                  t.name AS tenant_name, t.pharmacy_id AS tenant_pharmacy_id, t.slug AS tenant_slug
+           FROM platform_subscription_tokens st
+           JOIN pharmacy_tenants t ON t.id = st.tenant_id
+           ORDER BY st.created_at DESC`,
+        );
+        return { status: 200, body: { tokens: result.rows } };
+      }
+
+      const tokenRevokeRoute = /^\/api\/platform\/tokens\/([0-9a-f-]+)\/revoke$/.exec(route);
+      if (tokenRevokeRoute && method === 'POST') {
+        const tokenId = tokenRevokeRoute[1];
+        const outcome = await transaction(async (client) => {
+          const result = await client.query(
+            `UPDATE platform_subscription_tokens
+             SET status = 'revoked', revoked_at = COALESCE(revoked_at, now())
+             WHERE id = $1
+             RETURNING id, tenant_id, label, token_prefix, status, expires_at, created_at, revoked_at, last_used_at`,
+            [tokenId],
+          );
+          if (!result.rowCount) return null;
+          await audit(client, admin.id, 'subscription_token_revoked', result.rows[0].tenant_id, { tokenId });
+          return { record: result.rows[0] };
+        });
+        if (!outcome) return apiError(404, 'Token not found.');
+        return { status: 200, body: outcome };
+      }
+
       return apiError(404, 'Platform control route not found.');
     } catch (error) {
       if (error?.code === 'owner_invite_email_delivery_failed') return apiError(502, error.message);
