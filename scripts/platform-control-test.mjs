@@ -150,21 +150,17 @@ assert.equal(rateLimited.status, 429, 'platform password guessing is rate limite
 assert.equal(loginQueries.some((sql) => sql.includes('FROM platform_admins')), false, 'rate-limited attempts do not run password verification');
 
 const missingMailer = createOwnerInviteMailer({});
-assert.equal(missingMailer.send, null, 'owner email delivery fails closed without SMTP configuration');
-assert.match(missingMailer.error, /SMTP_HOST/);
+assert.equal(missingMailer.send, null, 'owner email delivery fails closed without Resend configuration');
+assert.match(missingMailer.error, /RESEND_API_KEY/);
 
-let smtpOptions;
-let sentEmail;
+const resendRequests = [];
 const configuredMailer = createOwnerInviteMailer({
   PUBLIC_APP_URL: 'https://pharmacy-manager.example',
-  SMTP_HOST: 'smtp.example.com',
-  SMTP_PORT: '587',
-  SMTP_USER: 'mailer',
-  SMTP_PASS: 'test-secret',
-  SMTP_FROM: 'Pharmacy Manager <no-reply@example.com>',
-}, (options) => {
-  smtpOptions = options;
-  return { sendMail: async (message) => { sentEmail = message; return { accepted: [message.to] }; } };
+  RESEND_API_KEY: 'test-resend-key',
+  RESEND_FROM: 'Pharmacy Manager <no-reply@example.com>',
+}, async (url, options) => {
+  resendRequests.push({ url, options, body: JSON.parse(options.body) });
+  return { ok: true, status: 200 };
 });
 await configuredMailer.send({
   email: 'owner@example.com',
@@ -174,20 +170,37 @@ await configuredMailer.send({
   inviteToken: 'one_time_test_token',
   expiresInDays: 7,
 });
-assert.equal(smtpOptions.secure, false, 'port 587 uses STARTTLS');
-assert.equal(smtpOptions.requireTLS, true);
-assert.equal(sentEmail.to, 'owner@example.com');
-assert.match(sentEmail.text, /Pharmacy ID: PH123/);
-assert.match(sentEmail.text, /https:\/\/pharmacy-manager\.example\/tenant\?invite=one_time_test_token/);
+assert.equal(resendRequests[0].url, 'https://api.resend.com/emails');
+assert.equal(resendRequests[0].options.method, 'POST');
+assert.equal(resendRequests[0].options.headers.Authorization, 'Bearer test-resend-key');
+assert.equal(resendRequests[0].options.headers['User-Agent'], 'pharmacy-manager');
+assert.equal(resendRequests[0].body.from, 'Pharmacy Manager <no-reply@example.com>');
+assert.equal(resendRequests[0].body.to, 'owner@example.com');
+assert.match(resendRequests[0].body.text, /Pharmacy ID: PH123/);
+assert.match(resendRequests[0].body.text, /https:\/\/pharmacy-manager\.example\/tenant\?invite=one_time_test_token/);
 await configuredMailer.sendPasswordReset({
   email: 'admin@example.com',
   resetToken: 'one_time_reset_token',
   expiresInMinutes: 30,
 });
-assert.equal(sentEmail.to, 'admin@example.com');
-assert.match(sentEmail.subject, /reset your Pharmacy Manager platform password/i);
-assert.match(sentEmail.text, /https:\/\/pharmacy-manager\.example\/platform\?reset=one_time_reset_token/);
-assert.match(sentEmail.text, /expires in 30 minutes/);
+assert.equal(resendRequests[1].body.to, 'admin@example.com');
+assert.match(resendRequests[1].body.subject, /reset your Pharmacy Manager platform password/i);
+assert.match(resendRequests[1].body.text, /https:\/\/pharmacy-manager\.example\/platform\?reset=one_time_reset_token/);
+assert.match(resendRequests[1].body.text, /expires in 30 minutes/);
+
+const rejectedMailer = createOwnerInviteMailer({
+  PUBLIC_APP_URL: 'https://pharmacy-manager.example',
+  RESEND_API_KEY: 'test-resend-key',
+  RESEND_FROM: 'Pharmacy Manager <no-reply@example.com>',
+}, async () => ({ ok: false, status: 403 }));
+await assert.rejects(
+  rejectedMailer.sendPasswordReset({
+    email: 'admin@example.com',
+    resetToken: 'one_time_reset_token',
+    expiresInMinutes: 30,
+  }),
+  /Resend email API request failed with HTTP 403/,
+);
 
 const inviteTenantId = '11111111-1111-4111-8111-111111111111';
 const inviteQueryLog = [];
@@ -243,8 +256,9 @@ assert.equal(deliveredInvite.body.delivery, 'email');
 assert.equal(deliveredInvite.body.owner.email, 'owner@example.com');
 assert.equal(Object.hasOwn(deliveredInvite.body, 'inviteToken'), false, 'the raw invite token is never returned to the dashboard');
 assert.ok(inviteQueryLog.includes('COMMIT'), 'email delivery is committed with the invitation');
-assert.equal(sentEmail.to, 'owner@example.com', 'the invitation email goes to the normalized owner address');
-const deliveredUrl = sentEmail.text.split('\n').find((line) => line.startsWith('https://'));
+const inviteEmailPayload = resendRequests[resendRequests.length - 1].body;
+assert.equal(inviteEmailPayload.to, 'owner@example.com', 'the invitation email goes to the normalized owner address');
+const deliveredUrl = inviteEmailPayload.text.split('\n').find((line) => line.startsWith('https://'));
 assert.ok(deliveredUrl, 'the email contains the activation link');
 assert.match(new URL(deliveredUrl).searchParams.get('invite'), /^[A-Za-z0-9_-]{40,64}$/,
   'the email link contains the raw single-use token');
@@ -253,7 +267,7 @@ inviteQueryLog.length = 0;
 const failedDelivery = await createPlatformControl({
   pool: invitationPool,
   bootstrapSecret: '',
-  ownerInviteMailer: { send: async () => { throw Object.assign(new Error('SMTP unavailable'), { code: 'ESMTP' }); } },
+  ownerInviteMailer: { send: async () => { throw Object.assign(new Error('Resend unavailable'), { code: 'ERESEND' }); } },
 }).handle(inviteRequest);
 assert.equal(failedDelivery.status, 502);
 assert.match(failedDelivery.body.error, /No invitation was saved/);
