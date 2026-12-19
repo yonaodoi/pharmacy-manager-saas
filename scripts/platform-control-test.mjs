@@ -185,8 +185,8 @@ await configuredMailer.sendPasswordReset({
 });
 assert.equal(resendRequests[1].body.to, 'admin@example.com');
 assert.match(resendRequests[1].body.subject, /reset your Pharmacy Manager platform password/i);
-assert.match(resendRequests[1].body.text, /https:\/\/pharmacy-manager\.example\/platform\?reset=one_time_reset_token/);
-assert.match(resendRequests[1].body.html, /href="https:\/\/pharmacy-manager\.example\/platform\?reset=one_time_reset_token"/);
+assert.match(resendRequests[1].body.text, /https:\/\/pharmacy-manager\.example\/platform\/reset\/one_time_reset_token/);
+assert.match(resendRequests[1].body.html, /href="https:\/\/pharmacy-manager\.example\/platform\/reset\/one_time_reset_token"/);
 assert.match(resendRequests[1].body.html, /platform administrator password/);
 assert.match(resendRequests[1].body.text, /expires in 30 minutes/);
 
@@ -356,12 +356,12 @@ assert.equal(deliveredResetEmail, undefined, 'password-reset responses do not wa
 await new Promise((resolve) => setImmediate(resolve));
 assert.equal(deliveredResetEmail.email, 'admin@example.com');
 const resetUrl = new URL(deliveredResetEmail.resetToken
-  ? `https://pharmacy-manager.example/platform?reset=${deliveredResetEmail.resetToken}`
+  ? `https://pharmacy-manager.example/platform/reset/${deliveredResetEmail.resetToken}`
   : 'https://pharmacy-manager.example/platform');
-assert.match(resetUrl.searchParams.get('reset'), /^[A-Za-z0-9_-]{43}$/, 'reset email receives a high-entropy single-use token');
+assert.match(resetUrl.pathname, /^\/platform\/reset\/[A-Za-z0-9_-]{43}$/, 'reset email receives a high-entropy single-use token in the path');
 assert.equal(Object.hasOwn(knownAccountReset.body, 'token'), false, 'the raw reset token is never returned by the API');
 const storedResetHash = [...resetRows.keys()][0];
-assert.notEqual(storedResetHash, resetUrl.searchParams.get('reset'), 'only the token hash is stored');
+assert.notEqual(storedResetHash, resetUrl.pathname.split('/').pop(), 'only the token hash is stored');
 
 const resetConfirmation = await createPlatformControl({
   pool: resetPool,
@@ -371,7 +371,7 @@ const resetConfirmation = await createPlatformControl({
   method: 'POST',
   route: '/api/platform/password-reset/confirm',
   headers: {},
-  body: { token: resetUrl.searchParams.get('reset'), password: 'a-new-secret-password' },
+  body: { token: resetUrl.pathname.split('/').pop(), password: 'a-new-secret-password' },
 });
 assert.equal(resetConfirmation.status, 200);
 assert.equal(savedPassword[0], resetAdminId);

@@ -81,8 +81,7 @@ export function createOwnerInviteMailer(env = process.env, fetchImpl = globalThi
       });
     },
     sendPasswordReset: async ({ email, resetToken, expiresInMinutes }) => {
-      const resetUrl = new URL('/platform', appUrl);
-      resetUrl.searchParams.set('reset', resetToken);
+      const resetUrl = new URL(`/platform/reset/${encodeURIComponent(resetToken)}`, appUrl);
       const resetLink = resetUrl.toString();
       await send({
         email,
