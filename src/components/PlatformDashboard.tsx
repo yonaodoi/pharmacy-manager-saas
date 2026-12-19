@@ -52,8 +52,16 @@ const fieldClass = 'w-full rounded-lg border border-slate-300 bg-white px-3 py-2
 const buttonClass = 'inline-flex items-center justify-center gap-2 rounded-lg bg-teal-700 px-4 py-2 text-sm font-semibold text-white hover:bg-teal-800 disabled:cursor-not-allowed disabled:opacity-50';
 
 export function PlatformDashboard() {
-  const [resetToken] = useState(() => new URLSearchParams(window.location.search).get('reset') || '');
-  const [authMode, setAuthMode] = useState<AuthMode>(() => new URLSearchParams(window.location.search).has('reset') ? 'confirm-reset' : 'sign-in');
+  const [initialReset] = useState(() => {
+    const searchParams = new URLSearchParams(window.location.search);
+    const pathToken = window.location.pathname.match(/^\/platform\/reset\/([A-Za-z0-9_-]{43})\/?$/)?.[1] || '';
+    return {
+      token: searchParams.get('reset') || pathToken,
+      isResetLink: searchParams.has('reset') || Boolean(pathToken),
+    };
+  });
+  const resetToken = initialReset.token;
+  const [authMode, setAuthMode] = useState<AuthMode>(() => initialReset.isResetLink ? 'confirm-reset' : 'sign-in');
   const [token, setToken] = useState(() => { try { return sessionStorage.getItem(TOKEN_KEY) || ''; } catch { return ''; } });
   const [adminEmail, setAdminEmail] = useState('');
   const [resetEmail, setResetEmail] = useState('');
@@ -134,7 +142,7 @@ export function PlatformDashboard() {
     setLoading(true); setError(''); setNotice('');
     try {
       await request('/api/platform/password-reset/confirm', '', { token: resetToken, password });
-      window.history.replaceState({}, '', window.location.pathname);
+      window.history.replaceState({}, '', '/platform');
       sessionStorage.removeItem(TOKEN_KEY);
       setToken('');
       setAdminEmail('');
@@ -250,7 +258,7 @@ export function PlatformDashboard() {
           {!requestReset && !confirmReset && <><label className="mb-4 block text-sm font-medium text-slate-700">Administrator email<input className={`${fieldClass} mt-1`} name="email" type="email" autoComplete="username" required /></label><label className="mb-4 block text-sm font-medium text-slate-700">Password<input className={`${fieldClass} mt-1`} name="password" type="password" autoComplete={setupComplete ? 'current-password' : 'new-password'} minLength={setupComplete ? 1 : 12} required /></label>{!setupComplete && <label className="mb-5 block text-sm font-medium text-slate-700">One-time bootstrap secret<input className={`${fieldClass} mt-1`} name="bootstrapSecret" type="password" autoComplete="off" minLength={32} required disabled={!bootstrapConfigured} /></label>}{!setupComplete && !bootstrapConfigured && <p className="mb-4 text-sm text-amber-800">Set a random secret of at least 32 characters in PLATFORM_ADMIN_BOOTSTRAP_SECRET, then restart the server.</p>}</>}
           <button className={`${buttonClass} w-full`} disabled={loading || (!setupComplete && authMode === 'sign-in' && !bootstrapConfigured)}>{loading ? 'Please wait…' : confirmReset ? 'Set new password' : requestReset ? 'Send reset link' : setupComplete ? 'Sign in' : 'Create platform admin'}</button>
           {setupComplete && authMode === 'sign-in' && <button type="button" className="mt-4 w-full text-sm text-teal-800 underline" onClick={() => { setError(''); setNotice(''); setAuthMode('request-reset'); }}>Forgot password?</button>}
-          {authMode !== 'sign-in' && <button type="button" className="mt-4 w-full text-sm text-slate-600 underline" onClick={() => { setError(''); setNotice(''); setAuthMode('sign-in'); }}>Back to sign in</button>}
+          {authMode !== 'sign-in' && <button type="button" className="mt-4 w-full text-sm text-slate-600 underline" onClick={() => { window.history.replaceState({}, '', '/platform'); setError(''); setNotice(''); setAuthMode('sign-in'); }}>Back to sign in</button>}
           <p className="mt-5 text-xs leading-5 text-slate-500">The platform administrator is separate from pharmacy owner accounts. Never share this dashboard URL as a tenant login.</p>
         </form>
       </main>
