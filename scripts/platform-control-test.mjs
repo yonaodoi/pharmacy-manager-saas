@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
 import { readFile } from 'node:fs/promises';
 import { createPlatformControl, createTenantScope, withTenantTransaction } from '../backend/platform-control.mjs';
+import { ensurePlatformAdminPasswordResetSchema } from '../backend/platform-admin-password-reset-migration.mjs';
 import { createOwnerInviteMailer } from '../backend/owner-invitation-email.mjs';
 import { createTenantBusinessStore } from '../backend/tenant-business-store.mjs';
 import { shouldBlockLegacyRequest } from '../backend/deployment-mode.mjs';
@@ -383,6 +384,49 @@ assert.match(migration, /platform_auth_attempts/);
 const passwordResetMigration = await readFile(new URL('../migrations/006_platform_admin_password_resets.sql', import.meta.url), 'utf8');
 assert.match(passwordResetMigration, /token_hash text PRIMARY KEY/);
 assert.match(passwordResetMigration, /REFERENCES platform_admins\(id\) ON DELETE CASCADE/);
+const readyPasswordResetSchema = {
+  table_exists: true,
+  admin_index_exists: true,
+  expiry_index_exists: true,
+};
+let migrationCheckCount = 0;
+assert.equal(await ensurePlatformAdminPasswordResetSchema({
+  query: async () => {
+    migrationCheckCount++;
+    return { rows: [readyPasswordResetSchema] };
+  },
+}), false, 'an existing password reset schema is not migrated again');
+assert.equal(migrationCheckCount, 1, 'a ready schema only needs one check');
+const migrationQueries = [];
+let migratedPasswordResetSchema = false;
+assert.equal(await ensurePlatformAdminPasswordResetSchema({
+  query: async (sql) => {
+    migrationQueries.push(sql);
+    if (sql.startsWith('SELECT')) {
+      return {
+        rows: [migratedPasswordResetSchema ? readyPasswordResetSchema : {
+          table_exists: false,
+          admin_index_exists: false,
+          expiry_index_exists: false,
+        }],
+      };
+    }
+    migratedPasswordResetSchema = sql.includes('CREATE TABLE IF NOT EXISTS platform_admin_password_resets')
+      && sql.includes('platform_admin_password_resets_admin_idx')
+      && sql.includes('platform_admin_password_resets_expiry_idx');
+    return { rows: [] };
+  },
+}), true, 'the missing reset schema is created and verified');
+assert.equal(migrationQueries.length, 3, 'migration checks both before and after the schema change');
+await assert.rejects(ensurePlatformAdminPasswordResetSchema({
+  query: async () => ({
+    rows: [{
+      table_exists: false,
+      admin_index_exists: false,
+      expiry_index_exists: false,
+    }],
+  }),
+}), /still missing after migration/, 'a migration that does not create its schema is reported as a failure');
 const businessMigration = await readFile(new URL('../migrations/002_tenant_business_records.sql', import.meta.url), 'utf8');
 assert.match(businessMigration, /record_id TYPE text USING record_id::text/);
 assert.match(businessMigration, /PRIMARY KEY \(tenant_id, record_type, record_id\)/);

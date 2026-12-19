@@ -29,6 +29,7 @@ import { clearEfrisCredentials, configureEfrisCredentials, efrisCredentialStatus
 import { clearGlovoPartner, configureGlovoPartner, glovoPartnerConfig, glovoPartnerStatus } from '../scripts/glovo-partner.mjs';
 import { createSecurityMonitor } from './security-monitor.mjs';
 import { createPlatformControl } from './platform-control.mjs';
+import { ensurePlatformAdminPasswordResetSchema } from './platform-admin-password-reset-migration.mjs';
 import { createOwnerInviteMailer } from './owner-invitation-email.mjs';
 import { createTenantAuth } from './tenant-auth.mjs';
 import { BUSINESS_RECORD_TYPES } from './business-record-types.mjs';
@@ -73,6 +74,19 @@ if (process.env.DATABASE_URL) {
     platformPool.on('error', (error) => console.error('Platform PostgreSQL pool error:', error.message));
   } catch (error) {
     console.error('Platform PostgreSQL is configured but the pg driver could not be loaded:', error.message);
+  }
+}
+if (platformPool) {
+  try {
+    const migrated = await ensurePlatformAdminPasswordResetSchema(platformPool);
+    console.info(migrated
+      ? 'Applied the platform admin password reset schema migration.'
+      : 'Platform admin password reset schema is already present.');
+  } catch (error) {
+    console.error(
+      'Platform admin password reset schema migration failed; password recovery is unavailable until it is applied:',
+      error.code || error.message,
+    );
   }
 }
 const platformControl = createPlatformControl({
