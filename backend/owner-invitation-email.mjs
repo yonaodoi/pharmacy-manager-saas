@@ -1,8 +1,7 @@
-import nodemailer from 'nodemailer';
+const REQUIRED_SETTINGS = ['PUBLIC_APP_URL', 'RESEND_API_KEY', 'RESEND_FROM'];
+const RESEND_EMAILS_URL = 'https://api.resend.com/emails';
 
-const REQUIRED_SETTINGS = ['PUBLIC_APP_URL', 'SMTP_HOST', 'SMTP_PORT', 'SMTP_USER', 'SMTP_PASS', 'SMTP_FROM'];
-
-export function createOwnerInviteMailer(env = process.env, createTransport = nodemailer.createTransport) {
+export function createOwnerInviteMailer(env = process.env, fetchImpl = globalThis.fetch) {
   const missing = REQUIRED_SETTINGS.filter((name) => !String(env[name] || '').trim());
   if (missing.length) {
     return {
@@ -11,10 +10,8 @@ export function createOwnerInviteMailer(env = process.env, createTransport = nod
       sendPasswordReset: null,
     };
   }
-
-  const port = Number(env.SMTP_PORT);
-  if (!Number.isInteger(port) || port < 1 || port > 65535) {
-    return { error: 'SMTP_PORT must be a valid port number.', send: null, sendPasswordReset: null };
+  if (typeof fetchImpl !== 'function') {
+    return { error: 'Email delivery requires the Node.js fetch API.', send: null, sendPasswordReset: null };
   }
 
   let appUrl;
@@ -28,22 +25,25 @@ export function createOwnerInviteMailer(env = process.env, createTransport = nod
     return { error: 'PUBLIC_APP_URL must use HTTPS, except for localhost development.', send: null, sendPasswordReset: null };
   }
 
-  const secure = port === 465;
-  const transport = createTransport({
-    host: String(env.SMTP_HOST).trim(),
-    port,
-    secure,
-    requireTLS: !secure,
-    auth: { user: String(env.SMTP_USER).trim(), pass: String(env.SMTP_PASS) },
-    connectionTimeout: 10_000,
-    greetingTimeout: 10_000,
-    socketTimeout: 20_000,
-  });
-  const send = async (message) => {
-    const delivery = await transport.sendMail(message);
-    if (!delivery.accepted?.some((recipient) => String(recipient).toLowerCase() === message.to.toLowerCase())) {
-      const error = new Error('SMTP server did not accept the recipient.');
-      error.code = 'EENVELOPE';
+  const send = async ({ email, subject, text }) => {
+    const response = await fetchImpl(RESEND_EMAILS_URL, {
+      method: 'POST',
+      headers: {
+        Authorization: `Bearer ${String(env.RESEND_API_KEY).trim()}`,
+        'Content-Type': 'application/json',
+        'User-Agent': 'pharmacy-manager',
+      },
+      body: JSON.stringify({
+        from: String(env.RESEND_FROM).trim(),
+        to: email,
+        subject,
+        text,
+      }),
+      signal: AbortSignal.timeout(20_000),
+    });
+    if (!response.ok) {
+      const error = new Error(`Resend email API request failed with HTTP ${response.status}.`);
+      error.code = 'ERESEND';
       throw error;
     }
   };
@@ -54,8 +54,7 @@ export function createOwnerInviteMailer(env = process.env, createTransport = nod
       const activationUrl = new URL('/tenant', appUrl);
       activationUrl.searchParams.set('invite', inviteToken);
       await send({
-        from: String(env.SMTP_FROM).trim(),
-        to: email,
+        email,
         subject: 'Your Pharmacy Manager owner invitation',
         text: [
           `Hello ${displayName},`,
@@ -77,8 +76,7 @@ export function createOwnerInviteMailer(env = process.env, createTransport = nod
       const resetUrl = new URL('/platform', appUrl);
       resetUrl.searchParams.set('reset', resetToken);
       await send({
-        from: String(env.SMTP_FROM).trim(),
-        to: email,
+        email,
         subject: 'Reset your Pharmacy Manager platform password',
         text: [
           'A password reset was requested for your Pharmacy Manager platform administrator account.',

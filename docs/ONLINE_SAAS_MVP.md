@@ -21,7 +21,7 @@ This work adds a separate **platform control plane**, not a multi-tenant Pharmac
 3. Generate a high-entropy secret of at least 32 characters and set it as `PLATFORM_ADMIN_BOOTSTRAP_SECRET` in the server environment. Do not commit the value or put it in frontend build variables. Set it before first bootstrap; remove it from the environment after platform administrator setup.
 4. Start the server and open `/platform`. Create the first platform administrator using the bootstrap secret and a unique password of at least 12 characters.
 5. Configure normal admin sign-in and tenant metadata from the dashboard. Do not put real pharmacy data into this deployment.
-6. To send owner invitations and admin password resets, configure `PUBLIC_APP_URL`, `SMTP_HOST`, `SMTP_PORT`, `SMTP_USER`, `SMTP_PASS`, and `SMTP_FROM` in the server environment. Use SMTP port 587 with STARTTLS or 465 with TLS, and store credentials as Render environment secrets. Owner invites fail closed with a clear configuration error until all required settings are present. Password-reset requests always return a generic response; mail delivery errors are recorded in the server log.
+6. To send owner invitations and admin password resets, configure `PUBLIC_APP_URL`, `RESEND_API_KEY`, and `RESEND_FROM` in the server environment. Verify the sender domain in Resend, then store the API key as a Render environment secret. Delivery uses Resend's HTTPS API, so it works with Render Free services that block outbound SMTP. Owner invites fail closed with a clear configuration error until all required settings are present. Password-reset requests always return a generic response; mail delivery errors are recorded in the server log.
 
 ## Legacy data migration
 
