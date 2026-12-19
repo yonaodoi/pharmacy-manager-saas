@@ -1,5 +1,12 @@
 const REQUIRED_SETTINGS = ['PUBLIC_APP_URL', 'RESEND_API_KEY', 'RESEND_FROM'];
 const RESEND_EMAILS_URL = 'https://api.resend.com/emails';
+const escapeHtml = (value) => String(value).replace(/[&<>"']/g, (character) => ({
+  '&': '&amp;',
+  '<': '&lt;',
+  '>': '&gt;',
+  '"': '&quot;',
+  "'": '&#39;',
+})[character]);
 
 export function createOwnerInviteMailer(env = process.env, fetchImpl = globalThis.fetch) {
   const missing = REQUIRED_SETTINGS.filter((name) => !String(env[name] || '').trim());
@@ -25,7 +32,7 @@ export function createOwnerInviteMailer(env = process.env, fetchImpl = globalThi
     return { error: 'PUBLIC_APP_URL must use HTTPS, except for localhost development.', send: null, sendPasswordReset: null };
   }
 
-  const send = async ({ email, subject, text }) => {
+  const send = async ({ email, subject, text, html }) => {
     const response = await fetchImpl(RESEND_EMAILS_URL, {
       method: 'POST',
       headers: {
@@ -38,6 +45,7 @@ export function createOwnerInviteMailer(env = process.env, fetchImpl = globalThi
         to: email,
         subject,
         text,
+        ...(html ? { html } : {}),
       }),
       signal: AbortSignal.timeout(20_000),
     });
@@ -75,6 +83,7 @@ export function createOwnerInviteMailer(env = process.env, fetchImpl = globalThi
     sendPasswordReset: async ({ email, resetToken, expiresInMinutes }) => {
       const resetUrl = new URL('/platform', appUrl);
       resetUrl.searchParams.set('reset', resetToken);
+      const resetLink = resetUrl.toString();
       await send({
         email,
         subject: 'Reset your Pharmacy Manager platform password',
@@ -82,10 +91,17 @@ export function createOwnerInviteMailer(env = process.env, fetchImpl = globalThi
           'A password reset was requested for your Pharmacy Manager platform administrator account.',
           '',
           'Set a new password using this one-time link:',
-          resetUrl.toString(),
+          resetLink,
           '',
           `This link expires in ${expiresInMinutes} minutes and can only be used once.`,
           'If you did not request this reset, you can ignore this email.',
+        ].join('\n'),
+        html: [
+          '<p>A password reset was requested for your Pharmacy Manager platform administrator account.</p>',
+          '<p>Set a new password using this one-time link:</p>',
+          `<p><a href="${escapeHtml(resetLink)}">Reset your platform administrator password</a></p>`,
+          `<p>This link expires in ${expiresInMinutes} minutes and can only be used once.</p>`,
+          '<p>If you did not request this reset, you can ignore this email.</p>',
         ].join('\n'),
       });
     },

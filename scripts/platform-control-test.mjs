@@ -186,6 +186,8 @@ await configuredMailer.sendPasswordReset({
 assert.equal(resendRequests[1].body.to, 'admin@example.com');
 assert.match(resendRequests[1].body.subject, /reset your Pharmacy Manager platform password/i);
 assert.match(resendRequests[1].body.text, /https:\/\/pharmacy-manager\.example\/platform\?reset=one_time_reset_token/);
+assert.match(resendRequests[1].body.html, /href="https:\/\/pharmacy-manager\.example\/platform\?reset=one_time_reset_token"/);
+assert.match(resendRequests[1].body.html, /platform administrator password/);
 assert.match(resendRequests[1].body.text, /expires in 30 minutes/);
 
 const rejectedMailer = createOwnerInviteMailer({
