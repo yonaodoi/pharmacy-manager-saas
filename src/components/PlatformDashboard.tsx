@@ -149,6 +149,7 @@ export function PlatformDashboard() {
         : { email: data.get('email'), password: data.get('password') };
       const result = await request<{ token: string; admin: { email: string } }>(path, '', body);
       sessionStorage.setItem(TOKEN_KEY, result.token);
+      setAuthMode('sign-in');
       setAdminEmail(result.admin.email); setToken(result.token); setNotice('');
       await load(result.token);
     } catch (cause) { setError(cause instanceof Error ? cause.message : String(cause)); }
