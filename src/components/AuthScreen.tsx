@@ -29,6 +29,7 @@ export function AuthScreen() {
   const [networkOpen, setNetworkOpen] = useState(false);
   const [installOpen, setInstallOpen] = useState(false);
   const onPhone = deviceKind() !== 'desktop' && !isInstalled();
+  const localMainComputer = typeof window !== 'undefined' && ['localhost', '127.0.0.1', '::1'].includes(window.location.hostname.toLowerCase());
 
   useEffect(() => {
     setupStatus().then((status) => {
@@ -145,11 +146,11 @@ export function AuthScreen() {
                   </button>
                 </form>
                 {mode !== 'signin' && <button type="button" onClick={returnToSignIn} className="mt-4 w-full text-center text-sm font-medium text-brand-700 hover:text-brand-900">Return to sign in</button>}
-                <div className="mt-6 border-t border-slate-100 pt-5">
+                {localMainComputer && <div className="mt-6 border-t border-slate-100 pt-5">
                   <button type="button" onClick={() => setNetworkOpen(true)} className="flex w-full items-center justify-center gap-2 rounded-lg border border-slate-200 bg-slate-50 px-3 py-2.5 text-sm font-medium text-slate-700 transition hover:border-brand-200 hover:bg-brand-50"><Globe size={15} className="text-brand-700" /> Network &amp; Tailscale VPN</button>
                   <p className="mt-1.5 text-center text-[0.7rem] text-slate-400">This computer's addresses and Tailscale sign-in.</p>
-                  {onPhone && <button type="button" onClick={() => setInstallOpen(true)} className="mt-3 w-full rounded-lg border border-brand-200 bg-brand-50 px-3 py-2.5 text-sm font-medium text-brand-800 transition hover:bg-brand-100">Add {appName} to this phone's home screen</button>}
-                </div>
+                </div>}
+                {onPhone && <button type="button" onClick={() => setInstallOpen(true)} className="mt-3 w-full rounded-lg border border-brand-200 bg-brand-50 px-3 py-2.5 text-sm font-medium text-brand-800 transition hover:bg-brand-100">Add {appName} to this phone's home screen</button>}
                 <VendorCredit className="mt-8 text-center lg:hidden" />
               </>
             )}
@@ -157,7 +158,7 @@ export function AuthScreen() {
         </section>
       </div>
       {installOpen && <Modal open onClose={() => setInstallOpen(false)} title="Install on this phone" size="md" footer={<Button variant="secondary" onClick={() => setInstallOpen(false)}>Close</Button>}><InstallAppCard /></Modal>}
-      {networkOpen && (
+      {networkOpen && localMainComputer && (
         <Modal open onClose={() => setNetworkOpen(false)} title="Network & Tailscale VPN" subtitle="Device addresses and Tailscale" size="lg" footer={<Button variant="secondary" onClick={() => setNetworkOpen(false)}>Close</Button>}>
           <div className="space-y-4"><TailscalePanel /><ConnectDevicesCard /></div>
         </Modal>

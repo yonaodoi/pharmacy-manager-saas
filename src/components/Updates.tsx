@@ -23,7 +23,7 @@ export function InstallAppCard() {
           <div className="space-y-2 text-slate-600">
             <div className="inline-flex gap-1 rounded-lg bg-slate-100 p-1">{tab('ios', 'iPhone / iPad')}{tab('android', 'Android')}{tab('desktop', 'Computer')}</div>
             {show === 'ios' && <ol className="list-decimal pl-5 space-y-1">
-              <li>Open the system's address in <strong>Safari</strong> (e.g. <code>http://192.168.1.20:4174</code> - see Admin Controls → Network &amp; VPN on the main computer).</li>
+              <li>Open your pharmacy system's web address in <strong>Safari</strong>.</li>
               <li>Tap the <strong>Share</strong> button (square with an arrow), then <strong>Add to Home Screen</strong> → <strong>Add</strong>.</li>
               <li>Open it from the new icon on the home screen.</li>
             </ol>}
