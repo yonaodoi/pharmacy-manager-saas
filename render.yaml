@@ -5,8 +5,8 @@ services:
     plan: free
     branch: main
     autoDeployTrigger: commit
-    buildCommand: npm ci && npm run build
-    startCommand: npm start
+    buildCommand: node scripts/render-build.mjs
+    startCommand: node scripts/render-start.mjs
     healthCheckPath: /api/health
     envVars:
       - key: PHARMACY_HOST
