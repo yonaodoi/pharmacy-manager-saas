@@ -66,11 +66,21 @@ const securityMonitor = createSecurityMonitor({
     ? fs.readFileSync(path.join(ROOT, 'VERSION.txt'), 'utf8').split(/\r?\n/)[0].trim()
     : 'unknown',
 });
+function platformPgOptions(databaseUrl) {
+  const externalTls = /(?:sslmode=require|render\.com)/i.test(databaseUrl);
+  return {
+    connectionString: databaseUrl,
+    max: 5,
+    idleTimeoutMillis: 30_000,
+    connectionTimeoutMillis: 10_000,
+    ...(externalTls ? { ssl: { rejectUnauthorized: false } } : {}),
+  };
+}
 let platformPool = null;
 if (process.env.DATABASE_URL) {
   try {
     const { Pool } = await import('pg');
-    platformPool = new Pool({ connectionString: process.env.DATABASE_URL, max: 5, idleTimeoutMillis: 30_000 });
+    platformPool = new Pool(platformPgOptions(process.env.DATABASE_URL));
     platformPool.on('error', (error) => console.error('Platform PostgreSQL pool error:', error.message));
   } catch (error) {
     console.error('Platform PostgreSQL is configured but the pg driver could not be loaded:', error.message);

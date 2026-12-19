@@ -19,3 +19,13 @@ services:
         value: 30
       - key: PHARMACY_BACKUP_KEEP
         value: 30
+      - key: DATABASE_URL
+        sync: false
+      - key: PLATFORM_ADMIN_BOOTSTRAP_SECRET
+        sync: false
+      - key: PUBLIC_APP_URL
+        sync: false
+      - key: RESEND_API_KEY
+        sync: false
+      - key: RESEND_FROM
+        sync: false
