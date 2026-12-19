@@ -109,18 +109,21 @@ export function createPlatformControl({ pool, bootstrapSecret, ownerInviteMailer
         const secret = String(body.bootstrapSecret || '');
         const email = normalizeEmail(body.email);
         const password = String(body.password || '');
-        if (!bootstrapSecret || bootstrapSecret.length < 32) return apiError(503, 'Platform bootstrap is not configured with a sufficiently strong one-time secret.');
-        if (!safeEqual(secret, bootstrapSecret)) return apiError(401, 'Invalid one-time bootstrap secret.');
+        if (!bootstrapSecret || bootstrapSecret.length < 32) return apiError(503, 'Platform bootstrap is not configured with a sufficiently strong setup key.');
+        if (!safeEqual(secret, bootstrapSecret)) return apiError(401, 'Invalid platform setup key.');
         if (!validEmail(email) || password.length < 12 || password.length > 1024) return apiError(400, 'Enter a valid email and a password of 12 to 1024 characters.');
         const client = await pool.connect();
         let admin;
+        let existingAdminCount = 0;
         try {
           await client.query('BEGIN');
           await client.query('SELECT pg_advisory_xact_lock(73510421)');
-          const existing = await client.query('SELECT id FROM platform_admins LIMIT 1');
-          if (existing.rowCount) {
+          const existing = await client.query('SELECT count(*)::int AS total FROM platform_admins');
+          existingAdminCount = existing.rows[0].total;
+          const duplicate = await client.query('SELECT id FROM platform_admins WHERE email = $1', [email]);
+          if (duplicate.rowCount) {
             await client.query('ROLLBACK');
-            return apiError(409, 'Platform admin setup has already been completed.');
+            return apiError(409, 'A platform administrator with this email already exists.');
           }
           const credential = passwordHash(password);
           const inserted = await client.query(
@@ -129,6 +132,13 @@ export function createPlatformControl({ pool, bootstrapSecret, ownerInviteMailer
             [email, credential.salt, credential.hash],
           );
           admin = inserted.rows[0];
+          if (existingAdminCount > 0) {
+            await client.query(
+              `INSERT INTO platform_activity (admin_id, action, details)
+               VALUES (NULL, 'platform_admin_created_with_setup_key', $1)`,
+              [JSON.stringify({ email })],
+            );
+          }
           await client.query('COMMIT');
         } catch (error) {
           await client.query('ROLLBACK').catch(() => undefined);

@@ -40,7 +40,7 @@ type PlatformAdmin = {
   active: boolean;
   created_at: string;
 };
-type AuthMode = 'sign-in' | 'request-reset' | 'confirm-reset';
+type AuthMode = 'sign-in' | 'create-admin' | 'request-reset' | 'confirm-reset';
 const PLAN_OPTIONS = [
   { value: 'trial', label: 'Trial' },
   { value: 'basic', label: 'Basic' },
@@ -135,12 +135,18 @@ export function PlatformDashboard() {
   const authenticate = async (event: FormEvent<HTMLFormElement>) => {
     event.preventDefault();
     const data = new FormData(event.currentTarget);
+    const creatingAdmin = authMode === 'create-admin';
+    if (creatingAdmin && data.get('password') !== data.get('confirmPassword')) {
+      setError('The passwords do not match.');
+      return;
+    }
     setLoading(true); setError('');
     try {
-      const path = setupComplete ? '/api/platform/login' : '/api/platform/bootstrap';
-      const body = setupComplete
-        ? { email: data.get('email'), password: data.get('password') }
-        : { email: data.get('email'), password: data.get('password'), bootstrapSecret: data.get('bootstrapSecret') };
+      const useBootstrap = creatingAdmin || !setupComplete;
+      const path = useBootstrap ? '/api/platform/bootstrap' : '/api/platform/login';
+      const body = useBootstrap
+        ? { email: data.get('email'), password: data.get('password'), bootstrapSecret: data.get('bootstrapSecret') }
+        : { email: data.get('email'), password: data.get('password') };
       const result = await request<{ token: string; admin: { email: string } }>(path, '', body);
       sessionStorage.setItem(TOKEN_KEY, result.token);
       setAdminEmail(result.admin.email); setToken(result.token); setNotice('');
@@ -337,17 +343,19 @@ export function PlatformDashboard() {
   if (authMode !== 'sign-in' || !token || !adminEmail) {
     const requestReset = authMode === 'request-reset';
     const confirmReset = authMode === 'confirm-reset';
+    const createAdminMode = authMode === 'create-admin';
     return (
       <main className="min-h-screen bg-slate-100 px-4 py-12">
         <form onSubmit={requestReset ? requestPasswordReset : confirmReset ? confirmPasswordReset : authenticate} className="mx-auto max-w-md rounded-2xl border border-slate-200 bg-white p-8 shadow-lg">
-          <div className="mb-6 flex items-center gap-3"><span className="rounded-xl bg-teal-100 p-3 text-teal-800"><ShieldCheck /></span><div><h1 className="text-xl font-bold text-slate-900">Pharmacy platform</h1><p className="text-sm text-slate-500">{confirmReset ? 'Reset platform administrator password' : requestReset ? 'Request a password reset' : setupComplete ? 'Platform administrator sign-in' : 'One-time administrator setup'}</p></div></div>
+          <div className="mb-6 flex items-center gap-3"><span className="rounded-xl bg-teal-100 p-3 text-teal-800"><ShieldCheck /></span><div><h1 className="text-xl font-bold text-slate-900">Pharmacy platform</h1><p className="text-sm text-slate-500">{confirmReset ? 'Reset platform administrator password' : requestReset ? 'Request a password reset' : createAdminMode ? 'Create platform administrator account' : setupComplete ? 'Platform administrator sign-in' : 'One-time administrator setup'}</p></div></div>
           {error && <p role="alert" className="mb-4 rounded-lg bg-red-50 p-3 text-sm text-red-800">{error}</p>}
           {notice && <p role="status" className="mb-4 rounded-lg bg-teal-50 p-3 text-sm text-teal-900">{notice}</p>}
           {requestReset && <><p className="mb-4 text-sm text-slate-600">If an active platform admin account uses that email, a reset link will be sent.</p><label className="mb-5 block text-sm font-medium text-slate-700">Administrator email<input className={`${fieldClass} mt-1`} name="email" type="email" autoComplete="username" value={resetEmail} onChange={(event) => setResetEmail(event.currentTarget.value)} required /></label></>}
           {confirmReset && <><label className="mb-4 block text-sm font-medium text-slate-700">New password<input className={`${fieldClass} mt-1`} name="password" type="password" autoComplete="new-password" minLength={12} maxLength={1024} required /></label><label className="mb-5 block text-sm font-medium text-slate-700">Confirm new password<input className={`${fieldClass} mt-1`} name="confirmPassword" type="password" autoComplete="new-password" minLength={12} maxLength={1024} required /></label></>}
-          {!requestReset && !confirmReset && <><label className="mb-4 block text-sm font-medium text-slate-700">Administrator email<input className={`${fieldClass} mt-1`} name="email" type="email" autoComplete="username" required /></label><label className="mb-4 block text-sm font-medium text-slate-700">Password<input className={`${fieldClass} mt-1`} name="password" type="password" autoComplete={setupComplete ? 'current-password' : 'new-password'} minLength={setupComplete ? 1 : 12} required /></label>{!setupComplete && <label className="mb-5 block text-sm font-medium text-slate-700">One-time bootstrap secret<input className={`${fieldClass} mt-1`} name="bootstrapSecret" type="password" autoComplete="off" minLength={32} required disabled={!bootstrapConfigured} /></label>}{!setupComplete && !bootstrapConfigured && <p className="mb-4 text-sm text-amber-800">Set a random secret of at least 32 characters in PLATFORM_ADMIN_BOOTSTRAP_SECRET, then restart the server.</p>}</>}
-          <button className={`${buttonClass} w-full`} disabled={loading || (!setupComplete && authMode === 'sign-in' && !bootstrapConfigured)}>{loading ? 'Please wait…' : confirmReset ? 'Set new password' : requestReset ? 'Send reset link' : setupComplete ? 'Sign in' : 'Create platform admin'}</button>
-          {setupComplete && authMode === 'sign-in' && <button type="button" className="mt-4 w-full text-sm text-teal-800 underline" onClick={() => { setError(''); setNotice(''); setAuthMode('request-reset'); }}>Forgot password?</button>}
+          {createAdminMode && <><label className="mb-4 block text-sm font-medium text-slate-700">Administrator email<input className={`${fieldClass} mt-1`} name="email" type="email" autoComplete="username" required /></label><label className="mb-4 block text-sm font-medium text-slate-700">Password<input className={`${fieldClass} mt-1`} name="password" type="password" autoComplete="new-password" minLength={12} maxLength={1024} required /></label><label className="mb-4 block text-sm font-medium text-slate-700">Confirm password<input className={`${fieldClass} mt-1`} name="confirmPassword" type="password" autoComplete="new-password" minLength={12} maxLength={1024} required /></label><label className="mb-4 block text-sm font-medium text-slate-700">Admin setup key<input className={`${fieldClass} mt-1`} name="bootstrapSecret" type="password" autoComplete="off" minLength={32} required disabled={!bootstrapConfigured} /></label>{!bootstrapConfigured && <p className="mb-4 text-sm text-amber-800">The admin setup key is not configured on the server yet.</p>}</>}
+          {!requestReset && !confirmReset && !createAdminMode && <><label className="mb-4 block text-sm font-medium text-slate-700">Administrator email<input className={`${fieldClass} mt-1`} name="email" type="email" autoComplete="username" required /></label><label className="mb-4 block text-sm font-medium text-slate-700">Password<input className={`${fieldClass} mt-1`} name="password" type="password" autoComplete={setupComplete ? 'current-password' : 'new-password'} minLength={setupComplete ? 1 : 12} required /></label>{!setupComplete && <label className="mb-5 block text-sm font-medium text-slate-700">One-time bootstrap secret<input className={`${fieldClass} mt-1`} name="bootstrapSecret" type="password" autoComplete="off" minLength={32} required disabled={!bootstrapConfigured} /></label>}{!setupComplete && !bootstrapConfigured && <p className="mb-4 text-sm text-amber-800">Set a random secret of at least 32 characters in PLATFORM_ADMIN_BOOTSTRAP_SECRET, then restart the server.</p>}</>}
+          <button className={`${buttonClass} w-full`} disabled={loading || (((!setupComplete && authMode === 'sign-in') || createAdminMode) && !bootstrapConfigured)}>{loading ? 'Please wait…' : confirmReset ? 'Set new password' : requestReset ? 'Send reset link' : createAdminMode ? 'Create admin account' : setupComplete ? 'Sign in' : 'Create platform admin'}</button>
+          {setupComplete && authMode === 'sign-in' && <><button type="button" className="mt-4 w-full text-sm text-teal-800 underline" onClick={() => { setError(''); setNotice(''); setAuthMode('request-reset'); }}>Forgot password?</button>{bootstrapConfigured && <button type="button" className="mt-4 w-full text-sm text-teal-800 underline" onClick={() => { setError(''); setNotice(''); setAuthMode('create-admin'); }}>Create admin account</button>}</>}
           {authMode !== 'sign-in' && <button type="button" className="mt-4 w-full text-sm text-slate-600 underline" onClick={() => { window.history.replaceState({}, '', '/platform'); setError(''); setNotice(''); setAuthMode('sign-in'); }}>Back to sign in</button>}
           <p className="mt-5 text-xs leading-5 text-slate-500">The platform administrator is separate from pharmacy owner accounts. Never share this dashboard URL as a tenant login.</p>
         </form>
