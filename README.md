@@ -1,7 +1,6 @@
-# Pharmacy Manager
+﻿# Pharmacy Manager
 
-Local-first retail pharmacy management for 64-bit Windows, macOS, and Linux (Uganda defaults: UGX, East Africa Time, NDA numbers, Mobile Money),
-with optional access from other devices on the same network or over Tailscale.
+Local-first retail pharmacy management for 64-bit Windows, macOS, and Linux (Uganda defaults: UGX, East Africa Time, NDA numbers, Mobile Money).
 
 POS with first-expiry-first-out batches · purchases with batch/expiry capture · customers & credit · suppliers & payables ·
 expenses · stocktake · double-entry accounting · 12 reports with PDF/Excel/Word/CSV export · staff roles and restrictions · audit trail · automatic backups.
@@ -76,7 +75,7 @@ PHARMACY_SESSION_DAYS=30       # sign-in lifetime when idle
 
 ## Safety notes
 
-- Keep LAN/Tailscale access private; never port-forward to the public internet.
+- Keep LAN access private; never port-forward to the public internet.
 - The EFRIS and Glovo credential integrations currently require Windows DPAPI and are unavailable on macOS/Linux.
 - This software supports, but does not replace, professional pharmacist checks and NDA/PSU regulatory requirements.
 

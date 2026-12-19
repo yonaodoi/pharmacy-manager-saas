@@ -1,10 +1,9 @@
-import { useEffect, useState } from 'react';
+﻿import { useEffect, useState } from 'react';
 import { useAuth } from '@/lib/auth';
 import { setupStatus } from '@/lib/local-db';
 import { useAppName } from '@/lib/appName';
-import { Loader2, AlertCircle, Eye, EyeOff, ShieldCheck, Globe } from 'lucide-react';
+import { Loader2, AlertCircle, Eye, EyeOff, ShieldCheck } from 'lucide-react';
 import { Modal, Button } from '@/components/ui';
-import { TailscalePanel, ConnectDevicesCard } from '@/components/Network';
 import { InstallAppCard } from '@/components/Updates';
 import { deviceKind, isInstalled } from '@/lib/install';
 import { VendorCredit } from '@/components/Vendor';
@@ -26,10 +25,8 @@ export function AuthScreen() {
   const [showPassword, setShowPassword] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
-  const [networkOpen, setNetworkOpen] = useState(false);
   const [installOpen, setInstallOpen] = useState(false);
   const onPhone = deviceKind() !== 'desktop' && !isInstalled();
-  const localMainComputer = typeof window !== 'undefined' && ['localhost', '127.0.0.1', '::1'].includes(window.location.hostname.toLowerCase());
 
   useEffect(() => {
     setupStatus().then((status) => {
@@ -96,7 +93,7 @@ export function AuthScreen() {
               <div className="flex items-center gap-3 rounded-xl border border-white/10 bg-white/5 px-4 py-3"><span className="h-2 w-2 rounded-full bg-amber-300" /> Stocktakes, daily close and useful reports</div>
             </div>
           </div>
-          <div className="relative space-y-3"><p className="flex items-center gap-2 text-xs text-white/60"><ShieldCheck size={14} /> Your data stays on this pharmacy's computer.</p><VendorCredit dark /></div>
+          <div className="relative space-y-3"><p className="flex items-center gap-2 text-xs text-white/60"><ShieldCheck size={14} /> Secure access for your pharmacy team.</p><VendorCredit dark /></div>
         </section>
         <section className="flex items-center justify-center bg-white px-5 py-9 sm:px-10 lg:px-12">
           <div className="w-full max-w-md">
@@ -146,10 +143,6 @@ export function AuthScreen() {
                   </button>
                 </form>
                 {mode !== 'signin' && <button type="button" onClick={returnToSignIn} className="mt-4 w-full text-center text-sm font-medium text-brand-700 hover:text-brand-900">Return to sign in</button>}
-                {localMainComputer && <div className="mt-6 border-t border-slate-100 pt-5">
-                  <button type="button" onClick={() => setNetworkOpen(true)} className="flex w-full items-center justify-center gap-2 rounded-lg border border-slate-200 bg-slate-50 px-3 py-2.5 text-sm font-medium text-slate-700 transition hover:border-brand-200 hover:bg-brand-50"><Globe size={15} className="text-brand-700" /> Network &amp; Tailscale VPN</button>
-                  <p className="mt-1.5 text-center text-[0.7rem] text-slate-400">This computer's addresses and Tailscale sign-in.</p>
-                </div>}
                 {onPhone && <button type="button" onClick={() => setInstallOpen(true)} className="mt-3 w-full rounded-lg border border-brand-200 bg-brand-50 px-3 py-2.5 text-sm font-medium text-brand-800 transition hover:bg-brand-100">Add {appName} to this phone's home screen</button>}
                 <VendorCredit className="mt-8 text-center lg:hidden" />
               </>
@@ -158,11 +151,6 @@ export function AuthScreen() {
         </section>
       </div>
       {installOpen && <Modal open onClose={() => setInstallOpen(false)} title="Install on this phone" size="md" footer={<Button variant="secondary" onClick={() => setInstallOpen(false)}>Close</Button>}><InstallAppCard /></Modal>}
-      {networkOpen && localMainComputer && (
-        <Modal open onClose={() => setNetworkOpen(false)} title="Network & Tailscale VPN" subtitle="Device addresses and Tailscale" size="lg" footer={<Button variant="secondary" onClick={() => setNetworkOpen(false)}>Close</Button>}>
-          <div className="space-y-4"><TailscalePanel /><ConnectDevicesCard /></div>
-        </Modal>
-      )}
     </div>
   );
 }

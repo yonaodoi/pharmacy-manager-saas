@@ -1,4 +1,4 @@
-export type Role = 'admin' | 'dispenser';
+﻿export type Role = 'admin' | 'dispenser';
 export type RecordArchiveModule = 'products' | 'purchases' | 'sales' | 'customers' | 'suppliers' | 'expenses' | 'stocktake' | 'finance' | 'glovo';
 export type RecordArchivePermissions = Partial<Record<RecordArchiveModule, boolean>>;
 export const RECORD_ARCHIVE_MODULES: { key: RecordArchiveModule; label: string; description: string }[] = [
@@ -98,7 +98,7 @@ export const ALL_ADMIN_PERMISSIONS: { key: AdminPermission; label: string; descr
   { key: 'admin_manage_staff', label: 'Manage dispenser accounts', description: 'Add, change or remove staff' },
   { key: 'admin_settings', label: 'Change business settings', description: 'Pharmacy details, VAT, alerts and dispensing rules' },
   { key: 'admin_backups', label: 'Download or restore backups', description: 'Download or restore backups' },
-  { key: 'admin_network', label: 'Network & Tailscale VPN', description: 'View network addresses and manage Tailscale; device blocking is controlled separately' },
+  { key: 'admin_network', label: 'Network access', description: 'Legacy network access permission (device blocking is controlled separately)' },
   { key: 'admin_device_access', label: 'Block or unblock browser devices', description: 'Manage device access and revoke its active sessions' },
   { key: 'admin_stocktake', label: 'Use Stocktake module', description: 'View, create, count and complete stocktakes' },
   { key: 'admin_view_stocktake_variances', label: 'View stocktake variances', description: 'Access the Variances subsection and its item-level POS correction links' },
@@ -145,7 +145,7 @@ export interface Profile {
   glovo_visible?: boolean;
 };
 
-/* Private controls within Admin Controls → Main Administrator Only. */
+/* Private controls within Admin Controls â†’ Main Administrator Only. */
 export type OwnerArea = 'wholesale_page' | 'updates' | 'test_data';
 export const OWNER_AREAS: { key: OwnerArea; label: string; description: string }[] = [
   { key: 'wholesale_page', label: 'Retail & Wholesale', description: 'Copy settings, invoice terms' },
@@ -183,7 +183,7 @@ export interface Settings {
   receipt_margin_mm?: number;
   /** Maximum rows per page for the full-page A4 cash receipt (default 15, allowed 1-50). */
   a4_receipt_items_per_page?: number;
-  /** Colour theme for every device (Admin Controls → Appearance), e.g. 'blue' or 'custom:#0d9488'. */
+  /** Colour theme for every device (Admin Controls â†’ Appearance), e.g. 'blue' or 'custom:#0d9488'. */
   theme?: string | null;
   /** Shared display preferences for dates and common screen labels. */
   date_format?: 'dd MMM yyyy' | 'dd/MM/yyyy' | 'MM/dd/yyyy' | 'yyyy-MM-dd';
@@ -596,7 +596,7 @@ export interface StocktakeItemRow {
 
 /*
  * Job titles for staff. Each comes with a starting set of blocked features, which the administrator
- * can still change per person (Admin Controls → Staff & access → Restrictions). "Other" lets you type any title.
+ * can still change per person (Admin Controls â†’ Staff & access â†’ Restrictions). "Other" lets you type any title.
  */
 const B = (...keys: DispenserPermission[]): DispenserPermissions => Object.fromEntries(keys.map((k) => [k, true]));
 /** The full restriction set for a job title: listed keys blocked, everything else allowed. */
