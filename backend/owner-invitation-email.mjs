@@ -1,5 +1,28 @@
 const BREVO_EMAILS_URL = 'https://api.brevo.com/v3/smtp/email';
 const RESEND_EMAILS_URL = 'https://api.resend.com/emails';
+const VENDOR_SIGNATURE = {
+  name: 'Nayotec Solutions',
+  tagline: 'Smart Inventory. Better Healthcare.',
+  email: 'nayotecsolutions@gmail.com',
+  phones: ['+256 778 453 970', '+256 757 138 745'],
+};
+const signatureText = () => [
+  '',
+  '--',
+  VENDOR_SIGNATURE.name,
+  VENDOR_SIGNATURE.tagline,
+  '',
+  VENDOR_SIGNATURE.email,
+  `Call / WhatsApp: ${VENDOR_SIGNATURE.phones.join(' | ')}`,
+].join('\n');
+const signatureHtml = () => [
+  '<div style="margin-top:24px;padding-top:16px;border-top:1px solid #e2e8f0;font-family:Arial,Helvetica,sans-serif;font-size:13px;line-height:1.5;color:#475569">',
+  '<div style="font-size:17px;font-weight:bold;letter-spacing:-0.2px"><span style="color:#12315b">Nayotec</span> <span style="color:#f28a1f">Solutions</span></div>',
+  `<div style="margin-top:2px;font-style:italic">${VENDOR_SIGNATURE.tagline}</div>`,
+  `<div style="margin-top:10px"><a href="mailto:${VENDOR_SIGNATURE.email}" style="color:#1d4ed8;text-decoration:none">${VENDOR_SIGNATURE.email}</a></div>`,
+  `<div style="margin-top:4px">Call / WhatsApp: ${VENDOR_SIGNATURE.phones.join(' | ')}</div>`,
+  '</div>',
+].join('');
 const escapeHtml = (value) => String(value).replace(/[&<>"']/g, (character) => ({
   '&': '&amp;',
   '<': '&lt;',
@@ -76,8 +99,8 @@ export function createOwnerInviteMailer(env = process.env, fetchImpl = globalThi
               sender: brevoSender,
               to: [{ email }],
               subject,
-              textContent: text,
-              ...(html ? { htmlContent: html } : {}),
+              textContent: `${text}${signatureText()}`,
+              ...(html ? { htmlContent: `${html}${signatureHtml()}` } : {}),
             }),
           },
         }
@@ -94,8 +117,8 @@ export function createOwnerInviteMailer(env = process.env, fetchImpl = globalThi
               from: String(env.RESEND_FROM).trim(),
               to: email,
               subject,
-              text,
-              ...(html ? { html } : {}),
+              text: `${text}${signatureText()}`,
+              ...(html ? { html: `${html}${signatureHtml()}` } : {}),
             }),
           },
         };

@@ -189,6 +189,10 @@ assert.match(brevoRequests[0].body.textContent, /https:\/\/pharmacy-manager\.exa
 assert.match(brevoRequests[0].body.textContent, /Redeem invite[\s\S]*one_time_test_token/, 'Brevo invitation text includes the raw token');
 assert.match(brevoRequests[0].body.htmlContent, /href="https:\/\/pharmacy-manager\.example\/tenant\?invite=one_time_test_token"/);
 assert.match(brevoRequests[0].body.htmlContent, /<code[^>]*>one_time_test_token<\/code>/, 'Brevo invitation HTML includes the raw token');
+assert.match(brevoRequests[0].body.textContent, /Nayotec Solutions[\s\S]*Smart Inventory\. Better Healthcare\./, 'Brevo emails carry the Nayotec signature');
+assert.match(brevoRequests[0].body.textContent, /nayotecsolutions@gmail\.com/);
+assert.match(brevoRequests[0].body.textContent, /Call \/ WhatsApp: \+256 778 453 970 \| \+256 757 138 745/);
+assert.match(brevoRequests[0].body.htmlContent, /Smart Inventory\. Better Healthcare\./);
 await brevoMailer.sendPasswordReset({
   email: 'admin@example.com',
   resetToken: 'one_time_reset_token',
@@ -263,6 +267,9 @@ assert.match(resendRequests[0].body.text, /https:\/\/pharmacy-manager\.example\/
 assert.match(resendRequests[0].body.text, /Redeem invite[\s\S]*one_time_test_token/, 'Resend invitation text includes the raw token');
 assert.match(resendRequests[0].body.html, /href="https:\/\/pharmacy-manager\.example\/tenant\?invite=one_time_test_token"/);
 assert.match(resendRequests[0].body.html, /<code[^>]*>one_time_test_token<\/code>/, 'Resend invitation HTML includes the raw token');
+assert.match(resendRequests[0].body.text, /Nayotec Solutions[\s\S]*Smart Inventory\. Better Healthcare\./, 'Resend emails carry the Nayotec signature');
+assert.match(resendRequests[0].body.text, /nayotecsolutions@gmail\.com/);
+assert.match(resendRequests[0].body.html, /Call \/ WhatsApp: \+256 778 453 970 \| \+256 757 138 745/);
 await configuredMailer.sendPasswordReset({
   email: 'admin@example.com',
   resetToken: 'one_time_reset_token',
