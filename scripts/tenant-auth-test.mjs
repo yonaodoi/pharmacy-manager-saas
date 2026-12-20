@@ -29,10 +29,17 @@ const calls = [];
 const pool = {
   async query(sql, params = []) {
     calls.push({ sql, params });
-    if (sql.includes('WHERE m.invite_token_hash = $1') && sql.includes('tenant_status')) {
+    if (sql.includes('SELECT m.id, m.status')) {
       const matches = params[0] === inviteHash;
       return {
         rows: matches ? [{ id: owner.membership_id, status: membershipStatus, invite_valid: inviteValid, tenant_status: tenantStatus }] : [],
+        rowCount: matches ? 1 : 0,
+      };
+    }
+    if (sql.includes('m.display_name, m.email') && sql.includes('FROM tenant_memberships m')) {
+      const matches = params[0] === inviteHash;
+      return {
+        rows: matches ? [{ display_name: owner.display_name, email: owner.email, status: membershipStatus, invite_valid: inviteValid, pharmacy_name: owner.name, tenant_status: tenantStatus }] : [],
         rowCount: matches ? 1 : 0,
       };
     }
@@ -108,6 +115,23 @@ const pool = {
 };
 
 const auth = createTenantAuth({ pool });
+const preview = await auth.handle({
+  method: 'POST',
+  route: '/api/tenant-auth/invite-preview',
+  headers: {},
+  body: { inviteToken },
+});
+assert.equal(preview.status, 200);
+assert.ok(preview.body.suggestions.includes('owner'), 'username suggestions come from the invited owner email/name');
+assert.equal(preview.body.pharmacyName, owner.name);
+assert.equal(preview.body.tenantStatus, 'active');
+const unknownPreview = await auth.handle({
+  method: 'POST',
+  route: '/api/tenant-auth/invite-preview',
+  headers: {},
+  body: { inviteToken: 'x'.repeat(43) },
+});
+assert.deepEqual(unknownPreview.body.suggestions, [], 'unknown invitations suggest nothing');
 tenantStatus = 'provisioning';
 const inactiveTenant = await auth.handle({
   method: 'POST',

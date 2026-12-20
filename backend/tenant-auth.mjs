@@ -43,6 +43,26 @@ function publicIdentity(row) {
   };
 }
 
+function usernameSuggestions(displayName, email) {
+  const clean = (value) => String(value || '')
+    .toLowerCase()
+    .normalize('NFKD')
+    .replace(/[\u0300-\u036f]/g, '')
+    .replace(/[^a-z0-9._-]+/g, '')
+    .replace(/^[^a-z0-9]+/, '')
+    .slice(0, 30);
+  const parts = String(displayName || '').toLowerCase().split(/\s+/).filter(Boolean);
+  const local = String(email || '').split('@')[0];
+  const candidates = [
+    clean(local),
+    clean(displayName),
+    parts.length > 1 ? clean(`${parts[0]}.${parts[parts.length - 1]}`) : '',
+    parts.length > 1 ? clean(`${parts[0]}${parts[parts.length - 1][0]}`) : '',
+    clean(parts[0] || ''),
+  ];
+  return [...new Set(candidates)].filter((value) => /^[a-z0-9][a-z0-9._-]{2,29}$/.test(value)).slice(0, 4);
+}
+
 export function createTenantAuth({ pool }) {
   async function readSession(headers) {
     const token = String(headers.authorization || '').replace(/^Bearer\s+/i, '');
@@ -122,6 +142,26 @@ export function createTenantAuth({ pool }) {
     return { status: 201, body: { ...publicIdentity(result), token } };
   }
 
+  async function invitePreview(body) {
+    const inviteToken = String(body.inviteToken || '').trim();
+    const empty = { suggestions: [], pharmacyName: null, tenantStatus: null };
+    if (!/^[A-Za-z0-9_-]{40,64}$/.test(inviteToken)) return { status: 200, body: empty };
+    const result = await pool.query(
+      `SELECT m.display_name, m.email, m.status, m.invite_expires_at > now() AS invite_valid,
+              t.name AS pharmacy_name, t.status AS tenant_status
+       FROM tenant_memberships m
+       JOIN pharmacy_tenants t ON t.id = m.tenant_id
+       WHERE m.invite_token_hash = $1`,
+      [hashToken(inviteToken)],
+    );
+    const row = result.rows[0];
+    if (!row || row.status !== 'invited' || !row.invite_valid) return { status: 200, body: empty };
+    return {
+      status: 200,
+      body: { suggestions: usernameSuggestions(row.display_name, row.email), pharmacyName: row.pharmacy_name, tenantStatus: row.tenant_status },
+    };
+  }
+
   async function signIn(body) {
     const pharmacyId = String(body.pharmacyId || '').trim().toUpperCase();
     const username = String(body.username || '').trim().toLowerCase();
@@ -182,6 +222,7 @@ export function createTenantAuth({ pool }) {
     try {
       const input = body && typeof body === 'object' && !Array.isArray(body) ? body : {};
       if (route === '/api/tenant-auth/redeem' && method === 'POST') return await redeem(input);
+      if (route === '/api/tenant-auth/invite-preview' && method === 'POST') return await invitePreview(input);
       if (route === '/api/tenant-auth/signin' && method === 'POST') return await signIn(input);
       if (route === '/api/tenant-auth/session' && method === 'GET') {
         const owner = await readSession(headers);

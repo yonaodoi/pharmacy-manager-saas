@@ -7,6 +7,7 @@ import { tenantRequest as request, type TenantIdentity } from '@/lib/tenant-api'
 const TOKEN_KEY = 'pharmacy-tenant-owner-session';
 const INVITE_REDEEMED_KEY = 'pharmacy-tenant-invite-redeemed';
 const REDEEMED_INVITE_TOKEN_KEY = 'pharmacy-tenant-redeemed-token';
+const USERNAMES_KEY = 'pharmacy-tenant-usernames';
 
 const fieldClass = 'w-full rounded-xl border border-slate-300 bg-slate-50/70 px-3.5 py-2.5 text-sm text-slate-900 outline-none transition placeholder:text-slate-400 focus:border-brand-500 focus:bg-white focus:ring-4 focus:ring-brand-100/80';
 const buttonClass = 'inline-flex w-full items-center justify-center gap-2 rounded-xl bg-brand-700 px-4 py-3.5 text-sm font-semibold text-white shadow-lg shadow-brand-900/20 transition hover:bg-brand-800 disabled:cursor-not-allowed disabled:opacity-60';
@@ -25,6 +26,14 @@ export function TenantLogin() {
   });
   // A fresh invite link (with a token that was not redeemed yet) opens the redeem form directly.
   const [mode, setMode] = useState<'signin' | 'redeem'>(() => (inviteFromUrl && (!inviteRedeemed || inviteFromUrl !== redeemedInviteToken) ? 'redeem' : 'signin'));
+  const [rememberedUsernames, setRememberedUsernames] = useState<{ username: string; pharmacyId: string }[]>(() => {
+    try {
+      const parsed = JSON.parse(localStorage.getItem(USERNAMES_KEY) || '[]');
+      return Array.isArray(parsed) ? parsed.filter((entry) => entry && typeof entry.username === 'string').slice(0, 8) : [];
+    } catch { return []; }
+  });
+  const [inviteSuggestions, setInviteSuggestions] = useState<string[]>([]);
+  const [redeemUsername, setRedeemUsername] = useState('');
   const [error, setError] = useState('');
   const [loading, setLoading] = useState(false);
 
@@ -36,6 +45,26 @@ export function TenantLogin() {
       .catch(() => { try { sessionStorage.removeItem(TOKEN_KEY); } catch { /* storage blocked */ } setToken(''); })
       .finally(() => setLoading(false));
   }, [token]);
+
+  useEffect(() => {
+    if (!inviteFromUrl) return;
+    request<{ suggestions?: string[] }>('/api/tenant-auth/invite-preview', '', { inviteToken: inviteFromUrl })
+      .then((result) => {
+        const suggestions = Array.isArray(result.suggestions) ? result.suggestions.filter((value) => typeof value === 'string') : [];
+        setInviteSuggestions(suggestions);
+        setRedeemUsername((current) => current || suggestions[0] || '');
+      })
+      .catch(() => undefined);
+  }, [inviteFromUrl]);
+
+  const rememberUsername = (username: string, pharmacyId: string) => {
+    if (!username) return;
+    setRememberedUsernames((entries) => {
+      const next = [{ username, pharmacyId }, ...entries.filter((entry) => !(entry.username === username && entry.pharmacyId === pharmacyId))].slice(0, 8);
+      try { localStorage.setItem(USERNAMES_KEY, JSON.stringify(next)); } catch { /* storage blocked */ }
+      return next;
+    });
+  };
 
   const redeem = async (event: FormEvent<HTMLFormElement>) => {
     event.preventDefault();
@@ -56,6 +85,7 @@ export function TenantLogin() {
       setRedeemedInviteToken(usedInviteToken);
       try { if (window.location.search) window.history.replaceState({}, '', window.location.pathname); } catch { /* keep the invite query if history is restricted */ }
       try { sessionStorage.setItem(TOKEN_KEY, result.token); } catch { /* keep the session in memory */ }
+      rememberUsername(result.owner.username, result.tenant.pharmacyId);
       setToken(result.token);
       setIdentity({ owner: result.owner, tenant: result.tenant });
     } catch (cause) { setError(cause instanceof Error ? cause.message : String(cause)); }
@@ -76,6 +106,7 @@ export function TenantLogin() {
       try { localStorage.setItem(INVITE_REDEEMED_KEY, '1'); } catch { /* storage may be blocked */ }
       setInviteRedeemed(true);
       try { sessionStorage.setItem(TOKEN_KEY, result.token); } catch { /* keep the session in memory */ }
+      rememberUsername(result.owner.username, result.tenant.pharmacyId);
       setToken(result.token);
       setIdentity({ owner: result.owner, tenant: result.tenant });
     } catch (cause) { setError(cause instanceof Error ? cause.message : String(cause)); }
@@ -192,16 +223,22 @@ export function TenantLogin() {
               {mode === 'signin' ? (
                 <>
                   <div><label className="mb-1.5 block text-sm font-medium text-slate-700" htmlFor="tenant-pharmacy-id">Pharmacy ID</label><input id="tenant-pharmacy-id" className={`${fieldClass} font-mono uppercase tracking-wide`} name="pharmacyId" autoComplete="organization" required pattern="PH-[0-9A-Fa-f]{16}" placeholder="PH-XXXXXXXXXXXXXXXX" /></div>
-                  <div><label className="mb-1.5 block text-sm font-medium text-slate-700" htmlFor="tenant-username">Username</label><input id="tenant-username" className={fieldClass} name="username" autoComplete="username" required minLength={3} maxLength={30} pattern="[A-Za-z0-9][A-Za-z0-9._-]{2,29}" placeholder="Your pharmacy username" /></div>
+                  <div><label className="mb-1.5 block text-sm font-medium text-slate-700" htmlFor="tenant-username">Username</label><input id="tenant-username" className={fieldClass} name="username" autoComplete="username" list="tenant-signin-usernames" required minLength={3} maxLength={30} pattern="[A-Za-z0-9][A-Za-z0-9._-]{2,29}" placeholder="Your pharmacy username" /></div>
                   <div><label className="mb-1.5 block text-sm font-medium text-slate-700" htmlFor="tenant-password">Password</label><input id="tenant-password" className={fieldClass} name="password" type="password" autoComplete="current-password" minLength={12} required placeholder="Enter your account password" /></div>
                 </>
               ) : (
                 <>
                   <div><label className="mb-1.5 block text-sm font-medium text-slate-700" htmlFor="tenant-invite">Single-use invite token</label><input id="tenant-invite" className={`${fieldClass} font-mono`} name="inviteToken" defaultValue={inviteFromUrl} required placeholder="Paste your invitation token" /><p className="mt-1.5 text-xs text-slate-500">Paste the full token from your invitation email, or open the invitation link directly.</p></div>
-                  <div><label className="mb-1.5 block text-sm font-medium text-slate-700" htmlFor="tenant-new-username">Choose a username</label><input id="tenant-new-username" className={fieldClass} name="username" autoComplete="username" required minLength={3} maxLength={30} pattern="[A-Za-z0-9][A-Za-z0-9._-]{2,29}" placeholder="3–30 letters, numbers, . _ -" /></div>
+                  <div><label className="mb-1.5 block text-sm font-medium text-slate-700" htmlFor="tenant-new-username">Choose a username</label><input id="tenant-new-username" className={fieldClass} name="username" autoComplete="username" list="tenant-redeem-usernames" value={redeemUsername} onChange={(event) => setRedeemUsername(event.target.value)} required minLength={3} maxLength={30} pattern="[A-Za-z0-9][A-Za-z0-9._-]{2,29}" placeholder="3–30 letters, numbers, . _ -" /></div>
                   <div><label className="mb-1.5 block text-sm font-medium text-slate-700" htmlFor="tenant-new-password">Create owner password</label><input id="tenant-new-password" className={fieldClass} name="password" type="password" autoComplete="new-password" minLength={12} maxLength={1024} required placeholder="At least 12 characters" /></div>
                 </>
               )}
+              <datalist id="tenant-signin-usernames">
+                {rememberedUsernames.map((entry) => <option key={`${entry.pharmacyId}-${entry.username}`} value={entry.username}>{entry.pharmacyId}</option>)}
+              </datalist>
+              <datalist id="tenant-redeem-usernames">
+                {inviteSuggestions.map((username) => <option key={username} value={username} />)}
+              </datalist>
               <button className={buttonClass} disabled={loading}>{loading ? <Loader2 size={17} className="animate-spin" /> : <UserRound size={16} />}{loading ? 'Please wait…' : mode === 'signin' ? 'Sign in' : 'Activate owner account'}{!loading && <ArrowRight size={16} />}</button>
             </form>
             <div className="mt-8 flex flex-wrap items-center justify-between gap-2 border-t border-slate-100 pt-5 text-xs text-slate-500">
