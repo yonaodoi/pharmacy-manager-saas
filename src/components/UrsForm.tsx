@@ -129,8 +129,8 @@ export function UrsForm() {
                   <select id="urs-priority" name="priority" defaultValue="normal" className={fieldClass}><option value="normal">Normal</option><option value="high">High</option><option value="urgent">Urgent</option></select>
                 </div>
                 <div className="sm:col-span-2">
-                  <label className="mb-1.5 block text-sm font-medium text-slate-700" htmlFor="urs-needed">Needed by</label>
-                  <div className="relative"><CalendarDays size={15} className="pointer-events-none absolute left-3 top-3 text-slate-400" /><input id="urs-needed" name="neededBy" type="date" className={`${fieldClass} pl-9`} /></div>
+                  <label className="mb-1.5 block text-sm font-medium text-slate-700" htmlFor="urs-needed">Needed by *</label>
+                  <div className="relative"><CalendarDays size={15} className="pointer-events-none absolute left-3 top-3 text-slate-400" /><input id="urs-needed" name="neededBy" type="date" required className={`${fieldClass} pl-9`} /></div>
                 </div>
                 <div className="sm:col-span-2">
                   <label className="mb-1.5 block text-sm font-medium text-slate-700" htmlFor="urs-notes">Tell us more</label>

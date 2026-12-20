@@ -9,7 +9,7 @@ const escapeHtml = (value) => String(value).replace(/[&<>"']/g, (character) => (
 })[character]);
 
 function unconfigured(error) {
-  return { error, send: null, sendPasswordReset: null, sendUrsLink: null };
+  return { error, send: null, sendPasswordReset: null, sendUrsLink: null, sendOrderNotification: null };
 }
 
 function parseSender(value) {
@@ -219,6 +219,36 @@ export function createOwnerInviteMailer(env = process.env, fetchImpl = globalThi
           `<p><a href="${escapeHtml(formUrl)}">Open the Nayotec Solutions requirement form</a></p>`,
           `<p>This one-time link expires in ${Number(expiresInDays) || 14} days.</p>`,
           '<p>If you were not expecting this message, you can ignore it.</p>',
+        ].join('\n'),
+      });
+    },
+    sendOrderNotification: async ({ email, order, dashboardPath = '/platform' }) => {
+      const dashboardUrl = new URL(dashboardPath, appUrl).toString();
+      const rows = [
+        ['Client', order.clientName],
+        ['Organization', order.organization],
+        ['Email', order.email],
+        ['Phone', order.phone],
+        ['Request', order.service],
+        ['Quantity', String(order.quantity)],
+        ['Priority', order.priority],
+        ['Needed by', order.neededBy],
+        ['Notes', order.notes],
+      ].filter(([, value]) => String(value || '').trim());
+      await send({
+        email,
+        subject: `New client order: ${String(order.service || 'URS request').slice(0, 100)}`,
+        text: [
+          'A new client order was submitted through the URS form.',
+          '',
+          ...rows.map(([label, value]) => `${label}: ${value}`),
+          '',
+          `Review it in the platform dashboard: ${dashboardUrl}`,
+        ].join('\n'),
+        html: [
+          '<p>A new client order was submitted through the URS form.</p>',
+          `<table cellpadding="6" style="border-collapse:collapse">${rows.map(([label, value]) => `<tr><td style="vertical-align:top;color:#64748b"><strong>${escapeHtml(label)}</strong></td><td>${escapeHtml(value)}</td></tr>`).join('')}</table>`,
+          `<p><a href="${escapeHtml(dashboardUrl)}">Review it in the platform dashboard</a></p>`,
         ].join('\n'),
       });
     },

@@ -206,6 +206,7 @@ const partialBrevoMailer = createOwnerInviteMailer({
 });
 assert.equal(partialBrevoMailer.send, null, 'partial Brevo configuration fails closed');
 assert.equal(partialBrevoMailer.sendUrsLink, null, 'URS email delivery fails closed without full email settings');
+assert.equal(partialBrevoMailer.sendOrderNotification, null, 'order notifications fail closed without full email settings');
 assert.match(partialBrevoMailer.error, /BREVO_API_KEY/);
 
 const invalidBrevoSenderMailer = createOwnerInviteMailer({
@@ -285,6 +286,16 @@ assert.match(ursMail.body.text, /Hello Grace,/);
 assert.match(ursMail.body.text, /https:\/\/pharmacy-manager\.example\/urs\/one_time_urs_token/);
 assert.match(ursMail.body.html, /href="https:\/\/pharmacy-manager\.example\/urs\/one_time_urs_token"/);
 assert.match(ursMail.body.text, /expires in 14 days/);
+await configuredMailer.sendOrderNotification({
+  email: 'admin@example.com',
+  order: { clientName: 'Grace', organization: 'North Pharmacy', email: 'grace@example.com', phone: '+256700000000', service: 'Installation', quantity: 2, priority: 'high', neededBy: '2027-01-15', notes: 'Call first.' },
+});
+const notificationMail = resendRequests.at(-1);
+assert.equal(notificationMail.body.to, 'admin@example.com');
+assert.match(notificationMail.body.subject, /New client order: Installation/);
+assert.match(notificationMail.body.text, /Client: Grace/);
+assert.match(notificationMail.body.text, /https:\/\/pharmacy-manager\.example\/platform/);
+assert.match(notificationMail.body.html, /Needed by/);
 
 const rejectedMailer = createOwnerInviteMailer({
   PUBLIC_APP_URL: 'https://pharmacy-manager.example',
@@ -381,11 +392,13 @@ let resetAdminExists = false;
 let resetAttempts = 0;
 let deliveredResetEmail;
 let deliveredUrsEmail;
+let deliveredOrderNotification;
 let savedPassword;
 let resetSessionsDeleted = false;
 const resetMailer = {
   sendPasswordReset: async (message) => { deliveredResetEmail = message; },
   sendUrsLink: async (message) => { deliveredUrsEmail = message; },
+  sendOrderNotification: async (message) => { deliveredOrderNotification = message; },
 };
 const resetPool = {
   query: async (sql, params = []) => {
@@ -759,6 +772,7 @@ const clientOrderEvents = [];
 const clientOrderPool = {
   query: async (sql, params = []) => {
     if (sql.includes('FROM platform_admin_sessions')) return { rows: [{ id: 'admin-1', email: 'admin@example.com' }] };
+    if (sql.includes('FROM platform_admins')) return { rows: [{ email: 'admin@example.com' }] };
     if (sql.includes('DISTINCT ON (details')) {
       const latest = new Map();
       for (const event of clientOrderEvents) if (event.details?.id) latest.set(event.details.id, event);
@@ -856,10 +870,12 @@ assert.equal(invalidLink.status, 404);
 const eventsBeforeSubmit = clientOrderEvents.length;
 const submittedUrs = await platformWithOrders.handleUrs({
   method: 'POST', route: `/api/urs/${issuedLink.body.token}`,
-  body: { clientName: 'John Okello', organization: 'City Pharmacy', email: 'john@example.com', service: 'POS training', quantity: 1, priority: 'high', notes: 'Please call first.' },
+  body: { clientName: 'John Okello', organization: 'City Pharmacy', email: 'john@example.com', service: 'POS training', quantity: 1, priority: 'high', neededBy: '2027-02-01', notes: 'Please call first.' },
 });
 assert.equal(submittedUrs.status, 201);
 assert.equal(clientOrderEvents.length, eventsBeforeSubmit + 2, 'a submission stores the order and closes the link');
+assert.equal(deliveredOrderNotification.email, 'admin@example.com', 'the platform email is notified about new orders');
+assert.equal(deliveredOrderNotification.order.clientName, 'John Okello');
 const ordersAfterSubmit = await platformWithOrders.handle({ method: 'GET', route: '/api/platform/client-orders', headers: orderHeaders, body: {} });
 assert.equal(ordersAfterSubmit.body.orders.some((order) => order.clientName === 'John Okello' && order.source === 'client'), true);
 const reusedLink = await platformWithOrders.handleUrs({ method: 'GET', route: `/api/urs/${issuedLink.body.token}`, body: {} });
@@ -867,6 +883,10 @@ assert.equal(reusedLink.status, 410, 'a submitted link cannot be used again');
 const secondLink = await platformWithOrders.handle({ method: 'POST', route: '/api/platform/urs-links', headers: orderHeaders, body: {} });
 const invalidUrsOrder = await platformWithOrders.handleUrs({ method: 'POST', route: `/api/urs/${secondLink.body.token}`, body: { clientName: 'A' } });
 assert.equal(invalidUrsOrder.status, 400, 'invalid client submissions are rejected');
+const noDateLink = await platformWithOrders.handle({ method: 'POST', route: '/api/platform/urs-links', headers: orderHeaders, body: {} });
+const noDateOrder = await platformWithOrders.handleUrs({ method: 'POST', route: `/api/urs/${noDateLink.body.token}`, body: { clientName: 'No Date', service: 'Support' } });
+assert.equal(noDateOrder.status, 400, 'the needed-by date is required');
+assert.match(noDateOrder.body.error, /date/i);
 const honeypotLink = await platformWithOrders.handle({ method: 'POST', route: '/api/platform/urs-links', headers: orderHeaders, body: {} });
 const eventsBeforeHoneypot = clientOrderEvents.length;
 const honeypotResult = await platformWithOrders.handleUrs({ method: 'POST', route: `/api/urs/${honeypotLink.body.token}`, body: { clientName: 'Bot', service: 'Spam', website: 'https://spam.example' } });

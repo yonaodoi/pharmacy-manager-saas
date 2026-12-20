@@ -50,6 +50,7 @@ function validateClientOrder(input, existing = null) {
   const status = CLIENT_ORDER_STATUSES.includes(merged.status) ? merged.status : 'new';
   if (merged.status && !CLIENT_ORDER_STATUSES.includes(merged.status)) return { error: 'Choose a valid order status.' };
   const neededBy = merged.neededBy ? String(merged.neededBy).slice(0, 10) : '';
+  if (!neededBy && !existing) return { error: 'Choose the date you need it by.' };
   if (neededBy && (!/^\d{4}-\d{2}-\d{2}$/.test(neededBy)
     || Number.isNaN(new Date(`${neededBy}T00:00:00`).getTime()))) {
     return { error: 'Enter a valid needed-by date.' };
@@ -223,6 +224,18 @@ export function createPlatformControl({ pool, bootstrapSecret, ownerInviteMailer
     return { status: 200, row };
   };
 
+  const notifyPlatformAdmins = async (order) => {
+    if (!ownerInviteMailer?.sendOrderNotification) return;
+    try {
+      const result = await pool.query('SELECT email FROM platform_admins WHERE active = true');
+      const emails = result.rows.map((row) => row.email).filter(Boolean);
+      await Promise.allSettled(emails.map((email) => ownerInviteMailer.sendOrderNotification({ email, order })));
+    } catch (error) {
+      // A notification failure never blocks the client's submission.
+      console.error('Client order notification failed:', error.message);
+    }
+  };
+
   const handleUrs = async ({ method, route, body }) => {
     if (!pool) return apiError(503, 'Client order intake is not configured.');
     const match = /^\/api\/urs\/([A-Za-z0-9_-]{43})$/.exec(route);
@@ -258,6 +271,7 @@ export function createPlatformControl({ pool, bootstrapSecret, ownerInviteMailer
           [null, URS_LINK_EVENTS[1], JSON.stringify({ tokenHash: hashToken(match[1]), orderId: order.id, submittedAt: timestamp })],
         );
       });
+      await notifyPlatformAdmins(order);
       return { status: 201, body: { ok: true } };
     } catch (error) {
       console.error('Client order submission failed:', error.message);
