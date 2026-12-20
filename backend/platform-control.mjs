@@ -21,6 +21,40 @@ const normalizeEmail = (email) => String(email || '').trim().toLowerCase();
 const validEmail = (email) => /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email) && email.length <= 254;
 const validSlug = (slug) => /^[a-z0-9](?:[a-z0-9-]{0,48}[a-z0-9])$/.test(slug);
 
+const CLIENT_ORDER_STATUSES = ['new', 'in_progress', 'completed', 'cancelled'];
+const CLIENT_ORDER_PRIORITIES = ['normal', 'high', 'urgent'];
+const CLIENT_ORDER_EVENTS = ['client_order_recorded', 'client_order_updated'];
+const orderText = (value, max) => String(value ?? '').trim().slice(0, max);
+const validPhone = (value) => /^[+0-9()\s.-]{7,30}$/.test(value);
+
+function validateClientOrder(input, existing = null) {
+  const merged = { ...(existing || {}), ...(input && typeof input === 'object' && !Array.isArray(input) ? input : {}) };
+  const clientName = orderText(merged.clientName, 120);
+  if (clientName.length < 2) return { error: 'Enter the client contact name.' };
+  const organization = orderText(merged.organization, 160);
+  const email = normalizeEmail(merged.email);
+  if (email && !validEmail(email)) return { error: 'Enter a valid client email address.' };
+  const phone = orderText(merged.phone, 30);
+  if (phone && !validPhone(phone)) return { error: 'Enter a valid client phone number.' };
+  const service = orderText(merged.service, 200);
+  if (service.length < 2) return { error: 'Describe the product or service the client is ordering.' };
+  const quantity = Number(merged.quantity ?? 1);
+  if (!Number.isSafeInteger(quantity) || quantity < 1 || quantity > 100000) {
+    return { error: 'Quantity must be a whole number from 1 to 100,000.' };
+  }
+  const priority = CLIENT_ORDER_PRIORITIES.includes(merged.priority) ? merged.priority : 'normal';
+  if (merged.priority && !CLIENT_ORDER_PRIORITIES.includes(merged.priority)) return { error: 'Choose a valid order priority.' };
+  const status = CLIENT_ORDER_STATUSES.includes(merged.status) ? merged.status : 'new';
+  if (merged.status && !CLIENT_ORDER_STATUSES.includes(merged.status)) return { error: 'Choose a valid order status.' };
+  const neededBy = merged.neededBy ? String(merged.neededBy).slice(0, 10) : '';
+  if (neededBy && (!/^\d{4}-\d{2}-\d{2}$/.test(neededBy)
+    || Number.isNaN(new Date(`${neededBy}T00:00:00`).getTime()))) {
+    return { error: 'Enter a valid needed-by date.' };
+  }
+  const notes = orderText(merged.notes, 2000);
+  return { order: { clientName, organization, email, phone, service, quantity, priority, status, neededBy, notes } };
+}
+
 function apiError(status, message) {
   return { status, body: { error: message } };
 }
@@ -143,6 +177,23 @@ export function createPlatformControl({ pool, bootstrapSecret, ownerInviteMailer
       { source: 'platform' },
     );
   });
+
+  // Nayotec client orders (the URS intake form) are also append-only events in
+  // platform_activity: each event holds the latest full snapshot of one order, so the
+  // newest event per order ID is the current state. No extra table or migration is needed.
+  const readClientOrders = async () => {
+    const result = await pool.query(
+      `SELECT DISTINCT ON (details->>'id') details
+       FROM platform_activity
+       WHERE action = ANY($1::text[])
+       ORDER BY details->>'id', created_at DESC, id DESC`,
+      [CLIENT_ORDER_EVENTS],
+    );
+    return result.rows
+      .map((row) => row.details)
+      .filter((order) => order && order.id)
+      .sort((left, right) => String(right.updatedAt).localeCompare(String(left.updatedAt)));
+  };
 
   const releaseStatus = async () => {
     const status = releasePublisher?.status?.() || {
@@ -492,7 +543,7 @@ export function createPlatformControl({ pool, bootstrapSecret, ownerInviteMailer
                       FROM pharmacy_tenants`),
           pool.query(`SELECT id, action, tenant_id, created_at
                       FROM platform_activity
-                      WHERE action NOT IN ('platform_setting_saved', 'platform_setting_removed')
+                      WHERE action NOT IN ('platform_setting_saved', 'platform_setting_removed', 'client_order_recorded', 'client_order_updated')
                       ORDER BY created_at DESC LIMIT 20`),
           pool.query(`SELECT count(*) FILTER (WHERE status = 'invited')::int AS invited,
                       count(*) FILTER (WHERE status = 'active')::int AS active
@@ -676,6 +727,54 @@ export function createPlatformControl({ pool, bootstrapSecret, ownerInviteMailer
           if (outcome.error) return apiError(outcome.conflict ? 409 : 404, outcome.error);
           return { status: 201, body: { owner: outcome.membership, expiresInDays: 7, delivery: 'email', reinvited: outcome.reinvited } };
         }
+      }
+
+      if (route === '/api/platform/client-orders' && method === 'GET') {
+        return { status: 200, body: { orders: await readClientOrders() } };
+      }
+
+      if (route === '/api/platform/client-orders' && method === 'POST') {
+        const validated = validateClientOrder(body);
+        if (validated.error) return apiError(400, validated.error);
+        const timestamp = new Date().toISOString();
+        const order = {
+          ...validated.order,
+          id: crypto.randomUUID(),
+          createdAt: timestamp,
+          updatedAt: timestamp,
+          createdBy: admin.email,
+          updatedBy: admin.email,
+        };
+        await transaction(async (client) => {
+          await client.query(
+            `INSERT INTO platform_activity (admin_id, action, details) VALUES ($1, $2, $3::jsonb)`,
+            [admin.id, CLIENT_ORDER_EVENTS[0], JSON.stringify(order)],
+          );
+        });
+        return { status: 201, body: { order } };
+      }
+
+      const clientOrderRoute = /^\/api\/platform\/client-orders\/([0-9a-f-]{36})$/.exec(route);
+      if (clientOrderRoute && method === 'PATCH') {
+        const existing = (await readClientOrders()).find((order) => order.id === clientOrderRoute[1]);
+        if (!existing) return apiError(404, 'Client order not found.');
+        const validated = validateClientOrder(body, existing);
+        if (validated.error) return apiError(400, validated.error);
+        const order = {
+          ...validated.order,
+          id: existing.id,
+          createdAt: existing.createdAt,
+          createdBy: existing.createdBy || null,
+          updatedAt: new Date().toISOString(),
+          updatedBy: admin.email,
+        };
+        await transaction(async (client) => {
+          await client.query(
+            `INSERT INTO platform_activity (admin_id, action, details) VALUES ($1, $2, $3::jsonb)`,
+            [admin.id, CLIENT_ORDER_EVENTS[1], JSON.stringify(order)],
+          );
+        });
+        return { status: 200, body: { order } };
       }
 
       if (route === '/api/platform/tokens' && method === 'GET') {

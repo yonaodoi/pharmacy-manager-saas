@@ -1,7 +1,7 @@
 import { FormEvent, ReactNode, useCallback, useEffect, useState } from 'react';
 import {
-  Activity, Ban, Building2, Check, CheckCircle2, CircleAlert, Copy, GitBranch, KeyRound, Layers, Loader2,
-  LogOut, Link2, Mail, Plus, PlayCircle, RefreshCw, Rocket, ShieldCheck, Sparkles, UserRound, Users,
+  Activity, Ban, Building2, CalendarDays, Check, CheckCheck, CheckCircle2, CircleAlert, ClipboardList, Copy, GitBranch, KeyRound, Layers, Loader2,
+  LogOut, Link2, Mail, Phone, Plus, PlayCircle, RefreshCw, Rocket, ShieldCheck, Sparkles, UserRound, Users, XCircle,
 } from 'lucide-react';
 
 type Tenant = {
@@ -73,6 +73,24 @@ type ReleaseInfo = {
   deployHookSource?: 'env' | 'platform' | null;
   lastRequest?: { at: string; ok: boolean; error?: string; deployId?: string | null } | null;
   lastPublish?: { action: string; createdAt: string; adminEmail?: string | null; deployId?: string | null } | null;
+};
+type ClientOrderStatus = 'new' | 'in_progress' | 'completed' | 'cancelled';
+type ClientOrder = {
+  id: string;
+  clientName: string;
+  organization?: string;
+  email?: string;
+  phone?: string;
+  service: string;
+  quantity: number;
+  priority: 'normal' | 'high' | 'urgent';
+  neededBy?: string;
+  notes?: string;
+  status: ClientOrderStatus;
+  createdAt: string;
+  updatedAt: string;
+  createdBy?: string | null;
+  updatedBy?: string | null;
 };
 
 const PLAN_OPTIONS: PlanOption[] = [
@@ -266,19 +284,25 @@ export function PlatformDashboard() {
   const [connectingHook, setConnectingHook] = useState(false);
   const [removingHook, setRemovingHook] = useState(false);
   const [hookNotice, setHookNotice] = useState<{ kind: 'success' | 'error'; message: string } | null>(null);
+  const [clientOrders, setClientOrders] = useState<ClientOrder[]>([]);
+  const [orderNotice, setOrderNotice] = useState<{ kind: 'success' | 'error'; message: string } | null>(null);
+  const [savingOrder, setSavingOrder] = useState(false);
+  const [updatingOrderId, setUpdatingOrderId] = useState<string | null>(null);
 
   const load = useCallback(async (sessionToken: string) => {
-    const [tenantResult, summary, tokenResult, adminResult, releaseResult] = await Promise.all([
+    const [tenantResult, summary, tokenResult, adminResult, releaseResult, orderResult] = await Promise.all([
       request<{ tenants: Tenant[] }>('/api/platform/tenants', sessionToken),
       request<Overview>('/api/platform/overview', sessionToken),
       request<{ tokens: PlatformToken[] }>('/api/platform/tokens', sessionToken).catch(() => ({ tokens: [] })),
       request<{ admins: PlatformAdmin[] }>('/api/platform/admins', sessionToken).catch(() => ({ admins: [] })),
       request<{ release: ReleaseInfo | null }>('/api/platform/release', sessionToken).catch(() => ({ release: null })),
+      request<{ orders: ClientOrder[] }>('/api/platform/client-orders', sessionToken).catch(() => ({ orders: [] })),
     ]);
     setTenants(tenantResult.tenants);
     setTokens(tokenResult.tokens);
     setAdmins(adminResult.admins);
     setRelease(releaseResult.release);
+    setClientOrders(orderResult.orders);
     setOverview(summary);
   }, []);
 
@@ -616,10 +640,53 @@ export function PlatformDashboard() {
     }
   };
 
+  const recordClientOrder = async (event: FormEvent<HTMLFormElement>) => {
+    event.preventDefault();
+    if (savingOrder) return;
+    const form = event.currentTarget;
+    const data = new FormData(form);
+    setSavingOrder(true); setOrderNotice(null);
+    try {
+      const result = await request<{ order: ClientOrder }>('/api/platform/client-orders', token, {
+        clientName: data.get('clientName'),
+        organization: data.get('organization'),
+        email: data.get('email'),
+        phone: data.get('phone'),
+        service: data.get('service'),
+        quantity: Number(data.get('quantity') || 1),
+        priority: data.get('priority'),
+        neededBy: data.get('neededBy') || '',
+        notes: data.get('notes'),
+      });
+      setClientOrders((orders) => [result.order, ...orders]);
+      form.reset();
+      setOrderNotice({ kind: 'success', message: `Order from ${result.order.clientName} recorded.` });
+    } catch (cause) {
+      setOrderNotice({ kind: 'error', message: cause instanceof Error ? cause.message : String(cause) });
+    } finally {
+      setSavingOrder(false);
+    }
+  };
+
+  const updateClientOrder = async (order: ClientOrder, status: ClientOrderStatus) => {
+    if (updatingOrderId) return;
+    setUpdatingOrderId(order.id); setOrderNotice(null);
+    try {
+      const result = await request<{ order: ClientOrder }>(`/api/platform/client-orders/${order.id}`, token, { status }, 'PATCH');
+      setClientOrders((orders) => orders.map((item) => (item.id === result.order.id ? result.order : item)));
+      setOrderNotice({ kind: 'success', message: `Order from ${result.order.clientName} marked ${label(status)}.` });
+    } catch (cause) {
+      setOrderNotice({ kind: 'error', message: cause instanceof Error ? cause.message : String(cause) });
+    } finally {
+      setUpdatingOrderId(null);
+    }
+  };
+
   const signOut = async () => {
     await request('/api/platform/logout', token, {}).catch(() => undefined);
     sessionStorage.removeItem(TOKEN_KEY); setToken(''); setOverview(null); setTenants([]); setTokens([]); setAdmins([]); setAdminOpen(false);
     setRelease(null); setReleaseNotice(null); setDeployHookInput(''); setHookNotice(null);
+    setClientOrders([]); setOrderNotice(null);
   };
   const platformDashboardUrl = new URL('/platform', window.location.origin).toString();
   const ownerActivationUrl = new URL('/tenant', window.location.origin).toString();
@@ -927,6 +994,85 @@ export function PlatformDashboard() {
             <option value="expired" />
             <option value="cancelled" />
           </datalist>
+        </section>
+
+        <section className="mb-8 overflow-hidden rounded-2xl border border-slate-200/80 bg-white shadow-sm">
+          <div className="flex flex-wrap items-start justify-between gap-4 border-b border-slate-100 bg-gradient-to-r from-slate-50 via-white to-teal-50/40 p-5 sm:p-6">
+            <div className="flex items-start gap-3">
+              <span className="flex h-11 w-11 shrink-0 items-center justify-center rounded-2xl bg-gradient-to-br from-teal-600 to-emerald-700 text-white shadow-sm"><ClipboardList size={20} /></span>
+              <div>
+                <h2 className="text-lg font-bold tracking-tight text-slate-950">Client orders (URS)</h2>
+                <p className="mt-1 max-w-2xl text-sm leading-6 text-slate-500">Record what a client needs from Nayotec Solutions, then follow each order from new to completed.</p>
+              </div>
+            </div>
+            <span className="rounded-full bg-slate-100 px-2.5 py-1 text-[11px] font-semibold text-slate-600 ring-1 ring-inset ring-slate-200">{clientOrders.length} order{clientOrders.length === 1 ? '' : 's'}</span>
+          </div>
+          <div className="grid gap-5 p-5 sm:p-6 lg:grid-cols-[minmax(0,0.95fr)_minmax(0,1.05fr)]">
+            <form onSubmit={recordClientOrder} className="rounded-2xl border border-slate-200 p-4 sm:p-5">
+              <h3 className="flex items-center gap-2 text-sm font-semibold text-slate-900"><Plus size={16} className="text-teal-700" />New client order</h3>
+              <div className="mt-4 grid gap-3 sm:grid-cols-2">
+                <div><label className="mb-1 block text-xs font-semibold text-slate-600" htmlFor="order-client">Client contact *</label><input id="order-client" name="clientName" required minLength={2} maxLength={120} className={fieldClass} placeholder="e.g. Dr. Sarah Namuli" /></div>
+                <div><label className="mb-1 block text-xs font-semibold text-slate-600" htmlFor="order-org">Organization</label><input id="order-org" name="organization" maxLength={160} className={fieldClass} placeholder="Clinic or company" /></div>
+                <div><label className="mb-1 block text-xs font-semibold text-slate-600" htmlFor="order-email">Email</label><input id="order-email" name="email" type="email" maxLength={254} className={fieldClass} placeholder="client@example.com" /></div>
+                <div><label className="mb-1 block text-xs font-semibold text-slate-600" htmlFor="order-phone">Phone</label><input id="order-phone" name="phone" type="tel" maxLength={30} className={fieldClass} placeholder="+256 ..." /></div>
+                <div className="sm:col-span-2"><label className="mb-1 block text-xs font-semibold text-slate-600" htmlFor="order-service">Product or service requested *</label><input id="order-service" name="service" required minLength={2} maxLength={200} className={fieldClass} placeholder="e.g. Pharmacy Manager installation and setup" /></div>
+                <div><label className="mb-1 block text-xs font-semibold text-slate-600" htmlFor="order-quantity">Quantity</label><input id="order-quantity" name="quantity" type="number" min={1} max={100000} defaultValue={1} className={fieldClass} /></div>
+                <div><label className="mb-1 block text-xs font-semibold text-slate-600" htmlFor="order-priority">Priority</label><select id="order-priority" name="priority" defaultValue="normal" className={fieldClass}><option value="normal">Normal</option><option value="high">High</option><option value="urgent">Urgent</option></select></div>
+                <div className="sm:col-span-2"><label className="mb-1 block text-xs font-semibold text-slate-600" htmlFor="order-needed">Needed by</label><input id="order-needed" name="neededBy" type="date" className={fieldClass} /></div>
+                <div className="sm:col-span-2"><label className="mb-1 block text-xs font-semibold text-slate-600" htmlFor="order-notes">Requirements / notes</label><textarea id="order-notes" name="notes" rows={3} maxLength={2000} className={fieldClass} placeholder="Anything else the client asked for..." /></div>
+              </div>
+              <button className={`${buttonClass} mt-4 w-full`} disabled={savingOrder}>{savingOrder ? <Loader2 size={16} className="animate-spin" /> : <Plus size={16} />}{savingOrder ? 'Recording...' : 'Record order'}</button>
+            </form>
+
+            <div>
+              {orderNotice && (
+                <div role={orderNotice.kind === 'error' ? 'alert' : 'status'} className={`mb-3 flex items-start gap-2 rounded-xl border p-3.5 text-sm ${orderNotice.kind === 'error' ? 'border-red-200 bg-red-50 text-red-800' : 'border-teal-200 bg-teal-50 text-teal-900'}`}>
+                  {orderNotice.kind === 'error' ? <CircleAlert size={16} className="mt-0.5 shrink-0" /> : <CheckCircle2 size={16} className="mt-0.5 shrink-0" />}
+                  <span>{orderNotice.message}</span>
+                </div>
+              )}
+              <div className="max-h-[560px] space-y-3 overflow-y-auto pr-1">
+                {clientOrders.map((order) => (
+                  <article key={order.id} className="rounded-2xl border border-slate-200 p-4">
+                    <div className="flex flex-wrap items-start justify-between gap-2">
+                      <div>
+                        <div className="font-semibold text-slate-900">{order.clientName}{order.organization && <span className="font-normal text-slate-500"> · {order.organization}</span>}</div>
+                        <div className="mt-0.5 text-xs text-slate-500">{order.service} · Qty {order.quantity}</div>
+                      </div>
+                      <div className="flex flex-wrap items-center gap-1.5">
+                        <span className={`rounded-full px-2 py-0.5 text-[11px] font-semibold ${order.priority === 'urgent' ? 'bg-red-50 text-red-700' : order.priority === 'high' ? 'bg-amber-50 text-amber-800' : 'bg-slate-100 text-slate-600'}`}>{label(order.priority)}</span>
+                        <span className={`rounded-full px-2 py-0.5 text-[11px] font-semibold ring-1 ring-inset ${order.status === 'completed' ? 'bg-emerald-50 text-emerald-700 ring-emerald-200' : order.status === 'cancelled' ? 'bg-slate-100 text-slate-600 ring-slate-200' : order.status === 'in_progress' ? 'bg-amber-50 text-amber-800 ring-amber-200' : 'bg-sky-50 text-sky-700 ring-sky-200'}`}>{label(order.status)}</span>
+                      </div>
+                    </div>
+                    <div className="mt-2 flex flex-wrap gap-x-4 gap-y-1 text-xs text-slate-500">
+                      {order.email && <a href={`mailto:${order.email}`} className="flex items-center gap-1 hover:text-teal-700"><Mail size={12} />{order.email}</a>}
+                      {order.phone && <a href={`tel:${order.phone}`} className="flex items-center gap-1 hover:text-teal-700"><Phone size={12} />{order.phone}</a>}
+                      {order.neededBy && <span className="flex items-center gap-1"><CalendarDays size={12} />Needed by {formatDate(order.neededBy)}</span>}
+                    </div>
+                    {order.notes && <p className="mt-2 rounded-lg bg-slate-50 p-2.5 text-xs leading-5 text-slate-600">{order.notes}</p>}
+                    <div className="mt-3 flex flex-wrap items-center justify-between gap-2 border-t border-slate-100 pt-3">
+                      <span className="text-[11px] text-slate-400">Updated {new Date(order.updatedAt).toLocaleString()}{order.updatedBy ? ` · ${order.updatedBy}` : ''}</span>
+                      <div className="flex items-center gap-1.5">
+                        {(order.status === 'new' || order.status === 'in_progress') && (
+                          <button type="button" className={secondaryButtonClass} onClick={() => void updateClientOrder(order, order.status === 'new' ? 'in_progress' : 'completed')} disabled={updatingOrderId === order.id}>
+                            {updatingOrderId === order.id ? <Loader2 size={13} className="animate-spin" /> : order.status === 'new' ? <PlayCircle size={13} /> : <CheckCheck size={13} />}
+                            {order.status === 'new' ? 'Start' : 'Complete'}
+                          </button>
+                        )}
+                        {(order.status === 'new' || order.status === 'in_progress') && (
+                          <button type="button" className="inline-flex items-center justify-center gap-1.5 rounded-lg border border-red-200 bg-white px-3 py-2 text-xs font-semibold text-red-700 shadow-sm transition hover:bg-red-50 disabled:cursor-not-allowed disabled:opacity-50" onClick={() => void updateClientOrder(order, 'cancelled')} disabled={updatingOrderId === order.id}><XCircle size={13} />Cancel</button>
+                        )}
+                        {order.status === 'cancelled' && (
+                          <button type="button" className={secondaryButtonClass} onClick={() => void updateClientOrder(order, 'new')} disabled={updatingOrderId === order.id}><RefreshCw size={13} />Reopen</button>
+                        )}
+                      </div>
+                    </div>
+                  </article>
+                ))}
+                {!clientOrders.length && <p className="rounded-2xl border border-dashed border-slate-200 p-6 text-center text-sm text-slate-500">No client orders yet. Use the form to record the first one.</p>}
+              </div>
+            </div>
+          </div>
         </section>
 
         <section className="mb-8 overflow-hidden rounded-2xl border border-slate-200/80 bg-white shadow-sm">

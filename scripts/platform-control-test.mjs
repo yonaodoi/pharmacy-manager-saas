@@ -739,6 +739,72 @@ const overviewActivityQuery = storedPoolSql.find((sql) => sql.includes('WHERE ac
 assert.ok(overviewActivityQuery, 'the dashboard activity query hides setting storage events');
 assert.equal(overviewActivityQuery.includes('details'), false, 'the dashboard activity feed never returns activity details');
 
+const clientOrderEvents = [];
+const clientOrderPool = {
+  query: async (sql) => {
+    if (sql.includes('FROM platform_admin_sessions')) return { rows: [{ id: 'admin-1', email: 'admin@example.com' }] };
+    if (sql.includes('DISTINCT ON (details')) {
+      const latest = new Map();
+      for (const event of clientOrderEvents) latest.set(event.details.id, event);
+      return { rows: [...latest.values()].map((event) => ({ details: event.details })) };
+    }
+    throw new Error(`Unexpected client-order pool query: ${sql}`);
+  },
+  connect: async () => ({
+    query: async (sql, params = []) => {
+      if (['BEGIN', 'COMMIT', 'ROLLBACK'].includes(sql)) return { rows: [] };
+      if (sql.includes('INSERT INTO platform_activity')) {
+        clientOrderEvents.push({ details: JSON.parse(params[2]) });
+        return { rows: [], rowCount: 1 };
+      }
+      throw new Error(`Unexpected client-order transaction query: ${sql}`);
+    },
+    release: () => undefined,
+  }),
+};
+const platformWithOrders = createPlatformControl({ pool: clientOrderPool, bootstrapSecret: '', ownerInviteMailer: resetMailer });
+const orderHeaders = { authorization: 'Bearer release-token' };
+const emptyOrders = await platformWithOrders.handle({ method: 'GET', route: '/api/platform/client-orders', headers: orderHeaders, body: {} });
+assert.deepEqual(emptyOrders.body.orders, []);
+const invalidOrder = await platformWithOrders.handle({
+  method: 'POST', route: '/api/platform/client-orders', headers: orderHeaders,
+  body: { clientName: 'A' },
+});
+assert.equal(invalidOrder.status, 400, 'an incomplete URS order is rejected');
+const createdOrder = await platformWithOrders.handle({
+  method: 'POST', route: '/api/platform/client-orders', headers: orderHeaders,
+  body: {
+    clientName: 'Dr. Sarah Namuli', organization: 'Northside Clinic', email: 'sarah@example.com',
+    phone: '+256 700 000000', service: 'Pharmacy Manager setup', quantity: 2,
+    priority: 'high', neededBy: '2027-01-15', notes: 'Needs staff training.',
+  },
+});
+assert.equal(createdOrder.status, 201);
+assert.equal(createdOrder.body.order.status, 'new');
+assert.equal(createdOrder.body.order.quantity, 2);
+assert.equal(clientOrderEvents.length, 1, 'an order is stored as one activity event');
+const listedOrders = await platformWithOrders.handle({ method: 'GET', route: '/api/platform/client-orders', headers: orderHeaders, body: {} });
+assert.equal(listedOrders.body.orders.length, 1);
+assert.equal(listedOrders.body.orders[0].clientName, 'Dr. Sarah Namuli');
+const updatedOrder = await platformWithOrders.handle({
+  method: 'PATCH', route: `/api/platform/client-orders/${createdOrder.body.order.id}`, headers: orderHeaders,
+  body: { status: 'in_progress' },
+});
+assert.equal(updatedOrder.status, 200);
+assert.equal(updatedOrder.body.order.status, 'in_progress');
+assert.equal(updatedOrder.body.order.clientName, 'Dr. Sarah Namuli', 'a status change keeps the rest of the order');
+const invalidOrderStatus = await platformWithOrders.handle({
+  method: 'PATCH', route: `/api/platform/client-orders/${createdOrder.body.order.id}`, headers: orderHeaders,
+  body: { status: 'deleted' },
+});
+assert.equal(invalidOrderStatus.status, 400, 'unknown order statuses are rejected');
+const missingOrder = await platformWithOrders.handle({
+  method: 'PATCH', route: '/api/platform/client-orders/00000000-0000-0000-0000-000000000000', headers: orderHeaders,
+  body: { status: 'completed' },
+});
+assert.equal(missingOrder.status, 404);
+assert.equal(clientOrderEvents.length, 2, 'invalid updates do not add events');
+
 const migration = await readFile(new URL('../migrations/001_platform_control.sql', import.meta.url), 'utf8');
 assert.match(migration, /ENABLE ROW LEVEL SECURITY/);
 assert.match(migration, /FORCE ROW LEVEL SECURITY/);
