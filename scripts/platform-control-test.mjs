@@ -621,25 +621,30 @@ const unconfiguredReleaseResponse = await platformWithoutRelease.handle({
 assert.equal(unconfiguredReleaseResponse.status, 503);
 
 const storedHookAudits = [];
-let storedHookValue = null;
+const storedPoolSql = [];
+let storedHookSettingEvent = null;
 const storedHookPool = {
   query: async (sql, params = []) => {
+    storedPoolSql.push(sql);
     if (sql.includes('FROM platform_admin_sessions')) return { rows: [{ id: 'admin-1', email: 'admin@example.com' }] };
-    if (sql.startsWith('INSERT INTO platform_settings')) {
-      storedHookValue = params[1];
-      return { rows: [], rowCount: 1 };
+    if (sql.includes('SELECT action, details') && sql.includes('FROM platform_activity')) {
+      return { rows: storedHookSettingEvent ? [storedHookSettingEvent] : [] };
     }
-    if (sql.startsWith('DELETE FROM platform_settings')) {
-      storedHookValue = null;
-      return { rows: [], rowCount: 1 };
-    }
-    if (sql.startsWith('SELECT value FROM platform_settings')) return { rows: storedHookValue ? [{ value: storedHookValue }] : [], rowCount: storedHookValue ? 1 : 0 };
+    if (sql.includes('SELECT id, action, tenant_id, created_at') && sql.includes('FROM platform_activity')) return { rows: [] };
     if (sql.includes('FROM platform_activity')) return { rows: [] };
+    if (sql.includes('FROM pharmacy_tenants')) return { rows: [{ total: 1, active: 1, suspended: 0 }] };
+    if (sql.includes('FROM tenant_memberships')) return { rows: [{ invited: 0, active: 1 }] };
     throw new Error(`Unexpected stored-hook pool query: ${sql}`);
   },
   connect: async () => ({
     query: async (sql, params = []) => {
-      if (sql.startsWith('INSERT INTO platform_activity')) storedHookAudits.push(params[2]);
+      if (sql.includes('INSERT INTO platform_activity')) {
+        if (sql.includes('tenant_id')) {
+          storedHookAudits.push(params[2]);
+        } else {
+          storedHookSettingEvent = { action: params[1], details: JSON.parse(params[2]) };
+        }
+      }
       return { rows: [], rowCount: 1 };
     },
     release: () => undefined,
@@ -685,7 +690,7 @@ const invalidStoredHook = await platformWithStoredHook.handle({
 });
 assert.equal(invalidStoredHook.status, 400);
 assert.match(invalidStoredHook.body.error, /api\.render\.com/);
-assert.equal(storedHookValue, null, 'invalid deploy hooks are not saved');
+assert.equal(storedHookSettingEvent, null, 'invalid deploy hooks are not saved');
 const savedStoredHook = await platformWithStoredHook.handle({
   method: 'POST',
   route: '/api/platform/release/deploy-hook',
@@ -693,7 +698,10 @@ const savedStoredHook = await platformWithStoredHook.handle({
   body: { url: 'https://api.render.com/deploy/srv-abc?key=stored-secret' },
 });
 assert.equal(savedStoredHook.status, 200);
-assert.equal(storedHookValue, 'https://api.render.com/deploy/srv-abc?key=stored-secret');
+assert.deepEqual(storedHookSettingEvent, {
+  action: 'platform_setting_saved',
+  details: { key: 'render_deploy_hook_url', value: 'https://api.render.com/deploy/srv-abc?key=stored-secret' },
+}, 'deploy hook settings are saved as activity events without a new table');
 assert.equal(savedStoredHook.body.release.deployHookConfigured, true);
 assert.equal(savedStoredHook.body.release.deployHookSource, 'platform');
 assert.equal(JSON.stringify(savedStoredHook.body).includes('stored-secret'), false, 'a saved deploy hook URL is never returned to the browser');
@@ -716,11 +724,20 @@ const removedStoredHook = await platformWithStoredHook.handle({
 });
 assert.equal(removedStoredHook.status, 200);
 assert.equal(removedStoredHook.body.release.deployHookConfigured, false);
-assert.equal(storedHookValue, null);
+assert.equal(storedHookSettingEvent.action, 'platform_setting_removed');
+assert.deepEqual(storedHookSettingEvent.details, { key: 'render_deploy_hook_url' });
 assert.deepEqual(storedHookAudits, ['release_deploy_hook_connected', 'release_publish_requested', 'release_deploy_hook_removed']);
-const platformSettingsMigration = await readFile(new URL('../migrations/008_platform_settings.sql', import.meta.url), 'utf8');
-assert.match(platformSettingsMigration, /CREATE TABLE IF NOT EXISTS platform_settings/);
-assert.match(platformSettingsMigration, /REFERENCES platform_admins\(id\)/);
+const overviewWithHookSettings = await platformWithStoredHook.handle({
+  method: 'GET',
+  route: '/api/platform/overview',
+  headers: storedHookHeaders,
+  body: {},
+});
+assert.equal(overviewWithHookSettings.status, 200);
+assert.equal(JSON.stringify(overviewWithHookSettings.body).includes('stored-secret'), false, 'setting events never reach the dashboard');
+const overviewActivityQuery = storedPoolSql.find((sql) => sql.includes('WHERE action NOT IN'));
+assert.ok(overviewActivityQuery, 'the dashboard activity query hides setting storage events');
+assert.equal(overviewActivityQuery.includes('details'), false, 'the dashboard activity feed never returns activity details');
 
 const migration = await readFile(new URL('../migrations/001_platform_control.sql', import.meta.url), 'utf8');
 assert.match(migration, /ENABLE ROW LEVEL SECURITY/);

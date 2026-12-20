@@ -100,18 +100,49 @@ export function createPlatformControl({ pool, bootstrapSecret, ownerInviteMailer
   };
 
   const DEPLOY_HOOK_SETTING_KEY = 'render_deploy_hook_url';
+  const SETTING_EVENTS = {
+    saved: 'platform_setting_saved',
+    removed: 'platform_setting_removed',
+  };
+  // Platform-wide settings are stored as append-only events in platform_activity,
+  // so connecting a deploy hook works without extra database tables or owner-run
+  // migrations. Setting events are kept out of the dashboard activity feed and
+  // their details (which may hold secret URLs) are never returned to browsers.
   const readStoredDeployHook = async () => {
     try {
       const result = await pool.query(
-        'SELECT value FROM platform_settings WHERE key = $1',
-        [DEPLOY_HOOK_SETTING_KEY],
+        `SELECT action, details
+         FROM platform_activity
+         WHERE action IN ($1, $2) AND details->>'key' = $3
+         ORDER BY created_at DESC, id DESC
+         LIMIT 1`,
+        [SETTING_EVENTS.saved, SETTING_EVENTS.removed, DEPLOY_HOOK_SETTING_KEY],
       );
-      return String(result.rows?.[0]?.value || '').trim();
+      const row = result.rows?.[0];
+      if (!row || row.action !== SETTING_EVENTS.saved) return '';
+      return String(row.details?.value || '').trim();
     } catch {
-      // The settings table may not exist before migration 008 is applied.
+      // Release details remain available even if settings cannot be read.
       return '';
     }
   };
+  const recordDeployHookSetting = async (adminId, action, value = null) => transaction(async (client) => {
+    const details = value === null
+      ? { key: DEPLOY_HOOK_SETTING_KEY }
+      : { key: DEPLOY_HOOK_SETTING_KEY, value };
+    await client.query(
+      `INSERT INTO platform_activity (admin_id, action, details)
+       VALUES ($1, $2, $3::jsonb)`,
+      [adminId, action, JSON.stringify(details)],
+    );
+    await audit(
+      client,
+      adminId,
+      value === null ? 'release_deploy_hook_removed' : 'release_deploy_hook_connected',
+      null,
+      { source: 'platform' },
+    );
+  });
 
   const releaseStatus = async () => {
     const status = releasePublisher?.status?.() || {
@@ -344,18 +375,11 @@ export function createPlatformControl({ pool, bootstrapSecret, ownerInviteMailer
         const parsed = parseDeployHook(body?.url);
         if (!parsed.url) return apiError(400, parsed.error || 'Enter a valid Render deploy hook URL.');
         try {
-          await pool.query(
-            `INSERT INTO platform_settings (key, value, updated_by, updated_at)
-             VALUES ($1, $2, $3, now())
-             ON CONFLICT (key) DO UPDATE
-             SET value = EXCLUDED.value, updated_by = EXCLUDED.updated_by, updated_at = now()`,
-            [DEPLOY_HOOK_SETTING_KEY, parsed.url, admin.id],
-          );
+          await recordDeployHookSetting(admin.id, SETTING_EVENTS.saved, parsed.url);
         } catch (error) {
-          console.error('Saving the Render deploy hook failed:', error?.message || error);
-          return apiError(503, 'Platform settings storage is unavailable. Apply migration 008_platform_settings.sql, then try again.');
+          console.error('Saving the Render deploy hook failed:', error?.code || error?.message || error);
+          return apiError(503, 'Platform settings storage is unavailable right now. Try again in a moment, or set RENDER_DEPLOY_HOOK_URL in the Render service environment.');
         }
-        await transaction((client) => audit(client, admin.id, 'release_deploy_hook_connected', null, { source: 'platform' })).catch((error) => console.error('Release deploy hook audit could not be saved:', error?.message || error));
         const release = await releaseStatus();
         return {
           status: 200,
@@ -370,12 +394,11 @@ export function createPlatformControl({ pool, bootstrapSecret, ownerInviteMailer
 
       if (route === '/api/platform/release/deploy-hook' && method === 'DELETE') {
         try {
-          await pool.query('DELETE FROM platform_settings WHERE key = $1', [DEPLOY_HOOK_SETTING_KEY]);
+          await recordDeployHookSetting(admin.id, SETTING_EVENTS.removed);
         } catch (error) {
-          console.error('Removing the Render deploy hook failed:', error?.message || error);
-          return apiError(503, 'Platform settings storage is unavailable.');
+          console.error('Removing the Render deploy hook failed:', error?.code || error?.message || error);
+          return apiError(503, 'Platform settings storage is unavailable right now. Try again in a moment.');
         }
-        await transaction((client) => audit(client, admin.id, 'release_deploy_hook_removed', null, { source: 'platform' })).catch((error) => console.error('Release deploy hook removal audit could not be saved:', error?.message || error));
         const release = await releaseStatus();
         return {
           status: 200,
@@ -467,8 +490,10 @@ export function createPlatformControl({ pool, bootstrapSecret, ownerInviteMailer
                       count(*) FILTER (WHERE status = 'active')::int AS active,
                       count(*) FILTER (WHERE status = 'suspended')::int AS suspended
                       FROM pharmacy_tenants`),
-          pool.query(`SELECT id, action, tenant_id, details, created_at
-                      FROM platform_activity ORDER BY created_at DESC LIMIT 20`),
+          pool.query(`SELECT id, action, tenant_id, created_at
+                      FROM platform_activity
+                      WHERE action NOT IN ('platform_setting_saved', 'platform_setting_removed')
+                      ORDER BY created_at DESC LIMIT 20`),
           pool.query(`SELECT count(*) FILTER (WHERE status = 'invited')::int AS invited,
                       count(*) FILTER (WHERE status = 'active')::int AS active
                       FROM tenant_memberships WHERE role = 'owner'`),

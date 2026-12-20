@@ -31,7 +31,6 @@ import { createSecurityMonitor } from './security-monitor.mjs';
 import { createPlatformControl } from './platform-control.mjs';
 import { ensurePlatformAdminPasswordResetSchema } from './platform-admin-password-reset-migration.mjs';
 import { ensurePlatformSubscriptionSchema } from './platform-subscription-migration.mjs';
-import { ensurePlatformSettingsSchema } from './platform-settings-migration.mjs';
 import { createOwnerInviteMailer } from './owner-invitation-email.mjs';
 import { createReleasePublisher, deployedVersion } from './release-publisher.mjs';
 import { createTenantAuth } from './tenant-auth.mjs';
@@ -111,17 +110,6 @@ if (platformPool) {
   } catch (error) {
     console.error(
       'Platform subscription token schema migration failed; subscription tokens are unavailable until it is applied:',
-      error.code || error.message,
-    );
-  }
-  try {
-    const migrated = await ensurePlatformSettingsSchema(platformPool);
-    console.info(migrated
-      ? 'Applied the platform settings schema migration.'
-      : 'Platform settings schema is already present.');
-  } catch (error) {
-    console.error(
-      'Platform settings schema migration failed; deploy hook connection is unavailable until it is applied:',
       error.code || error.message,
     );
   }
