@@ -130,6 +130,10 @@ export function clientDeviceId(): string {
 }
 
 const GET_RETRY_DELAYS_MS = [300, 900];
+// Hosted deployments (HTTPS) can be waking up from a free-plan sleep, which takes
+// much longer than a local restart, so wait patiently before reporting a failure.
+const HOSTED_GET_RETRY_DELAYS_MS = [2000, 5000, 10000];
+const getRetryDelays = () => (typeof window !== 'undefined' && window.location.protocol === 'https:' ? HOSTED_GET_RETRY_DELAYS_MS : GET_RETRY_DELAYS_MS);
 function isTransientFetchFailure(error: unknown): boolean {
   const message = error instanceof Error ? `${error.message} ${String((error as Error & { cause?: unknown }).cause || '')}` : String(error || '');
   return /failed to fetch|fetch failed|networkerror|load failed|econnrefused|connection reset|socket hang up/i.test(message);
@@ -149,13 +153,14 @@ export async function apiRequest<T = any>(path: string, body?: unknown, method?:
   if (userId) headers['X-Pharmacy-User-ID'] = userId;
   if (token) headers['X-Pharmacy-Session'] = token;
   const requestMethod = (method || (body === undefined ? 'GET' : 'POST')).toUpperCase();
+  const retryDelays = getRetryDelays();
   let response: Response;
   for (let attempt = 0; ; attempt += 1) {
     try {
       response = await fetch(path, { method: requestMethod, headers, body: body === undefined ? undefined : JSON.stringify(body), cache: 'no-store', keepalive });
     } catch (error) {
-      if (requestMethod === 'GET' && attempt < GET_RETRY_DELAYS_MS.length && isTransientFetchFailure(error)) {
-        await retryDelay(GET_RETRY_DELAYS_MS[attempt]);
+      if (requestMethod === 'GET' && attempt < retryDelays.length && isTransientFetchFailure(error)) {
+        await retryDelay(retryDelays[attempt]);
         continue;
       }
       const hostname = typeof window === 'undefined' ? '' : window.location.hostname.toLowerCase();
@@ -164,8 +169,8 @@ export async function apiRequest<T = any>(path: string, body?: unknown, method?:
       const detail = error instanceof Error ? error.message : String(error || '');
       throw new Error(serverConnectionError(path, origin, detail, localComputer));
     }
-    if (requestMethod === 'GET' && [502, 503, 504].includes(response.status) && attempt < GET_RETRY_DELAYS_MS.length) {
-      await retryDelay(GET_RETRY_DELAYS_MS[attempt]);
+    if (requestMethod === 'GET' && [502, 503, 504].includes(response.status) && attempt < retryDelays.length) {
+      await retryDelay(retryDelays[attempt]);
       continue;
     }
     break;
