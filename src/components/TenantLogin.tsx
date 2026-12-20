@@ -1,4 +1,4 @@
-import { FormEvent, useEffect, useState } from 'react';
+import { FormEvent, useCallback, useEffect, useState } from 'react';
 import { AlertCircle, ArrowRight, Building2, CheckCircle2, KeyRound, Loader2, LogOut, ShieldCheck, Sparkles, UserRound } from 'lucide-react';
 import { VendorCredit } from '@/components/Vendor';
 import { TenantWorkspace } from '@/components/TenantWorkspace';
@@ -46,16 +46,19 @@ export function TenantLogin() {
       .finally(() => setLoading(false));
   }, [token]);
 
+  const previewInvite = useCallback(async (value: string) => {
+    const inviteToken = value.trim();
+    if (!/^[A-Za-z0-9_-]{40,64}$/.test(inviteToken)) return;
+    try {
+      const result = await request<{ suggestions?: string[] }>('/api/tenant-auth/invite-preview', '', { inviteToken });
+      const suggestions = Array.isArray(result.suggestions) ? result.suggestions.filter((entry) => typeof entry === 'string') : [];
+      setInviteSuggestions(suggestions);
+      setRedeemUsername((current) => current || suggestions[0] || '');
+    } catch { /* suggestions are optional */ }
+  }, []);
   useEffect(() => {
-    if (!inviteFromUrl) return;
-    request<{ suggestions?: string[] }>('/api/tenant-auth/invite-preview', '', { inviteToken: inviteFromUrl })
-      .then((result) => {
-        const suggestions = Array.isArray(result.suggestions) ? result.suggestions.filter((value) => typeof value === 'string') : [];
-        setInviteSuggestions(suggestions);
-        setRedeemUsername((current) => current || suggestions[0] || '');
-      })
-      .catch(() => undefined);
-  }, [inviteFromUrl]);
+    if (inviteFromUrl) void previewInvite(inviteFromUrl);
+  }, [inviteFromUrl, previewInvite]);
 
   const rememberUsername = (username: string, pharmacyId: string) => {
     if (!username) return;
@@ -228,7 +231,7 @@ export function TenantLogin() {
                 </>
               ) : (
                 <>
-                  <div><label className="mb-1.5 block text-sm font-medium text-slate-700" htmlFor="tenant-invite">Single-use invite token</label><input id="tenant-invite" className={`${fieldClass} font-mono`} name="inviteToken" defaultValue={inviteFromUrl} required placeholder="Paste your invitation token" /><p className="mt-1.5 text-xs text-slate-500">Paste the full token from your invitation email, or open the invitation link directly.</p></div>
+                  <div><label className="mb-1.5 block text-sm font-medium text-slate-700" htmlFor="tenant-invite">Single-use invite token</label><input id="tenant-invite" className={`${fieldClass} font-mono`} name="inviteToken" defaultValue={inviteFromUrl} onBlur={(event) => void previewInvite(event.target.value)} required placeholder="Paste your invitation token" /><p className="mt-1.5 text-xs text-slate-500">Paste the full token from your invitation email, or open the invitation link directly.</p></div>
                   <div><label className="mb-1.5 block text-sm font-medium text-slate-700" htmlFor="tenant-new-username">Choose a username</label><input id="tenant-new-username" className={fieldClass} name="username" autoComplete="username" list="tenant-redeem-usernames" value={redeemUsername} onChange={(event) => setRedeemUsername(event.target.value)} required minLength={3} maxLength={30} pattern="[A-Za-z0-9][A-Za-z0-9._-]{2,29}" placeholder="3–30 letters, numbers, . _ -" /></div>
                   <div><label className="mb-1.5 block text-sm font-medium text-slate-700" htmlFor="tenant-new-password">Create owner password</label><input id="tenant-new-password" className={fieldClass} name="password" type="password" autoComplete="new-password" minLength={12} maxLength={1024} required placeholder="At least 12 characters" /></div>
                 </>

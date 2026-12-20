@@ -123,6 +123,7 @@ const preview = await auth.handle({
 });
 assert.equal(preview.status, 200);
 assert.ok(preview.body.suggestions.includes('owner'), 'username suggestions come from the invited owner email/name');
+assert.equal(preview.body.suggestions[0], 'pharmacyowner', 'the name typed when inviting is the first username suggestion');
 assert.equal(preview.body.pharmacyName, owner.name);
 assert.equal(preview.body.tenantStatus, 'active');
 const unknownPreview = await auth.handle({

@@ -54,8 +54,8 @@ function usernameSuggestions(displayName, email) {
   const parts = String(displayName || '').toLowerCase().split(/\s+/).filter(Boolean);
   const local = String(email || '').split('@')[0];
   const candidates = [
-    clean(local),
     clean(displayName),
+    clean(local),
     parts.length > 1 ? clean(`${parts[0]}.${parts[parts.length - 1]}`) : '',
     parts.length > 1 ? clean(`${parts[0]}${parts[parts.length - 1][0]}`) : '',
     clean(parts[0] || ''),
