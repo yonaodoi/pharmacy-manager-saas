@@ -140,6 +140,7 @@ export function createOwnerInviteMailer(env = process.env, fetchImpl = globalThi
     send: async ({ email, displayName, pharmacyId, pharmacyName, inviteToken, expiresInDays }) => {
       const activationUrl = new URL('/tenant', appUrl);
       activationUrl.searchParams.set('invite', inviteToken);
+      const activationLink = activationUrl.toString();
       await send({
         email,
         subject: 'Your Pharmacy Manager owner invitation',
@@ -150,12 +151,25 @@ export function createOwnerInviteMailer(env = process.env, fetchImpl = globalThi
           `Pharmacy ID: ${pharmacyId}`,
           '',
           'Activate your account using this one-time link:',
-          activationUrl.toString(),
+          activationLink,
+          '',
+          `Or paste this invite token at ${new URL('/tenant', appUrl).toString()} under "Redeem invite":`,
+          inviteToken,
           '',
           `The invitation expires in ${expiresInDays} days and can only be used once.`,
           'Choose your username and password when you activate your account.',
           '',
           'If you were not expecting this invitation, you can ignore this email.',
+        ].join('\n'),
+        html: [
+          `<p>Hello ${escapeHtml(displayName)},</p>`,
+          `<p>You have been invited as the owner of <strong>${escapeHtml(pharmacyName)}</strong>.</p>`,
+          `<p>Pharmacy ID: <strong>${escapeHtml(pharmacyId)}</strong></p>`,
+          `<p><a href="${escapeHtml(activationLink)}">Activate your Pharmacy Manager owner account</a></p>`,
+          `<p>Or open <a href="${escapeHtml(new URL('/tenant', appUrl).toString())}">${escapeHtml(new URL('/tenant', appUrl).toString())}</a> and paste this invite token under &ldquo;Redeem invite&rdquo;:</p>`,
+          `<p><code style="font-size:15px;word-break:break-all">${escapeHtml(inviteToken)}</code></p>`,
+          `<p>This invitation expires in ${Number(expiresInDays) || 7} days and can only be used once. Choose your username and password when you activate your account.</p>`,
+          '<p>If you were not expecting this invitation, you can ignore this email.</p>',
         ].join('\n'),
       });
     },

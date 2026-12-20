@@ -185,7 +185,9 @@ assert.deepEqual(brevoRequests[0].body.sender, { name: 'Pharmacy Manager', email
 assert.deepEqual(brevoRequests[0].body.to, [{ email: 'owner@example.com' }]);
 assert.match(brevoRequests[0].body.textContent, /Pharmacy ID: PH123/);
 assert.match(brevoRequests[0].body.textContent, /https:\/\/pharmacy-manager\.example\/tenant\?invite=one_time_test_token/);
-assert.equal(brevoRequests[0].body.htmlContent, undefined);
+assert.match(brevoRequests[0].body.textContent, /Redeem invite[\s\S]*one_time_test_token/, 'Brevo invitation text includes the raw token');
+assert.match(brevoRequests[0].body.htmlContent, /href="https:\/\/pharmacy-manager\.example\/tenant\?invite=one_time_test_token"/);
+assert.match(brevoRequests[0].body.htmlContent, /<code[^>]*>one_time_test_token<\/code>/, 'Brevo invitation HTML includes the raw token');
 await brevoMailer.sendPasswordReset({
   email: 'admin@example.com',
   resetToken: 'one_time_reset_token',
@@ -255,6 +257,9 @@ assert.equal(resendRequests[0].body.from, 'Pharmacy Manager <no-reply@example.co
 assert.equal(resendRequests[0].body.to, 'owner@example.com');
 assert.match(resendRequests[0].body.text, /Pharmacy ID: PH123/);
 assert.match(resendRequests[0].body.text, /https:\/\/pharmacy-manager\.example\/tenant\?invite=one_time_test_token/);
+assert.match(resendRequests[0].body.text, /Redeem invite[\s\S]*one_time_test_token/, 'Resend invitation text includes the raw token');
+assert.match(resendRequests[0].body.html, /href="https:\/\/pharmacy-manager\.example\/tenant\?invite=one_time_test_token"/);
+assert.match(resendRequests[0].body.html, /<code[^>]*>one_time_test_token<\/code>/, 'Resend invitation HTML includes the raw token');
 await configuredMailer.sendPasswordReset({
   email: 'admin@example.com',
   resetToken: 'one_time_reset_token',
@@ -339,8 +344,11 @@ const inviteEmailPayload = resendRequests[resendRequests.length - 1].body;
 assert.equal(inviteEmailPayload.to, 'owner@example.com', 'the invitation email goes to the normalized owner address');
 const deliveredUrl = inviteEmailPayload.text.split('\n').find((line) => line.startsWith('https://'));
 assert.ok(deliveredUrl, 'the email contains the activation link');
-assert.match(new URL(deliveredUrl).searchParams.get('invite'), /^[A-Za-z0-9_-]{40,64}$/,
+const deliveredInviteToken = new URL(deliveredUrl).searchParams.get('invite');
+assert.match(deliveredInviteToken, /^[A-Za-z0-9_-]{40,64}$/,
   'the email link contains the raw single-use token');
+assert.ok(inviteEmailPayload.text.includes(deliveredInviteToken), 'the email text prints the raw token for manual redemption');
+assert.ok(inviteEmailPayload.html.includes(`>${deliveredInviteToken}</code>`), 'the email HTML prints the raw token for manual redemption');
 
 inviteQueryLog.length = 0;
 const failedDelivery = await createPlatformControl({
@@ -510,7 +518,7 @@ assert.equal(Object.hasOwn(unconnectedPublisher.status(), 'deployHookUrl'), fals
 const unconnectedPublish = await unconnectedPublisher.publish();
 assert.equal(unconnectedPublish.ok, false);
 assert.equal(unconnectedPublish.status, 503);
-assert.match(unconnectedPublish.error, /RENDER_DEPLOY_HOOK_URL/);
+assert.match(unconnectedPublish.error, /Update publishing panel/);
 const unsafePublisher = createReleasePublisher({
   env: { RENDER_DEPLOY_HOOK_URL: 'https://evil.example/deploy/hook' },
   version: '2026.12.16-R98.11.8',
@@ -611,6 +619,108 @@ const unconfiguredReleaseResponse = await platformWithoutRelease.handle({
   body: {},
 });
 assert.equal(unconfiguredReleaseResponse.status, 503);
+
+const storedHookAudits = [];
+let storedHookValue = null;
+const storedHookPool = {
+  query: async (sql, params = []) => {
+    if (sql.includes('FROM platform_admin_sessions')) return { rows: [{ id: 'admin-1', email: 'admin@example.com' }] };
+    if (sql.startsWith('INSERT INTO platform_settings')) {
+      storedHookValue = params[1];
+      return { rows: [], rowCount: 1 };
+    }
+    if (sql.startsWith('DELETE FROM platform_settings')) {
+      storedHookValue = null;
+      return { rows: [], rowCount: 1 };
+    }
+    if (sql.startsWith('SELECT value FROM platform_settings')) return { rows: storedHookValue ? [{ value: storedHookValue }] : [], rowCount: storedHookValue ? 1 : 0 };
+    if (sql.includes('FROM platform_activity')) return { rows: [] };
+    throw new Error(`Unexpected stored-hook pool query: ${sql}`);
+  },
+  connect: async () => ({
+    query: async (sql, params = []) => {
+      if (sql.startsWith('INSERT INTO platform_activity')) storedHookAudits.push(params[2]);
+      return { rows: [], rowCount: 1 };
+    },
+    release: () => undefined,
+  }),
+};
+const storedHookRequests = [];
+const platformWithStoredHook = createPlatformControl({
+  pool: storedHookPool,
+  bootstrapSecret: '',
+  ownerInviteMailer: resetMailer,
+  releasePublisher: createReleasePublisher({
+    env: { RENDER_GIT_COMMIT: 'abcdef1234567890' },
+    version: '2026.12.16-R98.11.8',
+    fetchImpl: async (url, options) => {
+      storedHookRequests.push({ url, options });
+      return { ok: true, status: 200, text: async () => JSON.stringify({ deploy: { id: 'dep-stored' } }) };
+    },
+  }),
+});
+const storedHookHeaders = { authorization: 'Bearer release-token' };
+const initialStoredHookStatus = await platformWithStoredHook.handle({
+  method: 'GET',
+  route: '/api/platform/release',
+  headers: storedHookHeaders,
+  body: {},
+});
+assert.equal(initialStoredHookStatus.status, 200);
+assert.equal(initialStoredHookStatus.body.release.deployHookConfigured, false);
+assert.equal(initialStoredHookStatus.body.release.deployHookSource, null);
+const blockedStoredHookPublish = await platformWithStoredHook.handle({
+  method: 'POST',
+  route: '/api/platform/release/publish',
+  headers: storedHookHeaders,
+  body: {},
+});
+assert.equal(blockedStoredHookPublish.status, 503, 'publishing stays unavailable until a deploy hook is connected');
+assert.equal(storedHookRequests.length, 0);
+const invalidStoredHook = await platformWithStoredHook.handle({
+  method: 'POST',
+  route: '/api/platform/release/deploy-hook',
+  headers: storedHookHeaders,
+  body: { url: 'https://evil.example/deploy/srv-abc?key=stored-secret' },
+});
+assert.equal(invalidStoredHook.status, 400);
+assert.match(invalidStoredHook.body.error, /api\.render\.com/);
+assert.equal(storedHookValue, null, 'invalid deploy hooks are not saved');
+const savedStoredHook = await platformWithStoredHook.handle({
+  method: 'POST',
+  route: '/api/platform/release/deploy-hook',
+  headers: storedHookHeaders,
+  body: { url: 'https://api.render.com/deploy/srv-abc?key=stored-secret' },
+});
+assert.equal(savedStoredHook.status, 200);
+assert.equal(storedHookValue, 'https://api.render.com/deploy/srv-abc?key=stored-secret');
+assert.equal(savedStoredHook.body.release.deployHookConfigured, true);
+assert.equal(savedStoredHook.body.release.deployHookSource, 'platform');
+assert.equal(JSON.stringify(savedStoredHook.body).includes('stored-secret'), false, 'a saved deploy hook URL is never returned to the browser');
+assert.deepEqual(storedHookAudits, ['release_deploy_hook_connected']);
+const storedHookPublish = await platformWithStoredHook.handle({
+  method: 'POST',
+  route: '/api/platform/release/publish',
+  headers: storedHookHeaders,
+  body: {},
+});
+assert.equal(storedHookPublish.status, 202);
+assert.equal(storedHookRequests[0].url, 'https://api.render.com/deploy/srv-abc?key=stored-secret');
+assert.equal(storedHookPublish.body.release.lastPublish.deployId, 'dep-stored');
+assert.equal(JSON.stringify(storedHookPublish.body).includes('stored-secret'), false);
+const removedStoredHook = await platformWithStoredHook.handle({
+  method: 'DELETE',
+  route: '/api/platform/release/deploy-hook',
+  headers: storedHookHeaders,
+  body: {},
+});
+assert.equal(removedStoredHook.status, 200);
+assert.equal(removedStoredHook.body.release.deployHookConfigured, false);
+assert.equal(storedHookValue, null);
+assert.deepEqual(storedHookAudits, ['release_deploy_hook_connected', 'release_publish_requested', 'release_deploy_hook_removed']);
+const platformSettingsMigration = await readFile(new URL('../migrations/008_platform_settings.sql', import.meta.url), 'utf8');
+assert.match(platformSettingsMigration, /CREATE TABLE IF NOT EXISTS platform_settings/);
+assert.match(platformSettingsMigration, /REFERENCES platform_admins\(id\)/);
 
 const migration = await readFile(new URL('../migrations/001_platform_control.sql', import.meta.url), 'utf8');
 assert.match(migration, /ENABLE ROW LEVEL SECURITY/);

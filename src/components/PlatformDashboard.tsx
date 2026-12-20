@@ -1,7 +1,7 @@
 import { FormEvent, ReactNode, useCallback, useEffect, useState } from 'react';
 import {
-  Activity, Ban, Building2, Check, CheckCircle2, CircleAlert, Copy, GitBranch, Info, KeyRound, Layers, Loader2,
-  LogOut, Mail, Plus, PlayCircle, RefreshCw, Rocket, ShieldCheck, Sparkles, UserRound, Users,
+  Activity, Ban, Building2, Check, CheckCircle2, CircleAlert, Copy, GitBranch, KeyRound, Layers, Loader2,
+  LogOut, Link2, Mail, Plus, PlayCircle, RefreshCw, Rocket, ShieldCheck, Sparkles, UserRound, Users,
 } from 'lucide-react';
 
 type Tenant = {
@@ -70,6 +70,7 @@ type ReleaseInfo = {
   hosted?: boolean;
   deployHookConfigured: boolean;
   deployHookError?: string | null;
+  deployHookSource?: 'env' | 'platform' | null;
   lastRequest?: { at: string; ok: boolean; error?: string; deployId?: string | null } | null;
   lastPublish?: { action: string; createdAt: string; adminEmail?: string | null; deployId?: string | null } | null;
 };
@@ -261,6 +262,10 @@ export function PlatformDashboard() {
   const [release, setRelease] = useState<ReleaseInfo | null>(null);
   const [releaseNotice, setReleaseNotice] = useState<{ kind: 'success' | 'error'; message: string } | null>(null);
   const [publishingRelease, setPublishingRelease] = useState(false);
+  const [deployHookInput, setDeployHookInput] = useState('');
+  const [connectingHook, setConnectingHook] = useState(false);
+  const [removingHook, setRemovingHook] = useState(false);
+  const [hookNotice, setHookNotice] = useState<{ kind: 'success' | 'error'; message: string } | null>(null);
 
   const load = useCallback(async (sessionToken: string) => {
     const [tenantResult, summary, tokenResult, adminResult, releaseResult] = await Promise.all([
@@ -476,9 +481,45 @@ export function PlatformDashboard() {
 
   const copyValue = async (value: string, key: string, successMessage: string) => {
     setError(''); setNotice('');
+    // Safari only allows copying while the click is still being handled, and can
+    // reject navigator.clipboard on older iOS or non-focused pages. Try the
+    // synchronous selection copy first (selecting a plain <textarea> works in
+    // Safari because it is not inside a disabled fieldset), then fall back to
+    // the async Clipboard API.
+    const legacyCopy = () => {
+      if (typeof document === 'undefined' || typeof document.execCommand !== 'function') return false;
+      const area = document.createElement('textarea');
+      area.value = value;
+      area.setAttribute('readonly', '');
+      area.setAttribute('aria-hidden', 'true');
+      area.style.position = 'fixed';
+      area.style.top = '0';
+      area.style.left = '-9999px';
+      area.style.fontSize = '16px';
+      document.body.appendChild(area);
+      try {
+        area.focus({ preventScroll: true });
+        area.select();
+        area.setSelectionRange(0, area.value.length);
+        return document.execCommand('copy');
+      } catch {
+        return false;
+      } finally {
+        document.body.removeChild(area);
+      }
+    };
     try {
-      if (!navigator.clipboard?.writeText) throw new Error('Clipboard access is unavailable in this browser.');
-      await navigator.clipboard.writeText(value);
+      let copied = false;
+      try { copied = legacyCopy(); } catch { copied = false; }
+      if (!copied && navigator.clipboard?.writeText) {
+        try {
+          await navigator.clipboard.writeText(value);
+          copied = true;
+        } catch {
+          copied = false;
+        }
+      }
+      if (!copied) throw new Error('Clipboard access is unavailable in this browser. Select the link and copy it manually.');
       setCopiedKey(key);
       window.setTimeout(() => setCopiedKey((current) => current === key ? null : current), 2200);
       setNotice(successMessage);
@@ -543,10 +584,42 @@ export function PlatformDashboard() {
     }
   };
 
+  const connectDeployHook = async (event: FormEvent<HTMLFormElement>) => {
+    event.preventDefault();
+    if (connectingHook) return;
+    const url = deployHookInput.trim();
+    if (!url) { setHookNotice({ kind: 'error', message: 'Paste the Render deploy hook URL first.' }); return; }
+    setConnectingHook(true); setHookNotice(null);
+    try {
+      const result = await request<{ release: ReleaseInfo; message: string }>('/api/platform/release/deploy-hook', token, { url });
+      setRelease(result.release);
+      setDeployHookInput('');
+      setHookNotice({ kind: 'success', message: result.message });
+    } catch (cause) {
+      setHookNotice({ kind: 'error', message: cause instanceof Error ? cause.message : String(cause) });
+    } finally {
+      setConnectingHook(false);
+    }
+  };
+
+  const disconnectDeployHook = async () => {
+    if (removingHook) return;
+    setRemovingHook(true); setHookNotice(null); setReleaseNotice(null);
+    try {
+      const result = await request<{ release: ReleaseInfo; message: string }>('/api/platform/release/deploy-hook', token, undefined, 'DELETE');
+      setRelease(result.release);
+      setHookNotice({ kind: 'success', message: result.message });
+    } catch (cause) {
+      setHookNotice({ kind: 'error', message: cause instanceof Error ? cause.message : String(cause) });
+    } finally {
+      setRemovingHook(false);
+    }
+  };
+
   const signOut = async () => {
     await request('/api/platform/logout', token, {}).catch(() => undefined);
     sessionStorage.removeItem(TOKEN_KEY); setToken(''); setOverview(null); setTenants([]); setTokens([]); setAdmins([]); setAdminOpen(false);
-    setRelease(null); setReleaseNotice(null);
+    setRelease(null); setReleaseNotice(null); setDeployHookInput(''); setHookNotice(null);
   };
   const platformDashboardUrl = new URL('/platform', window.location.origin).toString();
   const ownerActivationUrl = new URL('/tenant', window.location.origin).toString();
@@ -869,10 +942,11 @@ export function PlatformDashboard() {
           </div>
           <div className="grid gap-5 p-5 sm:p-6 lg:grid-cols-[minmax(0,1.05fr)_minmax(0,0.95fr)]">
             <div className="space-y-4">
-              <div className="grid gap-3 sm:grid-cols-3">
-                <div className="rounded-xl border border-slate-200 bg-slate-50/70 p-3.5">
+              <div className="grid gap-3 sm:grid-cols-2">
+                <div className="rounded-xl border border-slate-200 bg-slate-50/70 p-3.5 sm:col-span-2">
                   <div className="text-[11px] font-semibold uppercase tracking-wide text-slate-500">Current version</div>
-                  <div className="mt-1 break-all font-mono text-sm font-semibold text-slate-900">{release?.version || 'Checking…'}</div>
+                  <div className="mt-1 break-all font-mono text-sm font-semibold text-slate-900">{release?.baseVersion || release?.version || 'Checking…'}</div>
+                  {release?.version && release.version !== release.baseVersion && <div className="mt-1 text-[11px] text-slate-500">Live build: <span className="break-all font-mono">{release.version}</span></div>}
                 </div>
                 <div className="rounded-xl border border-slate-200 bg-slate-50/70 p-3.5">
                   <div className="text-[11px] font-semibold uppercase tracking-wide text-slate-500">Branch</div>
@@ -885,9 +959,38 @@ export function PlatformDashboard() {
               </div>
               {release?.deployHookError && <div role="alert" className="flex items-start gap-2 rounded-xl border border-red-200 bg-red-50 p-3 text-sm text-red-800"><CircleAlert size={16} className="mt-0.5 shrink-0" />{release.deployHookError}</div>}
               {!release?.deployHookConfigured && !release?.deployHookError && (
-                <div className="flex items-start gap-2.5 rounded-xl border border-amber-200 bg-amber-50 p-3.5 text-sm leading-6 text-amber-950">
-                  <Info size={17} className="mt-0.5 shrink-0 text-amber-700" />
-                  <p>To enable the Publish button on this hosted service, add <code className="rounded bg-white/70 px-1.5 py-0.5 font-mono text-xs">RENDER_DEPLOY_HOOK_URL</code> from Render (service Settings, Deploy Hook) to the service environment. Until then, push the release to GitHub <code className="rounded bg-white/70 px-1.5 py-0.5 font-mono text-xs">main</code>; Render deploys it automatically.</p>
+                <form onSubmit={(event) => void connectDeployHook(event)} className="rounded-xl border border-amber-200 bg-amber-50/70 p-4 text-sm text-amber-950">
+                  <div className="flex items-start gap-2.5">
+                    <Link2 size={17} className="mt-0.5 shrink-0 text-amber-700" />
+                    <div className="min-w-0 flex-1">
+                      <div className="font-semibold">Connect Render to enable Publish latest release</div>
+                      <p className="mt-0.5 text-xs leading-5 text-amber-900">One-time setup — no server environment changes needed:</p>
+                      <ol className="mt-2 list-decimal space-y-1 pl-4 text-xs leading-5 text-amber-900">
+                        <li>Open <a className="font-semibold underline underline-offset-2" href="https://dashboard.render.com/" target="_blank" rel="noreferrer">Render&apos;s dashboard</a> → your <strong>pharmacy-manager</strong> service → <strong>Settings</strong> → <strong>Deploy Hook</strong> → <strong>Create Deploy Hook</strong>.</li>
+                        <li>Copy the URL that starts with <code className="break-all rounded bg-white/80 px-1 py-0.5 font-mono text-[11px]">https://api.render.com/deploy/</code>.</li>
+                        <li>Paste it below and click <strong>Connect deploy hook</strong>.</li>
+                      </ol>
+                      <div className="mt-3 flex flex-col gap-2 sm:flex-row">
+                        <input aria-label="Render deploy hook URL" type="url" value={deployHookInput} onChange={(event) => setDeployHookInput(event.target.value)} className="min-w-0 flex-1 rounded-lg border border-amber-300 bg-white px-3 py-2 font-mono text-xs text-slate-900 outline-none placeholder:text-slate-400 focus:border-teal-500 focus:ring-2 focus:ring-teal-100 disabled:bg-slate-50" placeholder="https://api.render.com/deploy/srv-...?key=..." autoComplete="off" spellCheck={false} disabled={connectingHook} required />
+                        <button type="submit" className={`${buttonClass} shrink-0`} disabled={connectingHook}>{connectingHook ? <Loader2 size={16} className="animate-spin" /> : <Link2 size={16} />}{connectingHook ? 'Connecting…' : 'Connect deploy hook'}</button>
+                      </div>
+                    </div>
+                  </div>
+                </form>
+              )}
+              {release?.deployHookConfigured && release.deployHookSource === 'platform' && (
+                <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-teal-200 bg-teal-50/70 px-3.5 py-2.5 text-xs leading-5 text-teal-900">
+                  <span className="flex items-start gap-1.5"><Link2 size={14} className="mt-0.5 shrink-0 text-teal-700" /><span>Deploy hook connected from this panel. The URL stays hidden from browsers and is only used to request Render deployments.</span></span>
+                  <button type="button" className="font-semibold underline underline-offset-2 disabled:opacity-50" disabled={removingHook} onClick={() => void disconnectDeployHook()}>{removingHook ? 'Removing…' : 'Disconnect'}</button>
+                </div>
+              )}
+              {release?.deployHookConfigured && release.deployHookSource === 'env' && (
+                <p className="text-xs leading-5 text-slate-500">Deploy hook connected from the server environment (<code className="font-mono">RENDER_DEPLOY_HOOK_URL</code>).</p>
+              )}
+              {hookNotice && (
+                <div role={hookNotice.kind === 'error' ? 'alert' : 'status'} className={`flex items-start gap-2.5 rounded-xl border p-3.5 text-sm leading-6 ${hookNotice.kind === 'error' ? 'border-red-200 bg-red-50 text-red-800' : 'border-teal-200 bg-teal-50 text-teal-950'}`}>
+                  {hookNotice.kind === 'error' ? <CircleAlert size={17} className="mt-0.5 shrink-0" /> : <CheckCircle2 size={17} className="mt-0.5 shrink-0 text-teal-700" />}
+                  <span>{hookNotice.message}</span>
                 </div>
               )}
               {releaseNotice && (

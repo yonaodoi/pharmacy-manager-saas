@@ -16,7 +16,7 @@ export function deployedVersion(appVersion, env = process.env) {
   return commit ? `${base}+${commit.slice(0, 7)}` : base;
 }
 
-function parseDeployHook(value) {
+export function parseDeployHook(value) {
   const raw = String(value || '').trim();
   if (!raw) return { url: null, error: null };
   try {
@@ -29,12 +29,12 @@ function parseDeployHook(value) {
     if (!valid) {
       return {
         url: null,
-        error: 'RENDER_DEPLOY_HOOK_URL must be a Render deploy hook URL (https://api.render.com/deploy/...).',
+        error: 'Enter a Render deploy hook URL from Render → service Settings → Deploy Hook (https://api.render.com/deploy/...).',
       };
     }
     return { url: parsed.toString(), error: null };
   } catch {
-    return { url: null, error: 'RENDER_DEPLOY_HOOK_URL must be a valid HTTPS URL.' };
+    return { url: null, error: 'The Render deploy hook must be a valid HTTPS URL.' };
   }
 }
 
@@ -63,19 +63,22 @@ export function createReleasePublisher({
     lastRequest,
   });
 
-  const publish = async () => {
-    if (!hook.url) {
+  const publish = async (options = {}) => {
+    // A hook saved from the /platform panel can be passed in; otherwise the
+    // RENDER_DEPLOY_HOOK_URL environment setting is used.
+    const activeHook = options?.deployHookUrl ? parseDeployHook(options.deployHookUrl) : hook;
+    if (!activeHook.url) {
       return {
         ok: false,
         status: 503,
-        error: hook.error || 'Release publishing is not connected. Add RENDER_DEPLOY_HOOK_URL in the hosted service environment, then redeploy once.',
+        error: activeHook.error || 'Release publishing is not connected. Connect a Render deploy hook from the Update publishing panel in /platform, then try again.',
       };
     }
     if (typeof fetchImpl !== 'function') {
       return { ok: false, status: 503, error: 'Release publishing requires the Node.js fetch API.' };
     }
     try {
-      const response = await fetchImpl(hook.url, {
+      const response = await fetchImpl(activeHook.url, {
         method: 'POST',
         headers: {
           'Content-Type': 'application/json',

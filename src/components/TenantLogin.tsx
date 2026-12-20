@@ -3,6 +3,8 @@ import { AlertCircle, ArrowRight, Building2, CheckCircle2, CircleAlert, KeyRound
 import { VendorCredit } from '@/components/Vendor';
 
 const TOKEN_KEY = 'pharmacy-tenant-owner-session';
+const INVITE_REDEEMED_KEY = 'pharmacy-tenant-invite-redeemed';
+const REDEEMED_INVITE_TOKEN_KEY = 'pharmacy-tenant-redeemed-token';
 
 type TenantIdentity = {
   owner: { id: string; username: string; email: string; displayName: string; role: 'owner' };
@@ -28,7 +30,16 @@ export function TenantLogin() {
   const inviteFromUrl = new URLSearchParams(window.location.search).get('invite') || '';
   const [token, setToken] = useState(() => { try { return sessionStorage.getItem(TOKEN_KEY) || ''; } catch { return ''; } });
   const [identity, setIdentity] = useState<Omit<TenantIdentity, 'token'> | null>(null);
-  const [mode, setMode] = useState<'signin' | 'redeem'>(inviteFromUrl ? 'redeem' : 'signin');
+  // Remembers on this browser that an invite token was already redeemed (or the owner
+  // already signed in) so the redeem section disappears and only sign-in remains.
+  const [inviteRedeemed, setInviteRedeemed] = useState(() => {
+    try { return localStorage.getItem(INVITE_REDEEMED_KEY) === '1'; } catch { return false; }
+  });
+  const [redeemedInviteToken, setRedeemedInviteToken] = useState(() => {
+    try { return localStorage.getItem(REDEEMED_INVITE_TOKEN_KEY) || ''; } catch { return ''; }
+  });
+  // A fresh invite link (with a token that was not redeemed yet) opens the redeem form directly.
+  const [mode, setMode] = useState<'signin' | 'redeem'>(() => (inviteFromUrl && (!inviteRedeemed || inviteFromUrl !== redeemedInviteToken) ? 'redeem' : 'signin'));
   const [error, setError] = useState('');
   const [loading, setLoading] = useState(false);
 
@@ -37,7 +48,7 @@ export function TenantLogin() {
     setLoading(true);
     request<Omit<TenantIdentity, 'token'>>('/api/tenant-auth/session', token)
       .then((authIdentity) => setIdentity(authIdentity))
-      .catch(() => { sessionStorage.removeItem(TOKEN_KEY); setToken(''); })
+      .catch(() => { try { sessionStorage.removeItem(TOKEN_KEY); } catch { /* storage blocked */ } setToken(''); })
       .finally(() => setLoading(false));
   }, [token]);
 
@@ -51,7 +62,15 @@ export function TenantLogin() {
         username: data.get('username'),
         password: data.get('password'),
       });
-      sessionStorage.setItem(TOKEN_KEY, result.token);
+      const usedInviteToken = String(data.get('inviteToken') || '').trim();
+      try {
+        localStorage.setItem(INVITE_REDEEMED_KEY, '1');
+        localStorage.setItem(REDEEMED_INVITE_TOKEN_KEY, usedInviteToken);
+      } catch { /* storage may be blocked (for example Safari private browsing) */ }
+      setInviteRedeemed(true);
+      setRedeemedInviteToken(usedInviteToken);
+      try { if (window.location.search) window.history.replaceState({}, '', window.location.pathname); } catch { /* keep the invite query if history is restricted */ }
+      try { sessionStorage.setItem(TOKEN_KEY, result.token); } catch { /* keep the session in memory */ }
       setToken(result.token);
       setIdentity({ owner: result.owner, tenant: result.tenant });
     } catch (cause) { setError(cause instanceof Error ? cause.message : String(cause)); }
@@ -68,7 +87,10 @@ export function TenantLogin() {
         username: data.get('username'),
         password: data.get('password'),
       });
-      sessionStorage.setItem(TOKEN_KEY, result.token);
+      // A successful sign-in means the owner already activated their account.
+      try { localStorage.setItem(INVITE_REDEEMED_KEY, '1'); } catch { /* storage may be blocked */ }
+      setInviteRedeemed(true);
+      try { sessionStorage.setItem(TOKEN_KEY, result.token); } catch { /* keep the session in memory */ }
       setToken(result.token);
       setIdentity({ owner: result.owner, tenant: result.tenant });
     } catch (cause) { setError(cause instanceof Error ? cause.message : String(cause)); }
@@ -77,9 +99,11 @@ export function TenantLogin() {
 
   const signOut = async () => {
     await request('/api/tenant-auth/signout', token, {}).catch(() => undefined);
-    sessionStorage.removeItem(TOKEN_KEY);
+    try { sessionStorage.removeItem(TOKEN_KEY); } catch { /* storage blocked */ }
     setToken('');
     setIdentity(null);
+    setMode('signin');
+    setError('');
   };
 
   const heroPanel = (
@@ -180,10 +204,12 @@ export function TenantLogin() {
               <h1 className="mt-2.5 text-3xl font-bold tracking-tight text-slate-950">Pharmacy owner portal</h1>
               <p className="mt-2.5 text-sm leading-6 text-slate-500">{mode === 'signin' ? 'Sign in with your pharmacy ID, username, and password.' : 'Activate your owner account using the invitation from your platform administrator.'}</p>
             </div>
-            <div className="mb-5 grid grid-cols-2 gap-1 rounded-xl border border-slate-200 bg-slate-50 p-1">
-              <button type="button" onClick={() => { setMode('signin'); setError(''); }} className={`rounded-lg px-3 py-2 text-sm font-semibold transition ${mode === 'signin' ? 'bg-white text-brand-800 shadow-sm ring-1 ring-slate-200/70' : 'text-slate-600 hover:text-slate-900'}`}>Sign in</button>
-              <button type="button" onClick={() => { setMode('redeem'); setError(''); }} className={`rounded-lg px-3 py-2 text-sm font-semibold transition ${mode === 'redeem' ? 'bg-white text-brand-800 shadow-sm ring-1 ring-slate-200/70' : 'text-slate-600 hover:text-slate-900'}`}>Redeem invite</button>
-            </div>
+            {(!inviteRedeemed || mode === 'redeem') && (
+              <div className="mb-5 grid grid-cols-2 gap-1 rounded-xl border border-slate-200 bg-slate-50 p-1">
+                <button type="button" onClick={() => { setMode('signin'); setError(''); }} className={`rounded-lg px-3 py-2 text-sm font-semibold transition ${mode === 'signin' ? 'bg-white text-brand-800 shadow-sm ring-1 ring-slate-200/70' : 'text-slate-600 hover:text-slate-900'}`}>Sign in</button>
+                <button type="button" onClick={() => { setMode('redeem'); setError(''); }} className={`rounded-lg px-3 py-2 text-sm font-semibold transition ${mode === 'redeem' ? 'bg-white text-brand-800 shadow-sm ring-1 ring-slate-200/70' : 'text-slate-600 hover:text-slate-900'}`}>Redeem invite</button>
+              </div>
+            )}
             <form onSubmit={mode === 'signin' ? signIn : redeem} className="space-y-4">
               {error && <div role="alert" className="flex items-start gap-2.5 rounded-xl border border-red-200 bg-red-50 px-3.5 py-3 text-sm text-red-700"><AlertCircle size={17} className="mt-0.5 shrink-0" /><span>{error}</span></div>}
               {mode === 'signin' ? (

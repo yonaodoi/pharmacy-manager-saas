@@ -1,4 +1,5 @@
 import crypto from 'node:crypto';
+import { parseDeployHook } from './release-publisher.mjs';
 
 const SESSION_TTL_MS = 12 * 60 * 60 * 1000;
 const PASSWORD_RESET_TTL_MS = 30 * 60 * 1000;
@@ -98,6 +99,20 @@ export function createPlatformControl({ pool, bootstrapSecret, ownerInviteMailer
     return token;
   };
 
+  const DEPLOY_HOOK_SETTING_KEY = 'render_deploy_hook_url';
+  const readStoredDeployHook = async () => {
+    try {
+      const result = await pool.query(
+        'SELECT value FROM platform_settings WHERE key = $1',
+        [DEPLOY_HOOK_SETTING_KEY],
+      );
+      return String(result.rows?.[0]?.value || '').trim();
+    } catch {
+      // The settings table may not exist before migration 008 is applied.
+      return '';
+    }
+  };
+
   const releaseStatus = async () => {
     const status = releasePublisher?.status?.() || {
       version: 'unknown',
@@ -110,6 +125,20 @@ export function createPlatformControl({ pool, bootstrapSecret, ownerInviteMailer
       deployHookError: null,
       lastRequest: null,
     };
+    const envConfigured = status.deployHookConfigured === true;
+    const envError = status.deployHookError || null;
+    let deployHookConfigured = envConfigured;
+    let deployHookError = envConfigured ? null : envError;
+    let deployHookSource = envConfigured || envError ? 'env' : null;
+    if (!envConfigured && !envError) {
+      const storedHook = await readStoredDeployHook();
+      if (storedHook) {
+        const parsed = parseDeployHook(storedHook);
+        deployHookConfigured = Boolean(parsed.url);
+        deployHookError = parsed.error;
+        deployHookSource = 'platform';
+      }
+    }
     let lastPublish = null;
     try {
       const result = await pool.query(
@@ -132,7 +161,7 @@ export function createPlatformControl({ pool, bootstrapSecret, ownerInviteMailer
     } catch {
       // Release details remain available even if activity history cannot be read.
     }
-    return { ...status, lastPublish };
+    return { ...status, deployHookConfigured, deployHookError, deployHookSource, lastPublish };
   };
 
   async function handle({ method, route, headers, body }) {
@@ -311,13 +340,66 @@ export function createPlatformControl({ pool, bootstrapSecret, ownerInviteMailer
         return { status: 200, body: { ok: true } };
       }
 
+      if (route === '/api/platform/release/deploy-hook' && method === 'POST') {
+        const parsed = parseDeployHook(body?.url);
+        if (!parsed.url) return apiError(400, parsed.error || 'Enter a valid Render deploy hook URL.');
+        try {
+          await pool.query(
+            `INSERT INTO platform_settings (key, value, updated_by, updated_at)
+             VALUES ($1, $2, $3, now())
+             ON CONFLICT (key) DO UPDATE
+             SET value = EXCLUDED.value, updated_by = EXCLUDED.updated_by, updated_at = now()`,
+            [DEPLOY_HOOK_SETTING_KEY, parsed.url, admin.id],
+          );
+        } catch (error) {
+          console.error('Saving the Render deploy hook failed:', error?.message || error);
+          return apiError(503, 'Platform settings storage is unavailable. Apply migration 008_platform_settings.sql, then try again.');
+        }
+        await transaction((client) => audit(client, admin.id, 'release_deploy_hook_connected', null, { source: 'platform' })).catch((error) => console.error('Release deploy hook audit could not be saved:', error?.message || error));
+        const release = await releaseStatus();
+        return {
+          status: 200,
+          body: {
+            release,
+            message: release.deployHookSource === 'env'
+              ? 'Deploy hook saved. The deploy hook already configured in the server environment takes precedence.'
+              : 'Render deploy hook connected. Publish latest release is now available.',
+          },
+        };
+      }
+
+      if (route === '/api/platform/release/deploy-hook' && method === 'DELETE') {
+        try {
+          await pool.query('DELETE FROM platform_settings WHERE key = $1', [DEPLOY_HOOK_SETTING_KEY]);
+        } catch (error) {
+          console.error('Removing the Render deploy hook failed:', error?.message || error);
+          return apiError(503, 'Platform settings storage is unavailable.');
+        }
+        await transaction((client) => audit(client, admin.id, 'release_deploy_hook_removed', null, { source: 'platform' })).catch((error) => console.error('Release deploy hook removal audit could not be saved:', error?.message || error));
+        const release = await releaseStatus();
+        return {
+          status: 200,
+          body: {
+            release,
+            message: release.deployHookConfigured
+              ? 'Saved deploy hook removed. The deploy hook configured in the server environment remains active.'
+              : 'Render deploy hook removed. Publishing is disconnected.',
+          },
+        };
+      }
+
       if (route === '/api/platform/release' && method === 'GET') {
         return { status: 200, body: { release: await releaseStatus() } };
       }
 
       if (route === '/api/platform/release/publish' && method === 'POST') {
         if (!releasePublisher?.publish) return apiError(503, 'Release publishing is not configured on this server.');
-        const result = await releasePublisher.publish();
+        const statusBefore = await releaseStatus();
+        if (!statusBefore.deployHookConfigured) {
+          return apiError(503, statusBefore.deployHookError || 'Release publishing is not connected. Connect a Render deploy hook from the Update publishing panel, then try again.');
+        }
+        const storedHook = statusBefore.deployHookSource === 'platform' ? await readStoredDeployHook() : '';
+        const result = await releasePublisher.publish(storedHook ? { deployHookUrl: storedHook } : {});
         const currentStatus = await releaseStatus();
         if (!result.ok) {
           await transaction((client) => audit(client, admin.id, 'release_publish_failed', null, {
