@@ -9,7 +9,7 @@ const escapeHtml = (value) => String(value).replace(/[&<>"']/g, (character) => (
 })[character]);
 
 function unconfigured(error) {
-  return { error, send: null, sendPasswordReset: null };
+  return { error, send: null, sendPasswordReset: null, sendUrsLink: null };
 }
 
 function parseSender(value) {
@@ -194,6 +194,31 @@ export function createOwnerInviteMailer(env = process.env, fetchImpl = globalThi
           `<p><a href="${escapeHtml(resetLink)}">Reset your platform administrator password</a></p>`,
           `<p>This link expires in ${expiresInMinutes} minutes and can only be used once.</p>`,
           '<p>If you did not request this reset, you can ignore this email.</p>',
+        ].join('\n'),
+      });
+    },
+    sendUrsLink: async ({ email, clientName, formPath, expiresInDays }) => {
+      const formUrl = new URL(formPath, appUrl).toString();
+      const name = String(clientName || '').trim().slice(0, 120);
+      const greeting = name ? `Hello ${name},` : 'Hello,';
+      await send({
+        email,
+        subject: 'Nayotec Solutions: tell us what you need',
+        text: [
+          greeting,
+          '',
+          'Nayotec Solutions would like to understand your requirements. Fill in this short form and we will get back to you:',
+          formUrl,
+          '',
+          `This one-time link expires in ${expiresInDays} days.`,
+          'If you were not expecting this message, you can ignore it.',
+        ].join('\n'),
+        html: [
+          `<p>${escapeHtml(greeting)}</p>`,
+          '<p>Nayotec Solutions would like to understand your requirements. Fill in this short form and we will get back to you:</p>',
+          `<p><a href="${escapeHtml(formUrl)}">Open the Nayotec Solutions requirement form</a></p>`,
+          `<p>This one-time link expires in ${Number(expiresInDays) || 14} days.</p>`,
+          '<p>If you were not expecting this message, you can ignore it.</p>',
         ].join('\n'),
       });
     },

@@ -848,15 +848,40 @@ export function createPlatformControl({ pool, bootstrapSecret, ownerInviteMailer
       }
 
       if (route === '/api/platform/urs-links' && method === 'POST') {
+        const email = normalizeEmail(body.email);
+        const wantsEmail = Boolean(String(body.email || '').trim());
+        const clientName = orderText(body.clientName, 120);
+        if (wantsEmail && !validEmail(email)) return apiError(400, 'Enter a valid client email address.');
+        if (wantsEmail && !ownerInviteMailer?.sendUrsLink) {
+          return apiError(503, ownerInviteMailer?.error || 'Email delivery is not configured.');
+        }
         const token = crypto.randomBytes(32).toString('base64url');
         const expiresAt = new Date(Date.now() + URS_LINK_TTL_MS).toISOString();
+        const path = `/urs/${token}`;
         await transaction(async (client) => {
           await client.query(
             `INSERT INTO platform_activity (admin_id, action, details) VALUES ($1, $2, $3::jsonb)`,
             [admin.id, URS_LINK_EVENTS[0], JSON.stringify({ tokenHash: hashToken(token), expiresAt, createdBy: admin.email })],
           );
+          if (!wantsEmail) return;
+          try {
+            await ownerInviteMailer.sendUrsLink({
+              email,
+              clientName,
+              formPath: path,
+              expiresInDays: URS_LINK_TTL_MS / (24 * 60 * 60 * 1000),
+            });
+          } catch (error) {
+            console.error('URS form link email delivery failed:', error?.code || 'unknown error', error?.status || '', error?.providerMessage || error?.resendMessage || '');
+            const providerMessage = String(error?.providerMessage || error?.resendMessage || '').trim().slice(0, 300);
+            const deliveryError = new Error(providerMessage
+              ? `The URS form link could not be emailed: ${providerMessage} Check email settings and try again.`
+              : 'The URS form link could not be emailed. Check email settings and try again.');
+            deliveryError.code = 'urs_email_delivery_failed';
+            throw deliveryError;
+          }
         });
-        return { status: 201, body: { token, path: `/urs/${token}`, expiresAt } };
+        return { status: 201, body: { token, path, expiresAt, emailedTo: wantsEmail ? email : null } };
       }
 
       if (route === '/api/platform/tokens' && method === 'GET') {
@@ -893,6 +918,7 @@ export function createPlatformControl({ pool, bootstrapSecret, ownerInviteMailer
       return apiError(404, 'Platform control route not found.');
     } catch (error) {
       if (error?.code === 'owner_invite_email_delivery_failed') return apiError(502, error.message);
+      if (error?.code === 'urs_email_delivery_failed') return apiError(502, error.message);
       if (error?.code === '23505') return apiError(409, 'That email, tenant slug, or account already exists.');
       console.error('Platform control request failed:', error.message);
       return apiError(500, 'Platform control request failed.');

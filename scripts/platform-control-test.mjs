@@ -205,6 +205,7 @@ const partialBrevoMailer = createOwnerInviteMailer({
   BREVO_FROM: 'Pharmacy Manager <no-reply@example.com>',
 });
 assert.equal(partialBrevoMailer.send, null, 'partial Brevo configuration fails closed');
+assert.equal(partialBrevoMailer.sendUrsLink, null, 'URS email delivery fails closed without full email settings');
 assert.match(partialBrevoMailer.error, /BREVO_API_KEY/);
 
 const invalidBrevoSenderMailer = createOwnerInviteMailer({
@@ -272,6 +273,18 @@ assert.match(resendRequests[1].body.text, /https:\/\/pharmacy-manager\.example\/
 assert.match(resendRequests[1].body.html, /href="https:\/\/pharmacy-manager\.example\/platform\/reset\/one_time_reset_token"/);
 assert.match(resendRequests[1].body.html, /platform administrator password/);
 assert.match(resendRequests[1].body.text, /expires in 30 minutes/);
+await configuredMailer.sendUrsLink({
+  email: 'client@example.com',
+  clientName: 'Grace',
+  formPath: '/urs/one_time_urs_token',
+  expiresInDays: 14,
+});
+const ursMail = resendRequests.at(-1);
+assert.equal(ursMail.body.to, 'client@example.com');
+assert.match(ursMail.body.text, /Hello Grace,/);
+assert.match(ursMail.body.text, /https:\/\/pharmacy-manager\.example\/urs\/one_time_urs_token/);
+assert.match(ursMail.body.html, /href="https:\/\/pharmacy-manager\.example\/urs\/one_time_urs_token"/);
+assert.match(ursMail.body.text, /expires in 14 days/);
 
 const rejectedMailer = createOwnerInviteMailer({
   PUBLIC_APP_URL: 'https://pharmacy-manager.example',
@@ -367,10 +380,12 @@ const resetQueries = [];
 let resetAdminExists = false;
 let resetAttempts = 0;
 let deliveredResetEmail;
+let deliveredUrsEmail;
 let savedPassword;
 let resetSessionsDeleted = false;
 const resetMailer = {
   sendPasswordReset: async (message) => { deliveredResetEmail = message; },
+  sendUrsLink: async (message) => { deliveredUrsEmail = message; },
 };
 const resetPool = {
   query: async (sql, params = []) => {
@@ -819,6 +834,20 @@ const issuedEvent = clientOrderEvents.find((event) => event.action === 'urs_link
 assert.ok(issuedEvent, 'the link is stored as an activity event');
 assert.notEqual(issuedEvent.details.tokenHash, issuedLink.body.token, 'only the link token hash is stored');
 assert.equal(JSON.stringify(issuedLink.body).includes(issuedEvent.details.tokenHash), false, 'the stored hash is not returned');
+const emailedLink = await platformWithOrders.handle({
+  method: 'POST', route: '/api/platform/urs-links', headers: orderHeaders,
+  body: { email: 'client@example.com', clientName: 'Grace Namuli' },
+});
+assert.equal(emailedLink.status, 201);
+assert.equal(emailedLink.body.emailedTo, 'client@example.com');
+assert.equal(deliveredUrsEmail.email, 'client@example.com');
+assert.equal(deliveredUrsEmail.formPath, emailedLink.body.path);
+assert.equal(deliveredUrsEmail.expiresInDays, 14);
+const invalidEmailLink = await platformWithOrders.handle({
+  method: 'POST', route: '/api/platform/urs-links', headers: orderHeaders,
+  body: { email: 'not-an-email' },
+});
+assert.equal(invalidEmailLink.status, 400, 'invalid client emails are rejected');
 const publicLink = await platformWithOrders.handleUrs({ method: 'GET', route: `/api/urs/${issuedLink.body.token}`, body: {} });
 assert.equal(publicLink.status, 200);
 assert.equal(publicLink.body.expiresAt, issuedLink.body.expiresAt);

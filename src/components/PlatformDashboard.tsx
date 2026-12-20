@@ -289,8 +289,10 @@ export function PlatformDashboard() {
   const [orderNotice, setOrderNotice] = useState<{ kind: 'success' | 'error'; message: string } | null>(null);
   const [savingOrder, setSavingOrder] = useState(false);
   const [updatingOrderId, setUpdatingOrderId] = useState<string | null>(null);
-  const [ursLink, setUrsLink] = useState<{ url: string; expiresAt: string } | null>(null);
+  const [ursLink, setUrsLink] = useState<{ url: string; expiresAt: string; emailedTo?: string | null } | null>(null);
   const [creatingUrsLink, setCreatingUrsLink] = useState(false);
+  const [sendingUrsLink, setSendingUrsLink] = useState(false);
+  const [ursNotice, setUrsNotice] = useState<{ kind: 'success' | 'error'; message: string } | null>(null);
 
   const load = useCallback(async (sessionToken: string) => {
     const [tenantResult, summary, tokenResult, adminResult, releaseResult, orderResult] = await Promise.all([
@@ -690,7 +692,7 @@ export function PlatformDashboard() {
     setCreatingUrsLink(true); setOrderNotice(null);
     try {
       const result = await request<{ token: string; path: string; expiresAt: string }>('/api/platform/urs-links', token, {});
-      setUrsLink({ url: new URL(result.path, window.location.origin).toString(), expiresAt: result.expiresAt });
+      setUrsLink({ url: new URL(result.path, window.location.origin).toString(), expiresAt: result.expiresAt, emailedTo: null });
       setOrderNotice({ kind: 'success', message: 'Client form link created. Copy it and send it to your client.' });
     } catch (cause) {
       setOrderNotice({ kind: 'error', message: cause instanceof Error ? cause.message : String(cause) });
@@ -699,11 +701,33 @@ export function PlatformDashboard() {
     }
   };
 
+  const emailUrsLink = async (event: FormEvent<HTMLFormElement>) => {
+    event.preventDefault();
+    if (sendingUrsLink) return;
+    const form = event.currentTarget;
+    const data = new FormData(form);
+    setSendingUrsLink(true); setUrsNotice(null);
+    try {
+      const result = await request<{ token: string; path: string; expiresAt: string; emailedTo: string | null }>(
+        '/api/platform/urs-links',
+        token,
+        { email: data.get('clientEmail'), clientName: data.get('clientName') },
+      );
+      setUrsLink({ url: new URL(result.path, window.location.origin).toString(), expiresAt: result.expiresAt, emailedTo: result.emailedTo });
+      form.reset();
+      setUrsNotice({ kind: 'success', message: result.emailedTo ? `URS form link emailed to ${result.emailedTo}.` : 'Client form link created.' });
+    } catch (cause) {
+      setUrsNotice({ kind: 'error', message: cause instanceof Error ? cause.message : String(cause) });
+    } finally {
+      setSendingUrsLink(false);
+    }
+  };
+
   const signOut = async () => {
     await request('/api/platform/logout', token, {}).catch(() => undefined);
     sessionStorage.removeItem(TOKEN_KEY); setToken(''); setOverview(null); setTenants([]); setTokens([]); setAdmins([]); setAdminOpen(false);
     setRelease(null); setReleaseNotice(null); setDeployHookInput(''); setHookNotice(null);
-    setClientOrders([]); setOrderNotice(null); setUrsLink(null);
+    setClientOrders([]); setOrderNotice(null); setUrsLink(null); setUrsNotice(null);
   };
   const platformDashboardUrl = new URL('/platform', window.location.origin).toString();
   const ownerActivationUrl = new URL('/tenant', window.location.origin).toString();
@@ -1029,13 +1053,29 @@ export function PlatformDashboard() {
               </button>
             </div>
           </div>
+          <div className="border-b border-slate-100 px-5 py-3 sm:px-6">
+            <form onSubmit={emailUrsLink} className="flex flex-wrap items-end gap-2">
+              <div className="min-w-[180px] flex-1">
+                <label className="mb-1 block text-xs font-semibold text-slate-600" htmlFor="urs-email-to">Email the URS form to a client</label>
+                <input id="urs-email-to" name="clientEmail" type="email" required maxLength={254} className={fieldClass} placeholder="client@example.com" />
+              </div>
+              <div className="min-w-[160px]">
+                <label className="mb-1 block text-xs font-semibold text-slate-600" htmlFor="urs-email-name">Client name (optional)</label>
+                <input id="urs-email-name" name="clientName" maxLength={120} className={fieldClass} placeholder="Client name" />
+              </div>
+              <button type="submit" className={secondaryButtonClass} disabled={sendingUrsLink}>
+                {sendingUrsLink ? <Loader2 size={14} className="animate-spin" /> : <Mail size={14} />}{sendingUrsLink ? 'Sending…' : 'Email form link'}
+              </button>
+            </form>
+            {ursNotice && <div role={ursNotice.kind === 'error' ? 'alert' : 'status'} className={`mt-2 rounded-lg border px-3 py-2 text-xs ${ursNotice.kind === 'error' ? 'border-red-200 bg-red-50 text-red-700' : 'border-teal-200 bg-teal-50 text-teal-900'}`}>{ursNotice.message}</div>}
+          </div>
           {ursLink && (
             <div className="border-b border-slate-100 bg-teal-50/60 px-5 py-3 sm:px-6">
               <div className="flex flex-wrap items-start justify-between gap-2">
                 <div className="min-w-0">
                   <div className="text-xs font-semibold text-teal-950">Client URS form link (works once)</div>
                   <a className="block break-all text-xs font-medium text-teal-800 underline underline-offset-2" href={ursLink.url} target="_blank" rel="noreferrer">{ursLink.url}</a>
-                  <div className="mt-0.5 text-[11px] text-teal-700">Expires {new Date(ursLink.expiresAt).toLocaleString()}. Copy it now; it cannot be shown again after you leave this page.</div>
+                  <div className="mt-0.5 text-[11px] text-teal-700">{ursLink.emailedTo ? `Emailed to ${ursLink.emailedTo}. ` : ''}Expires {new Date(ursLink.expiresAt).toLocaleString()}. Copy it now; it cannot be shown again after you leave this page.</div>
                 </div>
                 <button type="button" className={secondaryButtonClass} onClick={() => void copyValue(ursLink.url, 'urs-link', 'Client form link copied to clipboard.')}>{copiedKey === 'urs-link' ? <Check size={14} className="text-teal-600" /> : <Copy size={14} />}{copiedKey === 'urs-link' ? 'Copied' : 'Copy link'}</button>
               </div>
