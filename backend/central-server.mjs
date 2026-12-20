@@ -3692,7 +3692,17 @@ const server = http.createServer(async (req, res) => {
           if (error?.code === '42P01') {
             return json(req, res, 503, { data: null, error: { message: 'Tenant business storage is not ready yet. Ask your platform administrator to apply the tenant business migration.', code: 'tenant_business_storage_unavailable' } });
           }
+          if (error?.code === '42703') {
+            return json(req, res, 503, { data: null, error: { message: 'Tenant business storage is out of date. Ask your platform administrator to apply the latest tenant migrations.', code: 'tenant_business_storage_outdated' } });
+          }
+          if (error?.code === '42501') {
+            return json(req, res, 503, { data: null, error: { message: 'Tenant business storage permissions are not set up. Ask your platform administrator to check the database grants and row-level security policies.', code: 'tenant_business_permission_denied' } });
+          }
+          if (['23502', '23514', '22P02'].includes(error?.code)) {
+            return json(req, res, 400, { data: null, error: { message: 'This pharmacy record is not valid.', code: 'tenant_business_invalid_record' } });
+          }
           if (error?.status) return json(req, res, error.status, { data: null, error: { message: error.message, code: error.code } });
+          console.error('Tenant business query failed:', error?.code || error?.message);
           throw error;
         }
       }

@@ -869,7 +869,7 @@ export function PlatformDashboard() {
       <div className="mx-auto max-w-7xl px-4 py-6 sm:px-6 sm:py-8">
         <div className="mb-6 flex items-start gap-3 rounded-2xl border border-amber-200 bg-amber-50/80 p-4 text-sm leading-6 text-amber-950">
           <ShieldCheck size={18} className="mt-0.5 shrink-0 text-amber-700" />
-          <p><strong>Control plane.</strong> This dashboard manages tenant metadata, package labels, invitations and subscription tokens. Owners can already open their business workspace at <code className="rounded bg-amber-100 px-1 py-0.5 text-[12px]">/tenant</code> in read-only form with category management; billing enforcement is not enabled here yet.</p>
+          <p><strong>Control plane.</strong> This dashboard manages tenant metadata, package labels, invitations and subscription tokens. Owners can already open their business workspace at <code className="rounded bg-amber-100 px-1 py-0.5 text-[12px]">/tenant</code> to view their inventory and manage categories; stock-moving workflows and billing enforcement are not enabled here yet.</p>
         </div>
         {error && <div role="alert" className="mb-4 flex items-start gap-2 rounded-xl border border-red-200 bg-red-50 p-3.5 text-sm text-red-800"><CircleAlert size={17} className="mt-0.5 shrink-0" /><span>{error}</span></div>}
         {notice && <div role="status" className="mb-4 flex items-start justify-between gap-3 rounded-xl border border-teal-200 bg-teal-50 p-3.5 text-sm text-teal-900"><span className="flex items-start gap-2"><CheckCircle2 size={17} className="mt-0.5 shrink-0 text-teal-700" />{notice}</span><button type="button" onClick={() => setNotice('')} className="shrink-0 text-xs font-medium underline underline-offset-2">Dismiss</button></div>}
