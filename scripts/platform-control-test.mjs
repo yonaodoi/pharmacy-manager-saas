@@ -3,6 +3,7 @@ import { readFile } from 'node:fs/promises';
 import { createPlatformControl, createTenantScope, withTenantTransaction } from '../backend/platform-control.mjs';
 import { ensurePlatformAdminPasswordResetSchema } from '../backend/platform-admin-password-reset-migration.mjs';
 import { createOwnerInviteMailer } from '../backend/owner-invitation-email.mjs';
+import { createReleasePublisher, deployedVersion } from '../backend/release-publisher.mjs';
 import { createTenantBusinessStore } from '../backend/tenant-business-store.mjs';
 import { shouldBlockLegacyRequest } from '../backend/deployment-mode.mjs';
 
@@ -418,6 +419,122 @@ assert.deepEqual(seventhResetRequest, unknownAccountReset, 'rate-limited reset r
 await new Promise((resolve) => setImmediate(resolve));
 assert.equal(deliveredResetEmail, undefined, 'the seventh reset request is rate-limited');
 assert.equal(resetAttempts, 6, 'a rate-limited request does not consume another attempt');
+
+assert.equal(deployedVersion('2026.12.16-R98.11.8', {}), '2026.12.16-R98.11.8', 'local installs keep their plain release version');
+assert.equal(deployedVersion('2026.12.16-R98.11.8', { RENDER_GIT_COMMIT: 'abcdef1234567890' }), '2026.12.16-R98.11.8+abcdef1',
+  'hosted deployments expose a new version per commit so open clients reload after a deploy');
+const unconnectedPublisher = createReleasePublisher({
+  env: { RENDER_GIT_COMMIT: 'abcdef1234567890', RENDER_GIT_BRANCH: 'main' },
+  version: '2026.12.16-R98.11.8',
+  fetchImpl: async () => { throw new Error('must not be called'); },
+});
+assert.equal(unconnectedPublisher.status().deployHookConfigured, false);
+assert.equal(unconnectedPublisher.status().branch, 'main');
+assert.equal(Object.hasOwn(unconnectedPublisher.status(), 'deployHookUrl'), false, 'the deploy hook URL is never exposed in release status');
+const unconnectedPublish = await unconnectedPublisher.publish();
+assert.equal(unconnectedPublish.ok, false);
+assert.equal(unconnectedPublish.status, 503);
+assert.match(unconnectedPublish.error, /RENDER_DEPLOY_HOOK_URL/);
+const unsafePublisher = createReleasePublisher({
+  env: { RENDER_DEPLOY_HOOK_URL: 'https://evil.example/deploy/hook' },
+  version: '2026.12.16-R98.11.8',
+});
+assert.equal(unsafePublisher.status().deployHookConfigured, false);
+assert.match(unsafePublisher.status().deployHookError, /api\.render\.com/);
+assert.equal((await unsafePublisher.publish()).ok, false, 'only Render deploy hook URLs are accepted');
+const hookRequests = [];
+const connectedPublisher = createReleasePublisher({
+  env: {
+    RENDER_DEPLOY_HOOK_URL: 'https://api.render.com/deploy/srv-test?key=secret',
+    RENDER_GIT_COMMIT: 'abcdef1234567890',
+    RENDER_GIT_BRANCH: 'main',
+    RENDER_SERVICE_NAME: 'pharmacy-manager',
+  },
+  version: '2026.12.16-R98.11.8',
+  fetchImpl: async (url, options) => {
+    hookRequests.push({ url, options });
+    return { ok: true, status: 200, text: async () => JSON.stringify({ deploy: { id: 'dep-123' } }) };
+  },
+});
+assert.equal(connectedPublisher.status().deployHookConfigured, true);
+assert.equal(JSON.stringify(connectedPublisher.status()).includes('secret'), false, 'the deploy hook key is not returned to the browser');
+const connectedPublish = await connectedPublisher.publish();
+assert.equal(connectedPublish.ok, true);
+assert.equal(connectedPublish.deployId, 'dep-123');
+assert.equal(hookRequests[0].url, 'https://api.render.com/deploy/srv-test?key=secret');
+assert.equal(hookRequests[0].options.method, 'POST');
+assert.equal(hookRequests[0].options.redirect, 'error');
+const rejectedPublisher = createReleasePublisher({
+  env: { RENDER_DEPLOY_HOOK_URL: 'https://api.render.com/deploy/srv-test?key=secret' },
+  version: '2026.12.16-R98.11.8',
+  fetchImpl: async () => ({ ok: false, status: 401, text: async () => 'unauthorized' }),
+});
+const rejectedPublish = await rejectedPublisher.publish();
+assert.equal(rejectedPublish.ok, false);
+assert.equal(rejectedPublish.status, 502);
+assert.match(rejectedPublish.error, /HTTP 401/);
+
+const releaseAuditActions = [];
+let releaseLastRow = null;
+const releasePool = {
+  query: async (sql) => {
+    if (sql.includes('FROM platform_admin_sessions')) return { rows: [{ id: 'admin-1', email: 'admin@example.com' }] };
+    if (sql.includes('FROM platform_activity')) return { rows: releaseLastRow ? [releaseLastRow] : [] };
+    throw new Error(`Unexpected release pool query: ${sql}`);
+  },
+  connect: async () => ({
+    query: async (sql, params = []) => {
+      if (sql.startsWith('INSERT INTO platform_activity')) releaseAuditActions.push(params[2]);
+      return { rows: [], rowCount: 1 };
+    },
+    release: () => undefined,
+  }),
+};
+const platformWithRelease = createPlatformControl({
+  pool: releasePool,
+  bootstrapSecret: '',
+  ownerInviteMailer: resetMailer,
+  releasePublisher: connectedPublisher,
+});
+const releaseStatusResponse = await platformWithRelease.handle({
+  method: 'GET',
+  route: '/api/platform/release',
+  headers: { authorization: 'Bearer release-token' },
+  body: {},
+});
+assert.equal(releaseStatusResponse.status, 200);
+assert.equal(releaseStatusResponse.body.release.deployHookConfigured, true);
+assert.equal(releaseStatusResponse.body.release.commit, 'abcdef1234567890');
+assert.equal(JSON.stringify(releaseStatusResponse.body).includes('secret'), false, 'release status never leaks the hook key');
+const releasePublishResponse = await platformWithRelease.handle({
+  method: 'POST',
+  route: '/api/platform/release/publish',
+  headers: { authorization: 'Bearer release-token' },
+  body: {},
+});
+assert.equal(releasePublishResponse.status, 202);
+assert.equal(releasePublishResponse.body.release.lastPublish.adminEmail, 'admin@example.com');
+assert.deepEqual(releaseAuditActions, ['release_publish_requested']);
+releaseLastRow = { action: 'release_publish_failed', created_at: '2026-12-20T10:00:00.000Z', details: {}, admin_email: 'admin@example.com' };
+const failedStatusResponse = await platformWithRelease.handle({
+  method: 'GET',
+  route: '/api/platform/release',
+  headers: { authorization: 'Bearer release-token' },
+  body: {},
+});
+assert.equal(failedStatusResponse.body.release.lastPublish.action, 'release_publish_failed');
+const platformWithoutRelease = createPlatformControl({
+  pool: releasePool,
+  bootstrapSecret: '',
+  ownerInviteMailer: resetMailer,
+});
+const unconfiguredReleaseResponse = await platformWithoutRelease.handle({
+  method: 'POST',
+  route: '/api/platform/release/publish',
+  headers: { authorization: 'Bearer release-token' },
+  body: {},
+});
+assert.equal(unconfiguredReleaseResponse.status, 503);
 
 const migration = await readFile(new URL('../migrations/001_platform_control.sql', import.meta.url), 'utf8');
 assert.match(migration, /ENABLE ROW LEVEL SECURITY/);

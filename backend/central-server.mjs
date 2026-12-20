@@ -32,6 +32,7 @@ import { createPlatformControl } from './platform-control.mjs';
 import { ensurePlatformAdminPasswordResetSchema } from './platform-admin-password-reset-migration.mjs';
 import { ensurePlatformSubscriptionSchema } from './platform-subscription-migration.mjs';
 import { createOwnerInviteMailer } from './owner-invitation-email.mjs';
+import { createReleasePublisher, deployedVersion } from './release-publisher.mjs';
 import { createTenantAuth } from './tenant-auth.mjs';
 import { BUSINESS_RECORD_TYPES } from './business-record-types.mjs';
 import { shouldBlockLegacyRequest } from './deployment-mode.mjs';
@@ -60,12 +61,14 @@ const TIMEZONE = process.env.PHARMACY_TIMEZONE || 'Africa/Kampala';
 const TENANT_SAAS_MODE = process.env.PHARMACY_SAAS_MODE === '1';
 const BACKUP_KEEP = Math.max(3, Number(process.env.PHARMACY_BACKUP_KEEP || 30));
 const SESSION_IDLE_DAYS = Math.max(1, Number(process.env.PHARMACY_SESSION_DAYS || 30));
+const appVersion = fs.existsSync(path.join(ROOT, 'VERSION.txt'))
+  ? fs.readFileSync(path.join(ROOT, 'VERSION.txt'), 'utf8').split(/\r?\n/)[0].trim()
+  : 'unknown';
+const deploymentVersion = deployedVersion(appVersion, process.env);
 const securityMonitor = createSecurityMonitor({
   root: ROOT,
   dataDir: DATA_DIR,
-  appVersion: fs.existsSync(path.join(ROOT, 'VERSION.txt'))
-    ? fs.readFileSync(path.join(ROOT, 'VERSION.txt'), 'utf8').split(/\r?\n/)[0].trim()
-    : 'unknown',
+  appVersion,
 });
 function platformPgOptions(databaseUrl) {
   const externalTls = /(?:sslmode=require|render\.com)/i.test(databaseUrl);
@@ -111,10 +114,15 @@ if (platformPool) {
     );
   }
 }
+const releasePublisher = createReleasePublisher({
+  env: process.env,
+  version: appVersion,
+});
 const platformControl = createPlatformControl({
   pool: platformPool,
   bootstrapSecret: process.env.PLATFORM_ADMIN_BOOTSTRAP_SECRET || '',
   ownerInviteMailer: createOwnerInviteMailer(process.env),
+  releasePublisher,
 });
 const tenantAuth = createTenantAuth({ pool: platformPool });
 const tenantBusinessStore = platformPool ? createTenantBusinessStore(platformPool) : null;
@@ -3722,10 +3730,10 @@ const server = http.createServer(async (req, res) => {
           return json(req, res, 503, {
             ok: false, ready: false, storage: 'tenant-saas-migration-incomplete',
             error: 'The tenant-scoped pharmacy data plane is not ready.',
-            host: HOST, port: PORT, version: updater.currentVersion(),
+            host: HOST, port: PORT, version: deploymentVersion,
           });
         }
-        return json(req, res, 200, { ok: true, storage: 'central-local-json', host: HOST, port: PORT, revision: RETAIL.revision, version: updater.currentVersion() });
+        return json(req, res, 200, { ok: true, storage: 'central-local-json', host: HOST, port: PORT, revision: RETAIL.revision, version: deploymentVersion });
       }
       if (route.startsWith('/api/tenant-auth/')) {
         const body = req.method === 'GET' ? {} : await readRequestBody(req, 2);
@@ -4265,7 +4273,7 @@ const server = http.createServer(async (req, res) => {
     if (!fs.existsSync(target)) return json(req, res, 503, { error: 'Application build is missing. Run the installer again.' });
     // The page carries the running version, so open windows notice an update and reload themselves.
     if (path.basename(target) === 'index.html') {
-      const html = fs.readFileSync(target, 'utf8').replace('<head>', `<head><meta name="pm-version" content="${String(updater.currentVersion()).replace(/&/g, '&amp;').replace(/"/g, '&quot;').replace(/</g, '&lt;').replace(/>/g, '&gt;')}">`);
+      const html = fs.readFileSync(target, 'utf8').replace('<head>', `<head><meta name="pm-version" content="${String(deploymentVersion).replace(/&/g, '&amp;').replace(/"/g, '&quot;').replace(/</g, '&lt;').replace(/>/g, '&gt;')}">`);
       res.writeHead(200, { 'Content-Type': 'text/html; charset=utf-8', 'Cache-Control': 'no-store', 'X-Content-Type-Options': 'nosniff' });
       return res.end(html);
     }

@@ -321,19 +321,19 @@ export function AppShell({ page, setPage, children }: { page: Page; setPage: (p:
   const Sidebar = (
     <div className="flex flex-col h-full pm-sidebar">
       <div className="flex items-center gap-3 px-4 py-4 border-b border-white/10">
-        <div className="w-10 h-10 rounded-xl overflow-hidden bg-white flex items-center justify-center shrink-0">
+        <div className="w-10 h-10 rounded-xl overflow-hidden bg-white flex items-center justify-center shrink-0 shadow-sm ring-1 ring-white/20">
           <img src={logo || '/pharmacy-manager-icon.png'} alt="" className="w-full h-full object-contain" />
         </div>
         <div className="min-w-0 leading-tight">
-          <div className="font-semibold text-white text-[0.95rem] break-words">{pharmacyName}</div>
-          <div className="text-[0.7rem] text-white/50">{appName}{wholesale && <span className="ml-1.5 rounded bg-amber-500 px-1.5 py-px text-[0.6rem] font-bold uppercase tracking-wider text-white">Wholesale</span>}</div>
+          <div className="font-semibold text-white text-[0.95rem] tracking-tight break-words">{pharmacyName}</div>
+          <div className="text-[0.7rem] text-white/55">{appName}{wholesale && <span className="ml-1.5 rounded bg-amber-500 px-1.5 py-px text-[0.6rem] font-bold uppercase tracking-wider text-white">Wholesale</span>}</div>
         </div>
       </div>
-      <nav className="flex-1 px-2.5 py-3 overflow-y-auto" aria-label="Main" onKeyDown={handleSidebarNavigationKeyDown}>
+      <nav className="flex-1 px-2.5 py-3 overflow-y-auto space-y-0.5" aria-label="Main" onKeyDown={handleSidebarNavigationKeyDown}>
         {visibleNavItems.map((item) => {
           const Icon = item.icon;
           return (
-            <button key={item.id} type="button" onClick={() => go(item.id)} disabled={!online && !worksOffline(item.id)} aria-label={item.label} aria-current={page === item.id ? 'page' : undefined} title={!online && !worksOffline(item.id) ? 'Reconnect to the main computer to use this module' : undefined} className={`pm-nav-btn w-full flex items-center gap-3 px-3 py-2 rounded-lg text-sm font-medium transition ${!online && !worksOffline(item.id) ? 'opacity-40 cursor-not-allowed' : ''}`}>
+            <button key={item.id} type="button" onClick={() => go(item.id)} disabled={!online && !worksOffline(item.id)} aria-label={item.label} aria-current={page === item.id ? 'page' : undefined} title={!online && !worksOffline(item.id) ? 'Reconnect to the main computer to use this module' : undefined} className={`pm-nav-btn w-full flex items-center gap-3 px-3 py-2.5 rounded-xl text-sm font-medium transition ${!online && !worksOffline(item.id) ? 'opacity-40 cursor-not-allowed' : ''}`}>
               <Icon size={17} className="shrink-0 opacity-90" />
               <span className="min-w-0 flex-1 text-left">{item.label}</span>
               {!online && worksOffline(item.id) && <span className="text-[0.6rem] uppercase tracking-wide text-amber-300">offline OK</span>}
@@ -381,13 +381,13 @@ export function AppShell({ page, setPage, children }: { page: Page; setPage: (p:
       )}
       <div className="min-w-0 flex flex-col">
         {wholesale && <div className="no-print h-1 bg-amber-500" data-testid="wholesale-band" title="Wholesale" />}
-        <header className="sticky top-0 z-20 h-14 px-4 lg:px-6 flex items-center justify-between gap-3 bg-white/90 backdrop-blur border-b border-slate-200 no-print">
+        <header className="sticky top-0 z-20 h-14 px-4 lg:px-6 flex items-center justify-between gap-3 bg-white/85 backdrop-blur-md border-b border-slate-200/90 shadow-[0_1px_2px_rgba(15,23,42,0.04)] no-print">
           <div className="flex items-center gap-3 min-w-0">
             <button type="button" className="lg:hidden text-slate-600" aria-label="Open menu" onClick={() => setMobileOpen(true)}><Menu size={22} /></button>
             <button type="button" className="hidden lg:inline-flex items-center justify-center rounded-lg border border-slate-200 bg-white p-2 text-slate-600 hover:bg-slate-50 hover:text-slate-900" aria-label={sidebarCollapsed ? 'Show modules sidebar' : 'Collapse modules sidebar'} title={sidebarCollapsed ? 'Show modules sidebar' : 'Collapse modules sidebar'} aria-expanded={!sidebarCollapsed} aria-controls="modules-sidebar" onClick={() => setSidebarCollapsed((collapsed) => !collapsed)}>
               {sidebarCollapsed ? <PanelLeftOpen size={17} /> : <PanelLeftClose size={17} />}
             </button>
-            <span className="font-semibold text-slate-800 truncate">{title}</span>
+            <span className="font-semibold tracking-tight text-slate-900 truncate">{title}</span>
             {wholesale && <span className="hidden md:inline-flex items-center gap-1 rounded-full bg-amber-500 px-2 py-0.5 text-[0.68rem] font-bold uppercase tracking-wider text-white" data-testid="wholesale-indicator"><Warehouse size={11} /> Wholesale</span>}
             {dayClosed && <span className="hidden sm:inline-flex items-center gap-1 text-xs font-medium text-amber-800 bg-amber-50 ring-1 ring-amber-200 rounded-md px-2 py-0.5"><Lock size={12} /> Business day closed</span>}
           </div>
@@ -404,7 +404,7 @@ export function AppShell({ page, setPage, children }: { page: Page; setPage: (p:
           </div>
         </header>
         {newVersion && <div className="no-print bg-brand-700 text-white text-sm px-4 py-2 flex flex-wrap items-center justify-center gap-3" role="status" data-testid="new-version"><Sparkles size={15} /> A new version is installed ({newVersion.split(' ')[0]}). Finish the sale, then reload. <button type="button" onClick={() => void reloadToNewVersion()} className="rounded-md bg-white text-brand-800 font-semibold px-3 py-1 text-xs">Reload now</button></div>}
-        <main className="flex-1 min-w-0 w-full p-4 sm:p-5 lg:p-7 pm-page-enter" key={page}>
+        <main className="flex-1 min-w-0 w-full p-4 sm:p-6 lg:p-8 pm-page-enter" key={page}>
           <div className="mx-auto w-full max-w-[1680px]">
             {updateProgress?.active && <div className="mb-4 flex flex-wrap items-center gap-2 rounded-xl border border-sky-200 bg-sky-50 px-4 py-3 text-sm text-sky-950" role="status"><MonitorDown size={17} className="shrink-0" /><div className="min-w-[14rem] flex-1"><strong>{updateProgress.restarting ? 'Update is finishing.' : 'Update is running in the background.'}</strong> {updateProgress.restarting ? 'Expect a brief reconnect while the main computer restarts.' : `You can continue working in other modules${updateProgress.step ? `; current step: ${updateProgress.step}` : ''}.`}</div>{isOwner && <Button size="sm" variant="outline" onClick={openUpdates}>View update progress</Button>}</div>}
             {page === 'pos' && <IntegrationQuickActions setPage={go} />}

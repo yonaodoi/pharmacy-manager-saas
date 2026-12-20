@@ -1,5 +1,6 @@
 import { FormEvent, useEffect, useState } from 'react';
-import { Building2, CircleAlert, LogOut, ShieldCheck } from 'lucide-react';
+import { AlertCircle, ArrowRight, Building2, CheckCircle2, CircleAlert, KeyRound, Loader2, LogOut, ShieldCheck, Sparkles, UserRound } from 'lucide-react';
+import { VendorCredit } from '@/components/Vendor';
 
 const TOKEN_KEY = 'pharmacy-tenant-owner-session';
 
@@ -9,8 +10,8 @@ type TenantIdentity = {
   token: string;
 };
 
-const fieldClass = 'w-full rounded-lg border border-slate-300 bg-white px-3 py-2.5 text-sm text-slate-900 outline-none transition focus:border-brand-500 focus:ring-2 focus:ring-brand-100';
-const buttonClass = 'inline-flex w-full items-center justify-center gap-2 rounded-lg bg-brand-700 px-4 py-3 text-sm font-semibold text-white shadow-lg shadow-brand-900/15 transition hover:bg-brand-800 disabled:cursor-not-allowed disabled:opacity-60';
+const fieldClass = 'w-full rounded-xl border border-slate-300 bg-slate-50/70 px-3.5 py-2.5 text-sm text-slate-900 outline-none transition placeholder:text-slate-400 focus:border-brand-500 focus:bg-white focus:ring-4 focus:ring-brand-100/80';
+const buttonClass = 'inline-flex w-full items-center justify-center gap-2 rounded-xl bg-brand-700 px-4 py-3.5 text-sm font-semibold text-white shadow-lg shadow-brand-900/20 transition hover:bg-brand-800 disabled:cursor-not-allowed disabled:opacity-60';
 
 async function request<T>(route: string, token: string, body?: unknown): Promise<T> {
   const response = await fetch(route, {
@@ -81,106 +82,130 @@ export function TenantLogin() {
     setIdentity(null);
   };
 
+  const heroPanel = (
+    <section
+      className="relative hidden flex-col justify-between overflow-hidden p-10 text-white lg:flex xl:p-14"
+      style={{ background: 'linear-gradient(145deg, var(--pm-sidebar) 0%, rgb(var(--brand-900)) 48%, rgb(var(--brand-700)) 100%)' }}
+    >
+      <div className="pointer-events-none absolute -right-28 -top-28 h-96 w-96 rounded-full border border-white/10 bg-white/5" />
+      <div className="pointer-events-none absolute -bottom-36 -left-24 h-[26rem] w-[26rem] rounded-full border border-white/10 bg-white/5" />
+      <div className="relative flex items-center gap-3.5">
+        <span className="flex h-12 w-12 items-center justify-center rounded-2xl bg-white p-1.5 shadow-lg shadow-black/10"><img src="/pharmacy-manager-icon.png" alt="" className="h-full w-full object-contain" /></span>
+        <div><div className="font-semibold tracking-tight">Pharmacy Manager</div><div className="text-xs text-white/60">Owner portal</div></div>
+      </div>
+      <div className="relative max-w-lg py-10">
+        <div className="mb-6 inline-flex items-center gap-2 rounded-full border border-white/15 bg-white/10 px-3.5 py-1.5 text-xs font-medium text-emerald-100"><Sparkles size={14} /> Your pharmacy, in control</div>
+        <h2 className="text-4xl font-semibold leading-[1.1] tracking-tight xl:text-[3.35rem]">Your pharmacy, in one <span className="text-emerald-200">connected workspace.</span></h2>
+        <p className="mt-5 max-w-md text-base leading-7 text-white/70">A dedicated online workspace for your pharmacy, with owner access managed securely and separately.</p>
+        <div className="mt-8 grid gap-3 text-sm text-white/85">
+          <div className="flex items-center gap-3 rounded-2xl border border-white/10 bg-white/[0.07] px-4 py-3.5"><Building2 size={17} className="text-emerald-200" /> Dedicated workspace for your pharmacy</div>
+          <div className="flex items-center gap-3 rounded-2xl border border-white/10 bg-white/[0.07] px-4 py-3.5"><ShieldCheck size={17} className="text-sky-200" /> Secure owner sign-in and one-time invitations</div>
+          <div className="flex items-center gap-3 rounded-2xl border border-white/10 bg-white/[0.07] px-4 py-3.5"><KeyRound size={17} className="text-amber-200" /> Activate your account with your invite link</div>
+        </div>
+      </div>
+      <p className="relative flex items-center gap-2 text-xs text-white/60"><ShieldCheck size={14} className="text-emerald-200" /> Pharmacy workflows are enabled after tenant migration is complete.</p>
+    </section>
+  );
+
   if (identity) {
     return (
-      <main className="min-h-screen bg-[radial-gradient(ellipse_at_top_left,_rgba(16,185,129,0.12),_transparent_38%),linear-gradient(135deg,#f1f5f9,#eaf5f1)] p-3 sm:p-6 lg:p-8">
-        <section className="mx-auto min-h-[calc(100vh-1.5rem)] max-w-6xl overflow-hidden rounded-[1.75rem] border border-white/80 bg-white shadow-2xl shadow-slate-900/10 lg:grid lg:min-h-[min(760px,calc(100vh-4rem))] lg:grid-cols-[0.85fr_1.15fr]">
-          <div className="relative hidden flex-col justify-between overflow-hidden p-10 text-white lg:flex xl:p-14" style={{ background: 'linear-gradient(145deg, var(--pm-sidebar) 0%, rgb(var(--brand-900)) 55%, rgb(var(--brand-700)) 100%)' }}>
-            <div className="absolute -right-24 -top-24 h-80 w-80 rounded-full border border-white/10 bg-white/5" />
-            <div className="absolute -bottom-36 -left-20 h-96 w-96 rounded-full border border-white/10 bg-white/5" />
-            <div className="relative flex items-center gap-3">
-              <span className="flex h-12 w-12 items-center justify-center rounded-2xl bg-white p-1.5 shadow-lg"><img src="/pharmacy-manager-icon.png" alt="" className="h-full w-full object-contain" /></span>
-              <div><div className="font-semibold tracking-tight">Pharmacy Manager</div><div className="text-xs text-white/60">Secure online workspace</div></div>
+      <main className="relative min-h-screen overflow-hidden bg-[#f2f6f3] p-3 sm:p-5 lg:p-6">
+        <div className="pointer-events-none absolute -left-24 top-10 h-80 w-80 rounded-full bg-brand-200/40 blur-3xl" />
+        <div className="pointer-events-none absolute -right-24 bottom-0 h-96 w-96 rounded-full bg-emerald-200/30 blur-3xl" />
+        <div className="relative mx-auto w-full max-w-5xl overflow-hidden rounded-[2rem] border border-white/90 bg-white shadow-2xl shadow-slate-900/10">
+          <header className="flex flex-wrap items-center justify-between gap-3 border-b border-slate-100 px-5 py-4 sm:px-8">
+            <div className="flex items-center gap-3">
+              <span className="flex h-10 w-10 items-center justify-center rounded-xl bg-brand-50 p-1.5 ring-1 ring-brand-100"><img src="/pharmacy-manager-icon.png" alt="" className="h-full w-full object-contain" /></span>
+              <div><div className="font-semibold text-slate-900">Pharmacy Manager</div><div className="text-xs text-slate-500">Owner portal</div></div>
             </div>
-            <div className="relative max-w-lg py-12">
-              <div className="mb-5 inline-flex items-center gap-2 rounded-full border border-white/15 bg-white/10 px-3 py-1.5 text-xs font-medium text-emerald-100"><ShieldCheck size={14} /> Your pharmacy, in control</div>
-              <h2 className="text-4xl font-semibold leading-[1.12] tracking-tight xl:text-[3.25rem]">Your pharmacy, in one connected workspace.</h2>
-              <p className="mt-5 max-w-md text-base leading-7 text-white/70">A dedicated online workspace for each pharmacy, with owner access managed separately.</p>
-              <div className="mt-8 grid gap-3 text-sm text-white/85">
-                <div className="flex items-center gap-3 rounded-xl border border-white/10 bg-white/5 px-4 py-3"><span className="h-2 w-2 rounded-full bg-emerald-300" /> Dedicated pharmacy workspace</div>
-                <div className="flex items-center gap-3 rounded-xl border border-white/10 bg-white/5 px-4 py-3"><span className="h-2 w-2 rounded-full bg-sky-300" /> Secure owner sign-in</div>
-                <div className="flex items-center gap-3 rounded-xl border border-white/10 bg-white/5 px-4 py-3"><span className="h-2 w-2 rounded-full bg-amber-300" /> Pharmacy features are being prepared</div>
-              </div>
-            </div>
-            <p className="relative flex items-center gap-2 text-xs text-white/60"><ShieldCheck size={14} /> Tenant business access remains disabled during migration.</p>
-          </div>
-          <div className="flex items-center justify-center bg-white px-5 py-9 sm:px-10 lg:px-12">
-            <div className="w-full max-w-md">
-              <div className="mb-8 flex items-center gap-3 lg:hidden">
-                <span className="flex h-11 w-11 items-center justify-center rounded-xl bg-brand-50 p-1.5"><img src="/pharmacy-manager-icon.png" alt="" className="h-full w-full object-contain" /></span>
-                <div><div className="font-semibold text-slate-900">Pharmacy Manager</div><div className="text-xs text-slate-500">Secure online workspace</div></div>
-              </div>
-              <div className="mb-7 flex items-start justify-between gap-4">
-                <div className="flex items-center gap-3">
-                  <span className="hidden rounded-xl bg-brand-50 p-3 text-brand-700 sm:inline-flex"><Building2 /></span>
-                  <div><h1 className="text-2xl font-semibold tracking-tight text-slate-950">{identity.tenant.name}</h1><p className="text-sm text-slate-500">{identity.owner.displayName} · Pharmacy ID {identity.tenant.pharmacyId} · Username {identity.owner.username}</p></div>
+            <button onClick={() => void signOut()} className="inline-flex items-center gap-2 rounded-xl border border-slate-200 bg-white px-3.5 py-2 text-sm font-medium text-slate-700 transition hover:border-brand-200 hover:bg-brand-50"><LogOut size={16} />Sign out</button>
+          </header>
+          <div className="p-5 sm:p-8">
+            <div className="flex flex-wrap items-start justify-between gap-4">
+              <div className="flex items-start gap-3">
+                <span className="flex h-12 w-12 shrink-0 items-center justify-center rounded-2xl bg-brand-50 text-brand-700 ring-1 ring-brand-100"><Building2 size={22} /></span>
+                <div>
+                  <h1 className="text-2xl font-bold tracking-tight text-slate-950 sm:text-3xl">{identity.tenant.name}</h1>
+                  <p className="mt-1 text-sm text-slate-500">Welcome, {identity.owner.displayName}</p>
                 </div>
-                <button onClick={() => void signOut()} className="inline-flex shrink-0 items-center gap-2 rounded-lg border border-slate-200 bg-slate-50 px-3 py-2 text-sm font-medium text-slate-700 transition hover:border-brand-200 hover:bg-brand-50"><LogOut size={16} />Sign out</button>
               </div>
-              <div className="rounded-xl border border-amber-200 bg-amber-50 p-5 text-amber-950">
-                <div className="flex items-start gap-3"><CircleAlert className="mt-0.5 shrink-0" size={20} /><div><h2 className="font-semibold">Your owner sign-in is ready</h2><p className="mt-1 text-sm leading-6">Pharmacy workflows are still being migrated to tenant-scoped storage. Business access stays disabled until that work and its isolation checks are complete.</p></div></div>
+              <span className="inline-flex items-center gap-1.5 rounded-full bg-emerald-50 px-3 py-1 text-xs font-semibold text-emerald-700 ring-1 ring-inset ring-emerald-200"><CheckCircle2 size={14} /> Owner account active</span>
+            </div>
+
+            <div className="mt-6 grid gap-3 sm:grid-cols-3">
+              <div className="rounded-2xl border border-slate-200 bg-slate-50/70 p-4">
+                <div className="text-xs font-semibold uppercase tracking-wide text-slate-500">Pharmacy ID</div>
+                <div className="mt-1.5 break-all font-mono text-sm font-semibold text-slate-900">{identity.tenant.pharmacyId}</div>
+              </div>
+              <div className="rounded-2xl border border-slate-200 bg-slate-50/70 p-4">
+                <div className="text-xs font-semibold uppercase tracking-wide text-slate-500">Username</div>
+                <div className="mt-1.5 font-mono text-sm font-semibold text-slate-900">@{identity.owner.username}</div>
+              </div>
+              <div className="rounded-2xl border border-slate-200 bg-slate-50/70 p-4">
+                <div className="text-xs font-semibold uppercase tracking-wide text-slate-500">Email</div>
+                <div className="mt-1.5 break-all text-sm font-medium text-slate-900">{identity.owner.email}</div>
+              </div>
+            </div>
+
+            <div className="mt-6 rounded-2xl border border-amber-200 bg-amber-50 p-5 text-amber-950">
+              <div className="flex items-start gap-3">
+                <CircleAlert className="mt-0.5 shrink-0 text-amber-700" size={20} />
+                <div>
+                  <h2 className="font-semibold">Your owner sign-in is ready</h2>
+                  <p className="mt-1 text-sm leading-6 text-amber-900">Pharmacy workflows are still being migrated to tenant-scoped storage. Business access stays disabled until that migration and its isolation checks are complete. Your platform administrator will let you know when the workspace opens.</p>
+                </div>
               </div>
             </div>
           </div>
-        </section>
+        </div>
       </main>
     );
   }
 
   return (
-    <main className="min-h-screen bg-[radial-gradient(ellipse_at_top_left,_rgba(16,185,129,0.12),_transparent_38%),linear-gradient(135deg,#f1f5f9,#eaf5f1)] p-3 sm:p-6 lg:p-8">
-      <div className="mx-auto grid min-h-[calc(100vh-1.5rem)] max-w-6xl overflow-hidden rounded-[1.75rem] border border-white/80 bg-white shadow-2xl shadow-slate-900/10 lg:min-h-[min(760px,calc(100vh-4rem))] lg:grid-cols-[1.05fr_0.95fr]">
-        <section className="relative hidden flex-col justify-between overflow-hidden p-10 text-white lg:flex xl:p-14" style={{ background: 'linear-gradient(145deg, var(--pm-sidebar) 0%, rgb(var(--brand-900)) 55%, rgb(var(--brand-700)) 100%)' }}>
-          <div className="absolute -right-24 -top-24 h-80 w-80 rounded-full border border-white/10 bg-white/5" />
-          <div className="absolute -bottom-36 -left-20 h-96 w-96 rounded-full border border-white/10 bg-white/5" />
-          <div className="relative flex items-center gap-3">
-            <span className="flex h-12 w-12 items-center justify-center rounded-2xl bg-white p-1.5 shadow-lg"><img src="/pharmacy-manager-icon.png" alt="" className="h-full w-full object-contain" /></span>
-            <div><div className="font-semibold tracking-tight">Pharmacy Manager</div><div className="text-xs text-white/60">Secure online workspace</div></div>
-          </div>
-          <div className="relative max-w-lg py-12">
-            <div className="mb-5 inline-flex items-center gap-2 rounded-full border border-white/15 bg-white/10 px-3 py-1.5 text-xs font-medium text-emerald-100"><ShieldCheck size={14} /> Your pharmacy, in control</div>
-            <h2 className="text-4xl font-semibold leading-[1.12] tracking-tight xl:text-[3.25rem]">A clearer view of your pharmacy, every day.</h2>
-            <p className="mt-5 max-w-md text-base leading-7 text-white/70">Sign in to your dedicated online pharmacy workspace.</p>
-            <div className="mt-8 grid gap-3 text-sm text-white/85">
-              <div className="flex items-center gap-3 rounded-xl border border-white/10 bg-white/5 px-4 py-3"><span className="h-2 w-2 rounded-full bg-emerald-300" /> One secure owner account</div>
-              <div className="flex items-center gap-3 rounded-xl border border-white/10 bg-white/5 px-4 py-3"><span className="h-2 w-2 rounded-full bg-sky-300" /> Private pharmacy workspace</div>
-              <div className="flex items-center gap-3 rounded-xl border border-white/10 bg-white/5 px-4 py-3"><span className="h-2 w-2 rounded-full bg-amber-300" /> Pharmacy features coming online after migration</div>
-            </div>
-          </div>
-          <p className="relative flex items-center gap-2 text-xs text-white/60"><ShieldCheck size={14} /> Tenant business access remains disabled during migration.</p>
-        </section>
-        <section className="flex items-center justify-center bg-white px-5 py-9 sm:px-10 lg:px-12">
-          <div className="w-full max-w-md">
+    <main className="relative min-h-screen overflow-hidden bg-[#f2f6f3] p-3 sm:p-5 lg:p-6">
+      <div className="pointer-events-none absolute -left-24 top-10 h-80 w-80 rounded-full bg-brand-200/40 blur-3xl" />
+      <div className="pointer-events-none absolute -right-24 bottom-0 h-96 w-96 rounded-full bg-emerald-200/30 blur-3xl" />
+      <div className="relative mx-auto grid min-h-[calc(100vh-1.5rem)] max-w-6xl overflow-hidden rounded-[2rem] border border-white/90 bg-white shadow-2xl shadow-slate-900/10 lg:min-h-[min(740px,calc(100vh-3rem))] lg:grid-cols-[1.04fr_0.96fr]">
+        {heroPanel}
+        <section className="relative flex items-center justify-center bg-white px-5 py-9 sm:px-10 lg:px-12 xl:px-14">
+          <div className="pointer-events-none absolute inset-x-0 top-0 h-32 bg-gradient-to-b from-brand-50/60 to-transparent" />
+          <div className="relative w-full max-w-md">
             <div className="mb-8 flex items-center gap-3 lg:hidden">
-              <span className="flex h-11 w-11 items-center justify-center rounded-xl bg-brand-50 p-1.5"><img src="/pharmacy-manager-icon.png" alt="" className="h-full w-full object-contain" /></span>
-              <div><div className="font-semibold text-slate-900">Pharmacy Manager</div><div className="text-xs text-slate-500">Secure online workspace</div></div>
+              <span className="flex h-11 w-11 items-center justify-center rounded-xl bg-brand-50 p-1.5 ring-1 ring-brand-100"><img src="/pharmacy-manager-icon.png" alt="" className="h-full w-full object-contain" /></span>
+              <div><div className="font-semibold text-slate-900">Pharmacy Manager</div><div className="text-xs text-slate-500">Owner portal</div></div>
             </div>
             <div className="mb-7">
-              <p className="text-xs font-semibold uppercase tracking-[0.18em] text-brand-700">{mode === 'signin' ? 'Welcome back' : 'Getting started'}</p>
-              <h1 className="mt-2 text-3xl font-semibold tracking-tight text-slate-950">Pharmacy owner portal</h1>
-              <p className="mt-2 text-sm leading-6 text-slate-500">{mode === 'signin' ? 'Sign in with your pharmacy ID, username, and password.' : 'Activate your owner account using the invitation from your platform administrator.'}</p>
+              <p className="inline-flex items-center gap-1.5 text-xs font-semibold uppercase tracking-[0.18em] text-brand-700">{mode === 'signin' ? 'Welcome back' : 'Getting started'}</p>
+              <h1 className="mt-2.5 text-3xl font-bold tracking-tight text-slate-950">Pharmacy owner portal</h1>
+              <p className="mt-2.5 text-sm leading-6 text-slate-500">{mode === 'signin' ? 'Sign in with your pharmacy ID, username, and password.' : 'Activate your owner account using the invitation from your platform administrator.'}</p>
             </div>
-            <div className="mb-5 flex rounded-lg border border-slate-200 bg-slate-50 p-1">
-              <button type="button" onClick={() => { setMode('signin'); setError(''); }} className={`flex-1 rounded-md px-3 py-2 text-sm font-medium transition ${mode === 'signin' ? 'bg-white text-brand-800 shadow-sm' : 'text-slate-600 hover:text-slate-900'}`}>Sign in</button>
-              <button type="button" onClick={() => { setMode('redeem'); setError(''); }} className={`flex-1 rounded-md px-3 py-2 text-sm font-medium transition ${mode === 'redeem' ? 'bg-white text-brand-800 shadow-sm' : 'text-slate-600 hover:text-slate-900'}`}>Redeem invite</button>
+            <div className="mb-5 grid grid-cols-2 gap-1 rounded-xl border border-slate-200 bg-slate-50 p-1">
+              <button type="button" onClick={() => { setMode('signin'); setError(''); }} className={`rounded-lg px-3 py-2 text-sm font-semibold transition ${mode === 'signin' ? 'bg-white text-brand-800 shadow-sm ring-1 ring-slate-200/70' : 'text-slate-600 hover:text-slate-900'}`}>Sign in</button>
+              <button type="button" onClick={() => { setMode('redeem'); setError(''); }} className={`rounded-lg px-3 py-2 text-sm font-semibold transition ${mode === 'redeem' ? 'bg-white text-brand-800 shadow-sm ring-1 ring-slate-200/70' : 'text-slate-600 hover:text-slate-900'}`}>Redeem invite</button>
             </div>
             <form onSubmit={mode === 'signin' ? signIn : redeem} className="space-y-4">
-              {error && <div role="alert" className="flex items-start gap-2 rounded-lg border border-red-200 bg-red-50 px-3 py-2.5 text-sm text-red-700"><CircleAlert size={16} className="mt-0.5 shrink-0" /><span>{error}</span></div>}
+              {error && <div role="alert" className="flex items-start gap-2.5 rounded-xl border border-red-200 bg-red-50 px-3.5 py-3 text-sm text-red-700"><AlertCircle size={17} className="mt-0.5 shrink-0" /><span>{error}</span></div>}
               {mode === 'signin' ? (
                 <>
-                  <div><label className="mb-1.5 block text-sm font-medium text-slate-700">Pharmacy ID</label><input className={`${fieldClass} font-mono uppercase`} name="pharmacyId" autoComplete="organization" required pattern="PH-[0-9A-Fa-f]{16}" placeholder="PH-XXXXXXXXXXXXXXXX" /></div>
-                  <div><label className="mb-1.5 block text-sm font-medium text-slate-700">Username</label><input className={fieldClass} name="username" autoComplete="username" required minLength={3} maxLength={30} pattern="[A-Za-z0-9][A-Za-z0-9._-]{2,29}" placeholder="Your pharmacy username" /></div>
-                  <div><label className="mb-1.5 block text-sm font-medium text-slate-700">Password</label><input className={fieldClass} name="password" type="password" autoComplete="current-password" minLength={12} required placeholder="Enter your account password" /></div>
+                  <div><label className="mb-1.5 block text-sm font-medium text-slate-700" htmlFor="tenant-pharmacy-id">Pharmacy ID</label><input id="tenant-pharmacy-id" className={`${fieldClass} font-mono uppercase tracking-wide`} name="pharmacyId" autoComplete="organization" required pattern="PH-[0-9A-Fa-f]{16}" placeholder="PH-XXXXXXXXXXXXXXXX" /></div>
+                  <div><label className="mb-1.5 block text-sm font-medium text-slate-700" htmlFor="tenant-username">Username</label><input id="tenant-username" className={fieldClass} name="username" autoComplete="username" required minLength={3} maxLength={30} pattern="[A-Za-z0-9][A-Za-z0-9._-]{2,29}" placeholder="Your pharmacy username" /></div>
+                  <div><label className="mb-1.5 block text-sm font-medium text-slate-700" htmlFor="tenant-password">Password</label><input id="tenant-password" className={fieldClass} name="password" type="password" autoComplete="current-password" minLength={12} required placeholder="Enter your account password" /></div>
                 </>
               ) : (
                 <>
-                  <div><label className="mb-1.5 block text-sm font-medium text-slate-700">Single-use invite token</label><input className={`${fieldClass} font-mono`} name="inviteToken" defaultValue={inviteFromUrl} required placeholder="Paste your invitation token" /></div>
-                  <div><label className="mb-1.5 block text-sm font-medium text-slate-700">Choose a username</label><input className={fieldClass} name="username" autoComplete="username" required minLength={3} maxLength={30} pattern="[A-Za-z0-9][A-Za-z0-9._-]{2,29}" placeholder="3–30 letters, numbers, . _ -" /></div>
-                  <div><label className="mb-1.5 block text-sm font-medium text-slate-700">Create owner password</label><input className={fieldClass} name="password" type="password" autoComplete="new-password" minLength={12} maxLength={1024} required placeholder="At least 12 characters" /></div>
+                  <div><label className="mb-1.5 block text-sm font-medium text-slate-700" htmlFor="tenant-invite">Single-use invite token</label><input id="tenant-invite" className={`${fieldClass} font-mono`} name="inviteToken" defaultValue={inviteFromUrl} required placeholder="Paste your invitation token" /><p className="mt-1.5 text-xs text-slate-500">Paste the full token from your invitation email, or open the invitation link directly.</p></div>
+                  <div><label className="mb-1.5 block text-sm font-medium text-slate-700" htmlFor="tenant-new-username">Choose a username</label><input id="tenant-new-username" className={fieldClass} name="username" autoComplete="username" required minLength={3} maxLength={30} pattern="[A-Za-z0-9][A-Za-z0-9._-]{2,29}" placeholder="3–30 letters, numbers, . _ -" /></div>
+                  <div><label className="mb-1.5 block text-sm font-medium text-slate-700" htmlFor="tenant-new-password">Create owner password</label><input id="tenant-new-password" className={fieldClass} name="password" type="password" autoComplete="new-password" minLength={12} maxLength={1024} required placeholder="At least 12 characters" /></div>
                 </>
               )}
-              <button className={buttonClass} disabled={loading}>{loading ? 'Please wait…' : mode === 'signin' ? 'Sign in' : 'Activate owner account'}</button>
+              <button className={buttonClass} disabled={loading}>{loading ? <Loader2 size={17} className="animate-spin" /> : <UserRound size={16} />}{loading ? 'Please wait…' : mode === 'signin' ? 'Sign in' : 'Activate owner account'}{!loading && <ArrowRight size={16} />}</button>
             </form>
+            <div className="mt-8 flex flex-wrap items-center justify-between gap-2 border-t border-slate-100 pt-5 text-xs text-slate-500">
+              <span>Pharmacy staff?</span>
+              <a href="/" className="font-semibold text-brand-700 hover:text-brand-900">Go to staff sign in</a>
+            </div>
+            <VendorCredit className="mt-4 text-center lg:hidden" />
           </div>
         </section>
       </div>

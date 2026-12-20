@@ -24,7 +24,8 @@
 
 html { -webkit-text-size-adjust: 100%; font-size: var(--pm-font-size); }
 body {
-  margin: 0; min-width: 320px; background: var(--pm-bg); color: var(--pm-ink);
+  margin: 0; min-width: 320px; background: radial-gradient(1100px 460px at 100% -10%, rgb(var(--brand-100) / .42), transparent 62%), var(--pm-bg);
+  background-attachment: fixed; color: var(--pm-ink);
   font-family: var(--pm-font-family); line-height: 1.5;
   font-feature-settings: "cv11", "ss01"; -webkit-font-smoothing: antialiased;
   -webkit-tap-highlight-color: transparent;
@@ -61,8 +62,8 @@ select { cursor: pointer; }
 /* Shell */
 .pm-shell { display: grid; grid-template-columns: 244px minmax(0, 1fr); min-height: 100vh; }
 .pm-shell-sidebar-collapsed { grid-template-columns: minmax(0, 1fr); }
-.pm-sidebar { background: var(--pm-sidebar); color: var(--pm-sidebar-ink); }
-.pm-nav-btn { color: var(--pm-sidebar-ink); }
+.pm-sidebar { background: var(--pm-sidebar); color: var(--pm-sidebar-ink); box-shadow: inset -1px 0 0 rgba(255,255,255,.07); }
+.pm-nav-btn { color: var(--pm-sidebar-ink); transition: background-color .15s ease, color .15s ease; }
 .pm-nav-btn:hover { background: rgba(255,255,255,.06); color: #fff; }
 .pm-nav-btn[aria-current="page"] { background: rgb(var(--pm-accent) / .16); color: #fff; box-shadow: inset 3px 0 0 rgb(var(--pm-accent)); }
 @media (max-width: 1023px) { .pm-shell { grid-template-columns: minmax(0, 1fr); } }

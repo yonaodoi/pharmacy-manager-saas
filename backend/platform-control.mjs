@@ -56,7 +56,7 @@ export async function withTenantTransaction(pool, context, operation) {
   }
 }
 
-export function createPlatformControl({ pool, bootstrapSecret, ownerInviteMailer }) {
+export function createPlatformControl({ pool, bootstrapSecret, ownerInviteMailer, releasePublisher = null }) {
   const readAdmin = async (headers) => {
     const token = String(headers.authorization || '').replace(/^Bearer\s+/i, '');
     if (!token) return null;
@@ -96,6 +96,43 @@ export function createPlatformControl({ pool, bootstrapSecret, ownerInviteMailer
       [hashToken(token), adminId, SESSION_TTL_MS],
     );
     return token;
+  };
+
+  const releaseStatus = async () => {
+    const status = releasePublisher?.status?.() || {
+      version: 'unknown',
+      baseVersion: 'unknown',
+      commit: null,
+      branch: null,
+      serviceName: null,
+      hosted: false,
+      deployHookConfigured: false,
+      deployHookError: null,
+      lastRequest: null,
+    };
+    let lastPublish = null;
+    try {
+      const result = await pool.query(
+        `SELECT p.action, p.created_at, p.details, a.email AS admin_email
+         FROM platform_activity p
+         LEFT JOIN platform_admins a ON a.id = p.admin_id
+         WHERE p.action IN ('release_publish_requested', 'release_publish_failed')
+         ORDER BY p.created_at DESC
+         LIMIT 1`,
+      );
+      const row = result.rows?.[0];
+      if (row) {
+        lastPublish = {
+          action: row.action,
+          createdAt: row.created_at,
+          adminEmail: row.admin_email || null,
+          deployId: row.details?.deployId || null,
+        };
+      }
+    } catch {
+      // Release details remain available even if activity history cannot be read.
+    }
+    return { ...status, lastPublish };
   };
 
   async function handle({ method, route, headers, body }) {
@@ -272,6 +309,45 @@ export function createPlatformControl({ pool, bootstrapSecret, ownerInviteMailer
         const token = String(headers.authorization || '').replace(/^Bearer\s+/i, '');
         await pool.query('DELETE FROM platform_admin_sessions WHERE token_hash = $1', [hashToken(token)]);
         return { status: 200, body: { ok: true } };
+      }
+
+      if (route === '/api/platform/release' && method === 'GET') {
+        return { status: 200, body: { release: await releaseStatus() } };
+      }
+
+      if (route === '/api/platform/release/publish' && method === 'POST') {
+        if (!releasePublisher?.publish) return apiError(503, 'Release publishing is not configured on this server.');
+        const result = await releasePublisher.publish();
+        const currentStatus = await releaseStatus();
+        if (!result.ok) {
+          await transaction((client) => audit(client, admin.id, 'release_publish_failed', null, {
+            version: currentStatus.version,
+            commit: currentStatus.commit,
+            error: String(result.error || 'Release publish failed.').slice(0, 300),
+          })).catch((error) => console.error('Release failure audit could not be saved:', error?.message || error));
+          return apiError(result.status === 503 ? 503 : 502, result.error || 'Could not request a deployment.');
+        }
+        const publishedAt = new Date().toISOString();
+        await transaction((client) => audit(client, admin.id, 'release_publish_requested', null, {
+          version: currentStatus.version,
+          commit: currentStatus.commit,
+          deployId: result.deployId || null,
+        })).catch((error) => console.error('Release publish audit could not be saved:', error?.message || error));
+        return {
+          status: 202,
+          body: {
+            release: {
+              ...currentStatus,
+              lastPublish: {
+                action: 'release_publish_requested',
+                createdAt: publishedAt,
+                adminEmail: admin.email,
+                deployId: result.deployId || null,
+              },
+            },
+            message: 'Release deployment requested. Render is rebuilding the latest version from the connected branch; users receive it as the new deployment goes live.',
+          },
+        };
       }
 
       if (route === '/api/platform/admins' && method === 'GET') {
