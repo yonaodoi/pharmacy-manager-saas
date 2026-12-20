@@ -24,6 +24,9 @@ const validSlug = (slug) => /^[a-z0-9](?:[a-z0-9-]{0,48}[a-z0-9])$/.test(slug);
 const CLIENT_ORDER_STATUSES = ['new', 'in_progress', 'completed', 'cancelled'];
 const CLIENT_ORDER_PRIORITIES = ['normal', 'high', 'urgent'];
 const CLIENT_ORDER_EVENTS = ['client_order_recorded', 'client_order_updated'];
+const URS_LINK_TTL_MS = 14 * 24 * 60 * 60 * 1000;
+const URS_LINK_EVENTS = ['urs_link_issued', 'urs_link_used'];
+const URS_TOKEN = /^[A-Za-z0-9_-]{43}$/;
 const orderText = (value, max) => String(value ?? '').trim().slice(0, max);
 const validPhone = (value) => /^[+0-9()\s.-]{7,30}$/.test(value);
 
@@ -193,6 +196,73 @@ export function createPlatformControl({ pool, bootstrapSecret, ownerInviteMailer
       .map((row) => row.details)
       .filter((order) => order && order.id)
       .sort((left, right) => String(right.updatedAt).localeCompare(String(left.updatedAt)));
+  };
+
+  // One-time URS form links are activity events too: only the SHA-256 hash of the
+  // link token is stored, and a used or expired link stops accepting submissions.
+  const readUrsLink = async (tokenHash) => {
+    const result = await pool.query(
+      `SELECT action, details
+       FROM platform_activity
+       WHERE action IN ($1, $2) AND details->>'tokenHash' = $3
+       ORDER BY created_at DESC, id DESC
+       LIMIT 1`,
+      [URS_LINK_EVENTS[0], URS_LINK_EVENTS[1], tokenHash],
+    );
+    return result.rows?.[0] || null;
+  };
+
+  const ursLinkState = async (token) => {
+    if (!URS_TOKEN.test(String(token || ''))) return { status: 404, error: 'This form link is not valid.' };
+    const row = await readUrsLink(hashToken(token));
+    if (!row) return { status: 404, error: 'This form link is not valid.' };
+    if (row.action === URS_LINK_EVENTS[1]) return { status: 410, error: 'This form was already submitted.' };
+    if (!row.details?.expiresAt || new Date(row.details.expiresAt).getTime() <= Date.now()) {
+      return { status: 410, error: 'This form link has expired. Ask Nayotec Solutions for a new link.' };
+    }
+    return { status: 200, row };
+  };
+
+  const handleUrs = async ({ method, route, body }) => {
+    if (!pool) return apiError(503, 'Client order intake is not configured.');
+    const match = /^\/api\/urs\/([A-Za-z0-9_-]{43})$/.exec(route);
+    if (!match) return apiError(404, 'Client order route not found.');
+    try {
+      const state = await ursLinkState(match[1]);
+      if (state.status !== 200) return apiError(state.status, state.error);
+      if (method === 'GET') return { status: 200, body: { ok: true, expiresAt: state.row.details.expiresAt } };
+      if (method !== 'POST') return apiError(405, 'Use GET or POST with this form link.');
+      const input = body && typeof body === 'object' && !Array.isArray(body) ? body : {};
+      // Hidden-field honeypot: bots get a normal-looking success without saving an order.
+      if (String(input.website || '').trim()) return { status: 201, body: { ok: true } };
+      const validated = validateClientOrder(input);
+      if (validated.error) return apiError(400, validated.error);
+      const timestamp = new Date().toISOString();
+      const order = {
+        ...validated.order,
+        id: crypto.randomUUID(),
+        status: 'new',
+        source: 'client',
+        createdAt: timestamp,
+        updatedAt: timestamp,
+        createdBy: null,
+        updatedBy: null,
+      };
+      await transaction(async (client) => {
+        await client.query(
+          `INSERT INTO platform_activity (admin_id, action, details) VALUES ($1, $2, $3::jsonb)`,
+          [null, CLIENT_ORDER_EVENTS[0], JSON.stringify(order)],
+        );
+        await client.query(
+          `INSERT INTO platform_activity (admin_id, action, details) VALUES ($1, $2, $3::jsonb)`,
+          [null, URS_LINK_EVENTS[1], JSON.stringify({ tokenHash: hashToken(match[1]), orderId: order.id, submittedAt: timestamp })],
+        );
+      });
+      return { status: 201, body: { ok: true } };
+    } catch (error) {
+      console.error('Client order submission failed:', error.message);
+      return apiError(500, 'The order could not be submitted. Please try again.');
+    }
   };
 
   const releaseStatus = async () => {
@@ -777,6 +847,18 @@ export function createPlatformControl({ pool, bootstrapSecret, ownerInviteMailer
         return { status: 200, body: { order } };
       }
 
+      if (route === '/api/platform/urs-links' && method === 'POST') {
+        const token = crypto.randomBytes(32).toString('base64url');
+        const expiresAt = new Date(Date.now() + URS_LINK_TTL_MS).toISOString();
+        await transaction(async (client) => {
+          await client.query(
+            `INSERT INTO platform_activity (admin_id, action, details) VALUES ($1, $2, $3::jsonb)`,
+            [admin.id, URS_LINK_EVENTS[0], JSON.stringify({ tokenHash: hashToken(token), expiresAt, createdBy: admin.email })],
+          );
+        });
+        return { status: 201, body: { token, path: `/urs/${token}`, expiresAt } };
+      }
+
       if (route === '/api/platform/tokens' && method === 'GET') {
         const result = await pool.query(
           `SELECT st.id, st.tenant_id, st.label, st.token_prefix, st.status, st.expires_at,
@@ -817,5 +899,5 @@ export function createPlatformControl({ pool, bootstrapSecret, ownerInviteMailer
     }
   }
 
-  return { handle };
+  return { handle, handleUrs };
 }

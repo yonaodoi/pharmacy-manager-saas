@@ -289,6 +289,8 @@ export function PlatformDashboard() {
   const [orderNotice, setOrderNotice] = useState<{ kind: 'success' | 'error'; message: string } | null>(null);
   const [savingOrder, setSavingOrder] = useState(false);
   const [updatingOrderId, setUpdatingOrderId] = useState<string | null>(null);
+  const [ursLink, setUrsLink] = useState<{ url: string; expiresAt: string } | null>(null);
+  const [creatingUrsLink, setCreatingUrsLink] = useState(false);
 
   const load = useCallback(async (sessionToken: string) => {
     const [tenantResult, summary, tokenResult, adminResult, releaseResult, orderResult] = await Promise.all([
@@ -683,11 +685,25 @@ export function PlatformDashboard() {
     }
   };
 
+  const createUrsLink = async () => {
+    if (creatingUrsLink) return;
+    setCreatingUrsLink(true); setOrderNotice(null);
+    try {
+      const result = await request<{ token: string; path: string; expiresAt: string }>('/api/platform/urs-links', token, {});
+      setUrsLink({ url: new URL(result.path, window.location.origin).toString(), expiresAt: result.expiresAt });
+      setOrderNotice({ kind: 'success', message: 'Client form link created. Copy it and send it to your client.' });
+    } catch (cause) {
+      setOrderNotice({ kind: 'error', message: cause instanceof Error ? cause.message : String(cause) });
+    } finally {
+      setCreatingUrsLink(false);
+    }
+  };
+
   const signOut = async () => {
     await request('/api/platform/logout', token, {}).catch(() => undefined);
     sessionStorage.removeItem(TOKEN_KEY); setToken(''); setOverview(null); setTenants([]); setTokens([]); setAdmins([]); setAdminOpen(false);
     setRelease(null); setReleaseNotice(null); setDeployHookInput(''); setHookNotice(null);
-    setClientOrders([]); setOrderNotice(null);
+    setClientOrders([]); setOrderNotice(null); setUrsLink(null);
   };
   const platformDashboardUrl = new URL('/platform', window.location.origin).toString();
   const ownerActivationUrl = new URL('/tenant', window.location.origin).toString();
@@ -1006,8 +1022,25 @@ export function PlatformDashboard() {
                 <p className="mt-1 max-w-2xl text-sm leading-6 text-slate-500">Record what a client needs from Nayotec Solutions, then follow each order from new to completed.</p>
               </div>
             </div>
-            <span className="rounded-full bg-slate-100 px-2.5 py-1 text-[11px] font-semibold text-slate-600 ring-1 ring-inset ring-slate-200">{clientOrders.length} order{clientOrders.length === 1 ? '' : 's'}</span>
+            <div className="flex flex-wrap items-center gap-2">
+              <span className="rounded-full bg-slate-100 px-2.5 py-1 text-[11px] font-semibold text-slate-600 ring-1 ring-inset ring-slate-200">{clientOrders.length} order{clientOrders.length === 1 ? '' : 's'}</span>
+              <button type="button" className={secondaryButtonClass} onClick={() => void createUrsLink()} disabled={creatingUrsLink}>
+                {creatingUrsLink ? <Loader2 size={14} className="animate-spin" /> : <Link2 size={14} />}{creatingUrsLink ? 'Creating…' : 'Client form link'}
+              </button>
+            </div>
           </div>
+          {ursLink && (
+            <div className="border-b border-slate-100 bg-teal-50/60 px-5 py-3 sm:px-6">
+              <div className="flex flex-wrap items-start justify-between gap-2">
+                <div className="min-w-0">
+                  <div className="text-xs font-semibold text-teal-950">Client URS form link (works once)</div>
+                  <a className="block break-all text-xs font-medium text-teal-800 underline underline-offset-2" href={ursLink.url} target="_blank" rel="noreferrer">{ursLink.url}</a>
+                  <div className="mt-0.5 text-[11px] text-teal-700">Expires {new Date(ursLink.expiresAt).toLocaleString()}. Copy it now; it cannot be shown again after you leave this page.</div>
+                </div>
+                <button type="button" className={secondaryButtonClass} onClick={() => void copyValue(ursLink.url, 'urs-link', 'Client form link copied to clipboard.')}>{copiedKey === 'urs-link' ? <Check size={14} className="text-teal-600" /> : <Copy size={14} />}{copiedKey === 'urs-link' ? 'Copied' : 'Copy link'}</button>
+              </div>
+            </div>
+          )}
           <div className="grid gap-5 p-5 sm:p-6 lg:grid-cols-[minmax(0,0.95fr)_minmax(0,1.05fr)]">
             <form onSubmit={recordClientOrder} className="rounded-2xl border border-slate-200 p-4 sm:p-5">
               <h3 className="flex items-center gap-2 text-sm font-semibold text-slate-900"><Plus size={16} className="text-teal-700" />New client order</h3>

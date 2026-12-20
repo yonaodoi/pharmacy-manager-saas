@@ -25,6 +25,7 @@ import { prepareAlertSounds } from '@/lib/sound';
 import type { StocktakePOSAdjustment } from '@/lib/types';
 import { PlatformDashboard } from '@/components/PlatformDashboard';
 import { TenantLogin } from '@/components/TenantLogin';
+import { UrsForm } from '@/components/UrsForm';
 
 class PageErrorBoundary extends Component<{ page: Page; onReset: () => void; children: ReactNode }, { hasError: boolean; message: string }> {
   state = { hasError: false, message: '' };
@@ -113,6 +114,7 @@ function MainApp() {
 }
 
 export default function App() {
+  if (window.location.pathname === '/urs' || window.location.pathname.startsWith('/urs/')) return <UrsForm />;
   if (window.location.pathname === '/platform' || window.location.pathname.startsWith('/platform/')) return <PlatformDashboard />;
   if (window.location.pathname === '/tenant' || window.location.pathname.startsWith('/tenant/')) return <TenantLogin />;
   return <PharmacyApp />;

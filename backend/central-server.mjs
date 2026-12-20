@@ -3643,6 +3643,12 @@ const server = http.createServer(async (req, res) => {
   // may have run while waiting). Everything after it is synchronous.
   const readBody = async (...a) => { const b = await readRequestBody(...a); S = active; return b; };
   try {
+    // Public, tokenized URS intake form used by clients; no staff or owner sign-in.
+    if (route.startsWith('/api/urs/')) {
+      const body = req.method === 'GET' ? {} : await readRequestBody(req, 1);
+      const result = await platformControl.handleUrs({ method: req.method, route, body });
+      return json(req, res, result.status, result.body);
+    }
     // Tenant business routes are always isolated by the signed-in owner's membership, so they
     // stay available even when the deployment is not in the global fail-closed SaaS mode.
     if (route.startsWith('/api/tenant-business/')) {

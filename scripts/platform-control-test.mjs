@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict';
+import crypto from 'node:crypto';
 import { readFile } from 'node:fs/promises';
 import { createPlatformControl, createTenantScope, withTenantTransaction } from '../backend/platform-control.mjs';
 import { ensurePlatformAdminPasswordResetSchema } from '../backend/platform-admin-password-reset-migration.mjs';
@@ -741,12 +742,17 @@ assert.equal(overviewActivityQuery.includes('details'), false, 'the dashboard ac
 
 const clientOrderEvents = [];
 const clientOrderPool = {
-  query: async (sql) => {
+  query: async (sql, params = []) => {
     if (sql.includes('FROM platform_admin_sessions')) return { rows: [{ id: 'admin-1', email: 'admin@example.com' }] };
     if (sql.includes('DISTINCT ON (details')) {
       const latest = new Map();
-      for (const event of clientOrderEvents) latest.set(event.details.id, event);
+      for (const event of clientOrderEvents) if (event.details?.id) latest.set(event.details.id, event);
       return { rows: [...latest.values()].map((event) => ({ details: event.details })) };
+    }
+    if (sql.includes("details->>'tokenHash'")) {
+      const [issued, used, tokenHash] = params;
+      const matches = clientOrderEvents.filter((event) => [issued, used].includes(event.action) && event.details.tokenHash === tokenHash);
+      return { rows: matches.length ? [matches[matches.length - 1]] : [] };
     }
     throw new Error(`Unexpected client-order pool query: ${sql}`);
   },
@@ -754,7 +760,7 @@ const clientOrderPool = {
     query: async (sql, params = []) => {
       if (['BEGIN', 'COMMIT', 'ROLLBACK'].includes(sql)) return { rows: [] };
       if (sql.includes('INSERT INTO platform_activity')) {
-        clientOrderEvents.push({ details: JSON.parse(params[2]) });
+        clientOrderEvents.push({ action: params[1], details: JSON.parse(params[2]) });
         return { rows: [], rowCount: 1 };
       }
       throw new Error(`Unexpected client-order transaction query: ${sql}`);
@@ -804,6 +810,43 @@ const missingOrder = await platformWithOrders.handle({
 });
 assert.equal(missingOrder.status, 404);
 assert.equal(clientOrderEvents.length, 2, 'invalid updates do not add events');
+
+const issuedLink = await platformWithOrders.handle({ method: 'POST', route: '/api/platform/urs-links', headers: orderHeaders, body: {} });
+assert.equal(issuedLink.status, 201);
+assert.match(issuedLink.body.token, /^[A-Za-z0-9_-]{43}$/);
+assert.equal(issuedLink.body.path, `/urs/${issuedLink.body.token}`);
+const issuedEvent = clientOrderEvents.find((event) => event.action === 'urs_link_issued');
+assert.ok(issuedEvent, 'the link is stored as an activity event');
+assert.notEqual(issuedEvent.details.tokenHash, issuedLink.body.token, 'only the link token hash is stored');
+assert.equal(JSON.stringify(issuedLink.body).includes(issuedEvent.details.tokenHash), false, 'the stored hash is not returned');
+const publicLink = await platformWithOrders.handleUrs({ method: 'GET', route: `/api/urs/${issuedLink.body.token}`, body: {} });
+assert.equal(publicLink.status, 200);
+assert.equal(publicLink.body.expiresAt, issuedLink.body.expiresAt);
+const invalidLink = await platformWithOrders.handleUrs({ method: 'GET', route: `/api/urs/${'a'.repeat(43)}`, body: {} });
+assert.equal(invalidLink.status, 404);
+const eventsBeforeSubmit = clientOrderEvents.length;
+const submittedUrs = await platformWithOrders.handleUrs({
+  method: 'POST', route: `/api/urs/${issuedLink.body.token}`,
+  body: { clientName: 'John Okello', organization: 'City Pharmacy', email: 'john@example.com', service: 'POS training', quantity: 1, priority: 'high', notes: 'Please call first.' },
+});
+assert.equal(submittedUrs.status, 201);
+assert.equal(clientOrderEvents.length, eventsBeforeSubmit + 2, 'a submission stores the order and closes the link');
+const ordersAfterSubmit = await platformWithOrders.handle({ method: 'GET', route: '/api/platform/client-orders', headers: orderHeaders, body: {} });
+assert.equal(ordersAfterSubmit.body.orders.some((order) => order.clientName === 'John Okello' && order.source === 'client'), true);
+const reusedLink = await platformWithOrders.handleUrs({ method: 'GET', route: `/api/urs/${issuedLink.body.token}`, body: {} });
+assert.equal(reusedLink.status, 410, 'a submitted link cannot be used again');
+const secondLink = await platformWithOrders.handle({ method: 'POST', route: '/api/platform/urs-links', headers: orderHeaders, body: {} });
+const invalidUrsOrder = await platformWithOrders.handleUrs({ method: 'POST', route: `/api/urs/${secondLink.body.token}`, body: { clientName: 'A' } });
+assert.equal(invalidUrsOrder.status, 400, 'invalid client submissions are rejected');
+const honeypotLink = await platformWithOrders.handle({ method: 'POST', route: '/api/platform/urs-links', headers: orderHeaders, body: {} });
+const eventsBeforeHoneypot = clientOrderEvents.length;
+const honeypotResult = await platformWithOrders.handleUrs({ method: 'POST', route: `/api/urs/${honeypotLink.body.token}`, body: { clientName: 'Bot', service: 'Spam', website: 'https://spam.example' } });
+assert.equal(honeypotResult.status, 201);
+assert.equal(clientOrderEvents.length, eventsBeforeHoneypot, 'honeypot submissions save nothing');
+const expiredToken = 'b'.repeat(43);
+clientOrderEvents.push({ action: 'urs_link_issued', details: { tokenHash: crypto.createHash('sha256').update(expiredToken).digest('hex'), expiresAt: '2020-01-01T00:00:00.000Z' } });
+const expiredLink = await platformWithOrders.handleUrs({ method: 'GET', route: `/api/urs/${expiredToken}`, body: {} });
+assert.equal(expiredLink.status, 410, 'expired links are refused');
 
 const migration = await readFile(new URL('../migrations/001_platform_control.sql', import.meta.url), 'utf8');
 assert.match(migration, /ENABLE ROW LEVEL SECURITY/);
