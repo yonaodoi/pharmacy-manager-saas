@@ -677,7 +677,7 @@ export function createPlatformControl({ pool, bootstrapSecret, ownerInviteMailer
                       count(*) FILTER (WHERE status = 'active')::int AS active
                       FROM tenant_memberships WHERE role = 'owner'`),
         ]);
-        return { status: 200, body: { tenants: tenants.rows[0], owners: owners.rows[0], activity: activity.rows, usage: { tracked: false } } };
+        return { status: 200, body: { tenants: tenants.rows[0], owners: owners.rows[0], activity: activity.rows, usage: { tracked: false }, emailNotifications: Boolean(ownerInviteMailer?.sendOrderNotification) } };
       }
 
       if (route === '/api/platform/tenants' && method === 'GET') {

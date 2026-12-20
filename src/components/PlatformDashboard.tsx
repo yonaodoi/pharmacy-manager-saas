@@ -26,6 +26,7 @@ type Overview = {
   owners: { invited: number; active: number };
   activity: Array<{ id: number; action: string; tenant_id: string | null; created_at: string }>;
   usage: { tracked: boolean };
+  emailNotifications?: boolean;
 };
 type PlatformToken = {
   id: string;
@@ -320,6 +321,7 @@ export function PlatformDashboard() {
   const [sendingUrsLink, setSendingUrsLink] = useState(false);
   const [ursNotice, setUrsNotice] = useState<{ kind: 'success' | 'error'; message: string } | null>(null);
   const [ordersOpen, toggleOrders] = useSectionOpen('client-orders');
+  const [tenantsOpen, toggleTenants] = useSectionOpen('pharmacy-tenants');
   const [publishingOpen, togglePublishing] = useSectionOpen('update-publishing', false);
   const [tokensOpen, toggleTokens] = useSectionOpen('subscription-tokens', false);
   const [adminsOpen, toggleAdmins] = useSectionOpen('platform-admins', false);
@@ -893,8 +895,12 @@ export function PlatformDashboard() {
               <div className="flex items-center gap-2"><span className="flex h-8 w-8 items-center justify-center rounded-lg bg-teal-50 text-teal-700"><Layers size={16} /></span><h2 className="text-xl font-bold tracking-tight text-slate-950">Pharmacy tenants</h2></div>
               <p className="mt-1.5 max-w-2xl text-sm text-slate-500">Register a pharmacy, review its package coverage, invite or reinvite the owner, and manage subscription tokens from one tenant card.</p>
             </div>
-            <button className={buttonClass} onClick={openTenantForm}><Plus size={16} />Register tenant</button>
+            <div className="flex items-center gap-2">
+              <button className={buttonClass} onClick={openTenantForm}><Plus size={16} />Register tenant</button>
+              <SectionToggle open={tenantsOpen} onToggle={toggleTenants} label="pharmacy tenants" />
+            </div>
           </div>
+          <SectionBody open={tenantsOpen}>
 
           <div className="mb-6 rounded-2xl border border-slate-200 bg-slate-50/70 p-4 sm:p-5">
             <div className="mb-4 flex flex-wrap items-baseline justify-between gap-2">
@@ -1084,6 +1090,7 @@ export function PlatformDashboard() {
             <option value="expired" />
             <option value="cancelled" />
           </datalist>
+          </SectionBody>
         </section>
 
         <section className="mb-8 overflow-hidden rounded-2xl border border-slate-200/80 bg-white shadow-sm">
@@ -1125,6 +1132,9 @@ export function PlatformDashboard() {
                 {sendingUrsLink ? <Loader2 size={14} className="animate-spin" /> : <Mail size={14} />}{sendingUrsLink ? 'Sending…' : 'Email form link'}
               </button>
             </form>
+            {overview && overview.emailNotifications === false && (
+              <p className="mt-2 rounded-lg border border-amber-200 bg-amber-50 px-3 py-2 text-xs text-amber-900">Email is not configured on the server, so form links and new-order alerts cannot be sent. Set BREVO_API_KEY and BREVO_FROM (or the Resend settings) on Render.</p>
+            )}
             {ursNotice && <div role={ursNotice.kind === 'error' ? 'alert' : 'status'} className={`mt-2 rounded-lg border px-3 py-2 text-xs ${ursNotice.kind === 'error' ? 'border-red-200 bg-red-50 text-red-700' : 'border-teal-200 bg-teal-50 text-teal-900'}`}>{ursNotice.message}</div>}
           </div>
           {ursLink && (
