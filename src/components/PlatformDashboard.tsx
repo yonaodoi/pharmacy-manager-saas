@@ -1,6 +1,6 @@
 import { FormEvent, ReactNode, useCallback, useEffect, useState } from 'react';
 import {
-  Activity, Ban, Building2, CalendarDays, Check, CheckCheck, CheckCircle2, CircleAlert, ClipboardList, Copy, GitBranch, KeyRound, Layers, Loader2,
+  Activity, Ban, Building2, CalendarDays, Check, CheckCheck, CheckCircle2, ChevronDown, ChevronUp, CircleAlert, ClipboardList, Copy, GitBranch, KeyRound, Layers, Loader2,
   LogOut, Link2, Mail, Phone, Plus, PlayCircle, RefreshCw, Rocket, ShieldCheck, Sparkles, UserRound, Users, XCircle,
 } from 'lucide-react';
 import { URS_PRIORITIES, ursNeededByDate } from '@/lib/urs';
@@ -210,6 +210,29 @@ const ModalShell = ({ children, maxWidth = 'max-w-md' }: { children: ReactNode; 
   </div>
 );
 
+const SECTION_KEY_PREFIX = 'pm-platform-section-';
+/** Remembers whether a dashboard section is folded open in this browser. */
+function useSectionOpen(id: string, defaultOpen = true) {
+  const [open, setOpen] = useState(() => {
+    try {
+      const saved = localStorage.getItem(SECTION_KEY_PREFIX + id);
+      return saved === null ? defaultOpen : saved === '1';
+    } catch { return defaultOpen; }
+  });
+  const toggle = () => setOpen((value) => {
+    const next = !value;
+    try { localStorage.setItem(SECTION_KEY_PREFIX + id, next ? '1' : '0'); } catch { /* storage blocked */ }
+    return next;
+  });
+  return [open, toggle] as const;
+}
+const SectionBody = ({ open, children }: { open: boolean; children: ReactNode }) => (open ? <>{children}</> : null);
+const SectionToggle = ({ open, onToggle, label }: { open: boolean; onToggle: () => void; label: string }) => (
+  <button type="button" onClick={onToggle} aria-expanded={open} className="inline-flex shrink-0 items-center gap-1.5 rounded-lg border border-slate-300 bg-white px-2.5 py-1.5 text-xs font-semibold text-slate-600 shadow-sm transition hover:border-slate-400 hover:bg-slate-50">
+    {open ? <ChevronUp size={14} /> : <ChevronDown size={14} />}{open ? 'Hide' : 'Show'}<span className="sr-only"> {label}</span>
+  </button>
+);
+
 const ModalFeedback = ({ feedback }: { feedback: InviteFeedback | null }) => {
   if (!feedback) return null;
   return feedback.kind === 'success' ? (
@@ -296,6 +319,13 @@ export function PlatformDashboard() {
   const [creatingUrsLink, setCreatingUrsLink] = useState(false);
   const [sendingUrsLink, setSendingUrsLink] = useState(false);
   const [ursNotice, setUrsNotice] = useState<{ kind: 'success' | 'error'; message: string } | null>(null);
+  const [ordersOpen, toggleOrders] = useSectionOpen('client-orders');
+  const [publishingOpen, togglePublishing] = useSectionOpen('update-publishing', false);
+  const [tokensOpen, toggleTokens] = useSectionOpen('subscription-tokens', false);
+  const [adminsOpen, toggleAdmins] = useSectionOpen('platform-admins', false);
+  const [linksOpen, toggleLinks] = useSectionOpen('account-links', false);
+  const [activityOpen, toggleActivity] = useSectionOpen('control-activity', false);
+  const [usageOpen, toggleUsage] = useSectionOpen('service-health', false);
 
   const load = useCallback(async (sessionToken: string) => {
     const [tenantResult, summary, tokenResult, adminResult, releaseResult, orderResult] = await Promise.all([
@@ -1070,8 +1100,10 @@ export function PlatformDashboard() {
               <button type="button" className={secondaryButtonClass} onClick={() => void createUrsLink()} disabled={creatingUrsLink}>
                 {creatingUrsLink ? <Loader2 size={14} className="animate-spin" /> : <Link2 size={14} />}{creatingUrsLink ? 'Creating…' : 'Client form link'}
               </button>
+              <SectionToggle open={ordersOpen} onToggle={toggleOrders} label="client orders" />
             </div>
           </div>
+          <SectionBody open={ordersOpen}>
           <div className="border-b border-slate-100 px-5 py-3 sm:px-6">
             <form onSubmit={emailUrsLink} className="flex flex-wrap items-end gap-2">
               <div className="min-w-[180px] flex-1">
@@ -1182,6 +1214,7 @@ export function PlatformDashboard() {
               </div>
             </div>
           </div>
+          </SectionBody>
         </section>
 
         <section className="mb-8 overflow-hidden rounded-2xl border border-slate-200/80 bg-white shadow-sm">
@@ -1193,8 +1226,12 @@ export function PlatformDashboard() {
                 <p className="mt-1 max-w-2xl text-sm leading-6 text-slate-500">Send the latest hosted version to every Pharmacy Manager user. Hosted users are updated by deploying the code on GitHub <code>main</code>; there is no separate zip upload for the hosted platform.</p>
               </div>
             </div>
-            <span className={`rounded-full px-2.5 py-1 text-[11px] font-semibold ring-1 ring-inset ${release?.deployHookConfigured ? 'bg-emerald-50 text-emerald-700 ring-emerald-200' : 'bg-amber-50 text-amber-800 ring-amber-200'}`}>{release?.deployHookConfigured ? 'Publish button connected' : 'Deploy hook not connected'}</span>
+            <div className="flex flex-wrap items-center gap-2">
+              <span className={`rounded-full px-2.5 py-1 text-[11px] font-semibold ring-1 ring-inset ${release?.deployHookConfigured ? 'bg-emerald-50 text-emerald-700 ring-emerald-200' : 'bg-amber-50 text-amber-800 ring-amber-200'}`}>{release?.deployHookConfigured ? 'Publish button connected' : 'Deploy hook not connected'}</span>
+              <SectionToggle open={publishingOpen} onToggle={togglePublishing} label="update publishing" />
+            </div>
           </div>
+          <SectionBody open={publishingOpen}>
           <div className="grid gap-5 p-5 sm:p-6 lg:grid-cols-[minmax(0,1.05fr)_minmax(0,0.95fr)]">
             <div className="space-y-4">
               <div className="grid gap-3 sm:grid-cols-2">
@@ -1277,12 +1314,15 @@ export function PlatformDashboard() {
               <p className="mt-4 border-t border-slate-200 pt-3 text-xs leading-5 text-slate-500"><strong className="font-semibold text-slate-700">Local pharmacy computers:</strong> the update .zip installer in Admin Controls, Updates remains separate and installs only on that main computer; hosted users do not download that zip.</p>
             </div>
           </div>
+          </SectionBody>
         </section>
 
         <section className="mb-8 rounded-2xl border border-slate-200/80 bg-white p-5 shadow-sm sm:p-6">
           <div className="mb-4 flex flex-wrap items-start justify-between gap-3">
             <div><h2 className="text-lg font-bold tracking-tight text-slate-950">Subscription tokens</h2><p className="mt-0.5 max-w-2xl text-sm text-slate-500">Issue and revoke per-pharmacy access tokens. Only a token hash is stored; the full token is shown once after creation.</p></div>
+            <SectionToggle open={tokensOpen} onToggle={toggleTokens} label="subscription tokens" />
           </div>
+          <SectionBody open={tokensOpen}>
           {issuedToken && <div role="status" className="mb-4 rounded-xl border border-teal-200 bg-teal-50 p-3.5 text-sm text-teal-950"><div className="flex flex-wrap items-center justify-between gap-2"><span className="flex items-center gap-2"><CheckCircle2 size={16} className="text-teal-700" /><strong>{issuedToken.label} — {issuedToken.tenantName}</strong></span><div className="flex items-center gap-2"><button type="button" className="rounded-md border border-teal-300 bg-white px-2.5 py-1 text-xs font-semibold" onClick={() => void copyValue(issuedToken.token, 'issued-token', 'Subscription token copied to clipboard.')}>{copiedKey === 'issued-token' ? 'Copied' : 'Copy token'}</button><button type="button" className="text-xs font-medium underline underline-offset-2" onClick={() => setIssuedToken(null)}>Dismiss</button></div></div><p className="mt-2 text-xs text-teal-800">Copy this token now — it will not be shown again.</p><code className="mt-2 block break-all rounded-lg bg-white px-2.5 py-2 font-mono text-xs ring-1 ring-teal-200">{issuedToken.token}</code></div>}
           <div className="overflow-x-auto rounded-xl border border-slate-200">
             <table className="w-full min-w-[900px] text-left text-sm">
@@ -1293,14 +1333,19 @@ export function PlatformDashboard() {
               </tbody>
             </table>
           </div>
+          </SectionBody>
         </section>
 
         <div className="mb-8 grid gap-6 lg:grid-cols-2">
           <section className="rounded-2xl border border-slate-200/80 bg-white p-5 shadow-sm sm:p-6">
             <div className="mb-4 flex flex-wrap items-start justify-between gap-3">
               <div><h2 className="text-lg font-bold tracking-tight text-slate-950">Platform administrators</h2><p className="mt-0.5 text-sm text-slate-500">Accounts that can sign in here to manage pharmacies and platform admins.</p></div>
-              <button className={buttonClass} onClick={() => { setAdminError(''); setError(''); setNotice(''); setAdminOpen(true); }}><Plus size={16} />Create admin</button>
+              <div className="flex items-center gap-2">
+                <button className={buttonClass} onClick={() => { setAdminError(''); setError(''); setNotice(''); setAdminOpen(true); }}><Plus size={16} />Create admin</button>
+                <SectionToggle open={adminsOpen} onToggle={toggleAdmins} label="platform administrators" />
+              </div>
             </div>
+            <SectionBody open={adminsOpen}>
             <div className="overflow-x-auto rounded-xl border border-slate-200">
               <table className="w-full min-w-[520px] text-left text-sm">
                 <thead className="border-b border-slate-200 bg-slate-50 text-xs uppercase tracking-wide text-slate-500"><tr><th className="px-4 py-3">Administrator</th><th className="px-4 py-3">Role</th><th className="px-4 py-3">Status</th><th className="px-4 py-3">Created</th></tr></thead>
@@ -1310,10 +1355,15 @@ export function PlatformDashboard() {
                 </tbody>
               </table>
             </div>
+            </SectionBody>
           </section>
 
           <section className="rounded-2xl border border-slate-200/80 bg-white p-5 shadow-sm sm:p-6">
-            <div className="mb-4"><h2 className="text-lg font-bold tracking-tight text-slate-950">Account links</h2><p className="mt-0.5 text-sm text-slate-500">Keep administrator access and pharmacy-owner activation links together.</p></div>
+            <div className="mb-4 flex flex-wrap items-start justify-between gap-3">
+              <div><h2 className="text-lg font-bold tracking-tight text-slate-950">Account links</h2><p className="mt-0.5 text-sm text-slate-500">Keep administrator access and pharmacy-owner activation links together.</p></div>
+              <SectionToggle open={linksOpen} onToggle={toggleLinks} label="account links" />
+            </div>
+            <SectionBody open={linksOpen}>
             <div className="grid gap-3">
               <article className="rounded-xl border border-slate-200 bg-slate-50/60 p-4">
                 <div className="flex flex-wrap items-start justify-between gap-2">
@@ -1331,21 +1381,32 @@ export function PlatformDashboard() {
               </article>
             </div>
             <p className="mt-3 rounded-xl bg-slate-50 p-3 text-xs leading-5 text-slate-600"><strong>Workflow:</strong> Register the pharmacy, review its package coverage, then use <strong>Email owner invite</strong> or <strong>Reinvite owner</strong>. The owner receives their pharmacy ID and a one-time activation link by email.</p>
+            </SectionBody>
           </section>
         </div>
 
         <div className="grid gap-6 lg:grid-cols-2">
           <section className="rounded-2xl border border-slate-200/80 bg-white p-5 shadow-sm sm:p-6">
-            <div className="mb-3 flex items-center gap-2"><Activity size={18} className="text-teal-700" /><h2 className="font-bold tracking-tight text-slate-950">Recent control activity</h2></div>
+            <div className="mb-3 flex items-center justify-between gap-2">
+              <div className="flex items-center gap-2"><Activity size={18} className="text-teal-700" /><h2 className="font-bold tracking-tight text-slate-950">Recent control activity</h2></div>
+              <SectionToggle open={activityOpen} onToggle={toggleActivity} label="recent control activity" />
+            </div>
+            <SectionBody open={activityOpen}>
             {overview?.activity.length ? <ul className="divide-y divide-slate-100">{overview.activity.map((item) => <li key={item.id} className="flex justify-between gap-4 py-3 text-sm"><span className="text-slate-700">{label(item.action)}</span><time className="shrink-0 text-xs text-slate-500">{new Date(item.created_at).toLocaleString()}</time></li>)}</ul> : <p className="text-sm text-slate-500">No platform activity recorded yet.</p>}
+            </SectionBody>
           </section>
           <section className="rounded-2xl border border-slate-200/80 bg-white p-5 shadow-sm sm:p-6">
-            <h2 className="font-bold tracking-tight text-slate-950">Usage and service health</h2>
+            <div className="flex items-center justify-between gap-2">
+              <h2 className="font-bold tracking-tight text-slate-950">Usage and service health</h2>
+              <SectionToggle open={usageOpen} onToggle={toggleUsage} label="usage and service health" />
+            </div>
+            <SectionBody open={usageOpen}>
             <div className="mt-3 space-y-3 text-sm">
               <p className="rounded-xl border border-amber-200 bg-amber-50 p-3 text-amber-900">Tenant business usage is not tracked yet. Usage counts will be meaningful only after pharmacy workflows are migrated to tenant-scoped PostgreSQL.</p>
               <p className="text-slate-600">Control-plane database: <strong className={overview ? 'text-emerald-700' : 'text-slate-500'}>{overview ? 'Connected' : 'Checking…'}</strong></p>
               <p className="text-xs leading-5 text-slate-500">Plan and subscription values are descriptive metadata; no payment processor is connected and package limits are not enforced.</p>
             </div>
+            </SectionBody>
           </section>
         </div>
       </div>
