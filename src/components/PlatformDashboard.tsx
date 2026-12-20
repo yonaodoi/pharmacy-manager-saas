@@ -195,6 +195,7 @@ const tenantSlugFromName = (name: string) => name
   .slice(0, 50)
   .replace(/-+$/g, '');
 const formatDate = (value?: string | null) => value ? new Date(value).toLocaleDateString() : '—';
+const formatDay = (value?: string | null) => value ? new Date(`${value}T00:00:00`).toLocaleDateString() : '—';
 const fieldClass = 'w-full rounded-lg border border-slate-300 bg-white px-3 py-2 text-sm text-slate-900 outline-none transition focus:border-teal-600 focus:ring-2 focus:ring-teal-100 disabled:bg-slate-50 disabled:text-slate-500';
 const buttonClass = 'inline-flex items-center justify-center gap-2 rounded-lg bg-teal-700 px-4 py-2 text-sm font-semibold text-white shadow-sm transition hover:bg-teal-800 disabled:cursor-not-allowed disabled:opacity-50';
 const secondaryButtonClass = 'inline-flex items-center justify-center gap-1.5 rounded-lg border border-slate-300 bg-white px-3 py-2 text-xs font-semibold text-slate-700 shadow-sm transition hover:border-slate-400 hover:bg-slate-50 disabled:cursor-not-allowed disabled:opacity-50';
@@ -1047,7 +1048,7 @@ export function PlatformDashboard() {
                     <div className="mt-2 flex flex-wrap gap-x-4 gap-y-1 text-xs text-slate-500">
                       {order.email && <a href={`mailto:${order.email}`} className="flex items-center gap-1 hover:text-teal-700"><Mail size={12} />{order.email}</a>}
                       {order.phone && <a href={`tel:${order.phone}`} className="flex items-center gap-1 hover:text-teal-700"><Phone size={12} />{order.phone}</a>}
-                      {order.neededBy && <span className="flex items-center gap-1"><CalendarDays size={12} />Needed by {formatDate(order.neededBy)}</span>}
+                      {order.neededBy && <span className="flex items-center gap-1"><CalendarDays size={12} />Needed by {formatDay(order.neededBy)}</span>}
                     </div>
                     {order.notes && <p className="mt-2 rounded-lg bg-slate-50 p-2.5 text-xs leading-5 text-slate-600">{order.notes}</p>}
                     <div className="mt-3 flex flex-wrap items-center justify-between gap-2 border-t border-slate-100 pt-3">
