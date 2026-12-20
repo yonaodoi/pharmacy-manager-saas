@@ -877,6 +877,27 @@ const invalidEmailLink = await platformWithOrders.handle({
   body: { email: 'not-an-email' },
 });
 assert.equal(invalidEmailLink.status, 400, 'invalid client emails are rejected');
+const fixedLink = await platformWithOrders.handle({
+  method: 'POST', route: '/api/platform/urs-links', headers: orderHeaders,
+  body: { priority: 'urgent' },
+});
+assert.equal(fixedLink.status, 201);
+assert.equal(fixedLink.body.fixedPriority, 'urgent');
+const invalidPriorityLink = await platformWithOrders.handle({
+  method: 'POST', route: '/api/platform/urs-links', headers: orderHeaders,
+  body: { priority: 'deleted' },
+});
+assert.equal(invalidPriorityLink.status, 400, 'invalid fixed priorities are rejected');
+const fixedLinkInfo = await platformWithOrders.handleUrs({ method: 'GET', route: `/api/urs/${fixedLink.body.token}`, body: {} });
+assert.equal(fixedLinkInfo.body.fixedPriority, 'urgent', 'the client form sees the fixed priority');
+const fixedSubmission = await platformWithOrders.handleUrs({
+  method: 'POST', route: `/api/urs/${fixedLink.body.token}`,
+  body: { clientName: 'Fixed Priority Client', service: 'Support', priority: 'normal', neededBy: '2027-03-01' },
+});
+assert.equal(fixedSubmission.status, 201);
+const fixedOrder = (await platformWithOrders.handle({ method: 'GET', route: '/api/platform/client-orders', headers: orderHeaders, body: {} }))
+  .body.orders.find((order) => order.clientName === 'Fixed Priority Client');
+assert.equal(fixedOrder.priority, 'urgent', 'the priority fixed by the admin wins over the client choice');
 const publicLink = await platformWithOrders.handleUrs({ method: 'GET', route: `/api/urs/${issuedLink.body.token}`, body: {} });
 assert.equal(publicLink.status, 200);
 assert.equal(publicLink.body.expiresAt, issuedLink.body.expiresAt);

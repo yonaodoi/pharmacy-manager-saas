@@ -243,7 +243,16 @@ export function createPlatformControl({ pool, bootstrapSecret, ownerInviteMailer
     try {
       const state = await ursLinkState(match[1]);
       if (state.status !== 200) return apiError(state.status, state.error);
-      if (method === 'GET') return { status: 200, body: { ok: true, expiresAt: state.row.details.expiresAt } };
+      if (method === 'GET') {
+        return {
+          status: 200,
+          body: {
+            ok: true,
+            expiresAt: state.row.details.expiresAt,
+            fixedPriority: CLIENT_ORDER_PRIORITIES.includes(state.row.details.fixedPriority) ? state.row.details.fixedPriority : null,
+          },
+        };
+      }
       if (method !== 'POST') return apiError(405, 'Use GET or POST with this form link.');
       const input = body && typeof body === 'object' && !Array.isArray(body) ? body : {};
       // Hidden-field honeypot: bots get a normal-looking success without saving an order.
@@ -251,8 +260,10 @@ export function createPlatformControl({ pool, bootstrapSecret, ownerInviteMailer
       const validated = validateClientOrder(input);
       if (validated.error) return apiError(400, validated.error);
       const timestamp = new Date().toISOString();
+      const fixedPriority = CLIENT_ORDER_PRIORITIES.includes(state.row.details.fixedPriority) ? state.row.details.fixedPriority : null;
       const order = {
         ...validated.order,
+        ...(fixedPriority ? { priority: fixedPriority } : {}),
         id: crypto.randomUUID(),
         status: 'new',
         source: 'client',
@@ -869,13 +880,18 @@ export function createPlatformControl({ pool, bootstrapSecret, ownerInviteMailer
         if (wantsEmail && !ownerInviteMailer?.sendUrsLink) {
           return apiError(503, ownerInviteMailer?.error || 'Email delivery is not configured.');
         }
+        const requestedPriority = String(body.priority || '').trim();
+        if (requestedPriority && !CLIENT_ORDER_PRIORITIES.includes(requestedPriority)) {
+          return apiError(400, 'Choose a valid priority.');
+        }
+        const fixedPriority = requestedPriority || null;
         const token = crypto.randomBytes(32).toString('base64url');
         const expiresAt = new Date(Date.now() + URS_LINK_TTL_MS).toISOString();
         const path = `/urs/${token}`;
         await transaction(async (client) => {
           await client.query(
             `INSERT INTO platform_activity (admin_id, action, details) VALUES ($1, $2, $3::jsonb)`,
-            [admin.id, URS_LINK_EVENTS[0], JSON.stringify({ tokenHash: hashToken(token), expiresAt, createdBy: admin.email })],
+            [admin.id, URS_LINK_EVENTS[0], JSON.stringify({ tokenHash: hashToken(token), expiresAt, createdBy: admin.email, ...(fixedPriority ? { fixedPriority } : {}) })],
           );
           if (!wantsEmail) return;
           try {
@@ -895,7 +911,7 @@ export function createPlatformControl({ pool, bootstrapSecret, ownerInviteMailer
             throw deliveryError;
           }
         });
-        return { status: 201, body: { token, path, expiresAt, emailedTo: wantsEmail ? email : null } };
+        return { status: 201, body: { token, path, expiresAt, emailedTo: wantsEmail ? email : null, fixedPriority } };
       }
 
       if (route === '/api/platform/tokens' && method === 'GET') {

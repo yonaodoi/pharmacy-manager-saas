@@ -292,7 +292,7 @@ export function PlatformDashboard() {
   const [updatingOrderId, setUpdatingOrderId] = useState<string | null>(null);
   const [orderPriority, setOrderPriority] = useState('normal');
   const [orderNeededBy, setOrderNeededBy] = useState(() => ursNeededByDate('normal'));
-  const [ursLink, setUrsLink] = useState<{ url: string; expiresAt: string; emailedTo?: string | null } | null>(null);
+  const [ursLink, setUrsLink] = useState<{ url: string; expiresAt: string; emailedTo?: string | null; fixedPriority?: string | null } | null>(null);
   const [creatingUrsLink, setCreatingUrsLink] = useState(false);
   const [sendingUrsLink, setSendingUrsLink] = useState(false);
   const [ursNotice, setUrsNotice] = useState<{ kind: 'success' | 'error'; message: string } | null>(null);
@@ -727,12 +727,12 @@ export function PlatformDashboard() {
     const data = new FormData(form);
     setSendingUrsLink(true); setUrsNotice(null);
     try {
-      const result = await request<{ token: string; path: string; expiresAt: string; emailedTo: string | null }>(
+      const result = await request<{ token: string; path: string; expiresAt: string; emailedTo: string | null; fixedPriority: string | null }>(
         '/api/platform/urs-links',
         token,
-        { email: data.get('clientEmail'), clientName: data.get('clientName') },
+        { email: data.get('clientEmail'), clientName: data.get('clientName'), priority: data.get('priority') || '' },
       );
-      setUrsLink({ url: new URL(result.path, window.location.origin).toString(), expiresAt: result.expiresAt, emailedTo: result.emailedTo });
+      setUrsLink({ url: new URL(result.path, window.location.origin).toString(), expiresAt: result.expiresAt, emailedTo: result.emailedTo, fixedPriority: result.fixedPriority });
       form.reset();
       setUrsNotice({ kind: 'success', message: result.emailedTo ? `URS form link emailed to ${result.emailedTo}.` : 'Client form link created.' });
     } catch (cause) {
@@ -1082,6 +1082,13 @@ export function PlatformDashboard() {
                 <label className="mb-1 block text-xs font-semibold text-slate-600" htmlFor="urs-email-name">Client name (optional)</label>
                 <input id="urs-email-name" name="clientName" maxLength={120} className={fieldClass} placeholder="Client name" />
               </div>
+              <div className="min-w-[170px]">
+                <label className="mb-1 block text-xs font-semibold text-slate-600" htmlFor="urs-email-priority">Fix priority level (optional)</label>
+                <select id="urs-email-priority" name="priority" defaultValue="" className={fieldClass}>
+                  <option value="">Client chooses</option>
+                  {URS_PRIORITIES.map((priority) => <option key={priority.value} value={priority.value}>{priority.label} — {priority.timeline.toLowerCase()}</option>)}
+                </select>
+              </div>
               <button type="submit" className={secondaryButtonClass} disabled={sendingUrsLink}>
                 {sendingUrsLink ? <Loader2 size={14} className="animate-spin" /> : <Mail size={14} />}{sendingUrsLink ? 'Sending…' : 'Email form link'}
               </button>
@@ -1094,7 +1101,7 @@ export function PlatformDashboard() {
                 <div className="min-w-0">
                   <div className="text-xs font-semibold text-teal-950">Client URS form link (works once)</div>
                   <a className="block break-all text-xs font-medium text-teal-800 underline underline-offset-2" href={ursLink.url} target="_blank" rel="noreferrer">{ursLink.url}</a>
-                  <div className="mt-0.5 text-[11px] text-teal-700">{ursLink.emailedTo ? `Emailed to ${ursLink.emailedTo}. ` : ''}Expires {new Date(ursLink.expiresAt).toLocaleString()}. Copy it now; it cannot be shown again after you leave this page.</div>
+                  <div className="mt-0.5 text-[11px] text-teal-700">{ursLink.emailedTo ? `Emailed to ${ursLink.emailedTo}. ` : ''}{ursLink.fixedPriority ? `Priority fixed to ${label(ursLink.fixedPriority)}. ` : ''}Expires {new Date(ursLink.expiresAt).toLocaleString()}. Copy it now; it cannot be shown again after you leave this page.</div>
                 </div>
                 <button type="button" className={secondaryButtonClass} onClick={() => void copyValue(ursLink.url, 'urs-link', 'Client form link copied to clipboard.')}>{copiedKey === 'urs-link' ? <Check size={14} className="text-teal-600" /> : <Copy size={14} />}{copiedKey === 'urs-link' ? 'Copied' : 'Copy link'}</button>
               </div>

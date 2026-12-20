@@ -20,6 +20,7 @@ export function UrsForm() {
   const [submitting, setSubmitting] = useState(false);
   const [priority, setPriority] = useState('normal');
   const [neededBy, setNeededBy] = useState(() => ursNeededByDate('normal'));
+  const [fixedPriority, setFixedPriority] = useState<string | null>(null);
 
   useEffect(() => {
     if (!token) {
@@ -27,8 +28,14 @@ export function UrsForm() {
       setError('Open the form link that Nayotec Solutions sent you.');
       return;
     }
-    tenantRequest<{ ok: boolean; expiresAt: string }>(`/api/urs/${token}`, '')
-      .then((result) => { setExpiresAt(result.expiresAt); setPhase('ready'); })
+    tenantRequest<{ ok: boolean; expiresAt: string; fixedPriority?: string | null }>(`/api/urs/${token}`, '')
+      .then((result) => {
+        setExpiresAt(result.expiresAt);
+        const fixed = result.fixedPriority && URS_PRIORITIES.some((option) => option.value === result.fixedPriority) ? result.fixedPriority : null;
+        setFixedPriority(fixed);
+        if (fixed) { setPriority(fixed); setNeededBy(ursNeededByDate(fixed)); }
+        setPhase('ready');
+      })
       .catch((cause) => { setPhase('invalid'); setError(cause instanceof Error ? cause.message : String(cause)); });
   }, [token]);
 
@@ -129,10 +136,21 @@ export function UrsForm() {
                 </div>
                 <div>
                   <label className="mb-1.5 block text-sm font-medium text-slate-700" htmlFor="urs-priority">Priority</label>
-                  <select id="urs-priority" name="priority" value={priority} onChange={(event) => { setPriority(event.target.value); setNeededBy(ursNeededByDate(event.target.value)); }} className={fieldClass}>
-                    {URS_PRIORITIES.map((option) => <option key={option.value} value={option.value}>{option.label} — {option.timeline.toLowerCase()}</option>)}
-                  </select>
-                  <p className="mt-1.5 text-xs text-slate-500">Choose Urgent only if you cannot keep working until this is solved.</p>
+                  {fixedPriority ? (
+                    <>
+                      <div id="urs-priority" className="rounded-xl border border-slate-200 bg-slate-100 px-3.5 py-2.5 text-sm text-slate-700">
+                        {URS_PRIORITIES.find((option) => option.value === fixedPriority)?.label} — {URS_PRIORITIES.find((option) => option.value === fixedPriority)?.timeline.toLowerCase()}
+                      </div>
+                      <p className="mt-1.5 text-xs text-slate-500">Set by Nayotec Solutions for your request.</p>
+                    </>
+                  ) : (
+                    <>
+                      <select id="urs-priority" name="priority" value={priority} onChange={(event) => { setPriority(event.target.value); setNeededBy(ursNeededByDate(event.target.value)); }} className={fieldClass}>
+                        {URS_PRIORITIES.map((option) => <option key={option.value} value={option.value}>{option.label} — {option.timeline.toLowerCase()}</option>)}
+                      </select>
+                      <p className="mt-1.5 text-xs text-slate-500">Choose Urgent only if you cannot keep working until this is solved.</p>
+                    </>
+                  )}
                 </div>
                 <div className="sm:col-span-2">
                   <label className="mb-1.5 block text-sm font-medium text-slate-700" htmlFor="urs-needed">Needed by *</label>
