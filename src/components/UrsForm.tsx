@@ -4,6 +4,7 @@ import {
   ShieldCheck, UserRound,
 } from 'lucide-react';
 import { tenantRequest } from '@/lib/tenant-api';
+import { URS_PRIORITIES } from '@/lib/urs';
 
 const TOKEN_PATTERN = /^\/urs\/([A-Za-z0-9_-]{43})\/?$/;
 const fieldClass = 'w-full rounded-xl border border-slate-300 bg-slate-50/70 px-3.5 py-2.5 text-sm text-slate-900 outline-none transition placeholder:text-slate-400 focus:border-brand-500 focus:bg-white focus:ring-4 focus:ring-brand-100/80';
@@ -126,7 +127,10 @@ export function UrsForm() {
                 </div>
                 <div>
                   <label className="mb-1.5 block text-sm font-medium text-slate-700" htmlFor="urs-priority">Priority</label>
-                  <select id="urs-priority" name="priority" defaultValue="normal" className={fieldClass}><option value="normal">Normal</option><option value="high">High</option><option value="urgent">Urgent</option></select>
+                  <select id="urs-priority" name="priority" defaultValue="normal" className={fieldClass}>
+                    {URS_PRIORITIES.map((priority) => <option key={priority.value} value={priority.value}>{priority.label} — {priority.timeline.toLowerCase()}</option>)}
+                  </select>
+                  <p className="mt-1.5 text-xs text-slate-500">Choose Urgent only if you cannot keep working until this is solved.</p>
                 </div>
                 <div className="sm:col-span-2">
                   <label className="mb-1.5 block text-sm font-medium text-slate-700" htmlFor="urs-needed">Needed by *</label>

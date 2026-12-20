@@ -6,6 +6,13 @@ const VENDOR_SIGNATURE = {
   email: 'nayotecsolutions@gmail.com',
   phones: ['+256 778 453 970', '+256 757 138 745'],
 };
+const PRIORITY_MEANINGS = { normal: 'reply within 2 weeks', high: 'reply within 7 days', urgent: 'reply within 2 days' };
+const prioritySummary = (value) => {
+  const key = String(value || '').toLowerCase();
+  if (!key) return '';
+  const label = key.charAt(0).toUpperCase() + key.slice(1);
+  return PRIORITY_MEANINGS[key] ? `${label} (${PRIORITY_MEANINGS[key]})` : label;
+};
 const signatureText = () => [
   '',
   '--',
@@ -254,7 +261,7 @@ export function createOwnerInviteMailer(env = process.env, fetchImpl = globalThi
         ['Phone', order.phone],
         ['Request', order.service],
         ['Quantity', String(order.quantity)],
-        ['Priority', order.priority],
+        ['Priority', prioritySummary(order.priority)],
         ['Needed by', order.neededBy],
         ['Notes', order.notes],
       ].filter(([, value]) => String(value || '').trim());

@@ -3,6 +3,7 @@ import {
   Activity, Ban, Building2, CalendarDays, Check, CheckCheck, CheckCircle2, CircleAlert, ClipboardList, Copy, GitBranch, KeyRound, Layers, Loader2,
   LogOut, Link2, Mail, Phone, Plus, PlayCircle, RefreshCw, Rocket, ShieldCheck, Sparkles, UserRound, Users, XCircle,
 } from 'lucide-react';
+import { URS_PRIORITIES } from '@/lib/urs';
 
 type Tenant = {
   id: string;
@@ -1091,7 +1092,7 @@ export function PlatformDashboard() {
                 <div><label className="mb-1 block text-xs font-semibold text-slate-600" htmlFor="order-phone">Phone</label><input id="order-phone" name="phone" type="tel" maxLength={30} className={fieldClass} placeholder="+256 ..." /></div>
                 <div className="sm:col-span-2"><label className="mb-1 block text-xs font-semibold text-slate-600" htmlFor="order-service">Product or service requested *</label><input id="order-service" name="service" required minLength={2} maxLength={200} className={fieldClass} placeholder="e.g. Pharmacy Manager installation and setup" /></div>
                 <div><label className="mb-1 block text-xs font-semibold text-slate-600" htmlFor="order-quantity">Quantity</label><input id="order-quantity" name="quantity" type="number" min={1} max={100000} defaultValue={1} className={fieldClass} /></div>
-                <div><label className="mb-1 block text-xs font-semibold text-slate-600" htmlFor="order-priority">Priority</label><select id="order-priority" name="priority" defaultValue="normal" className={fieldClass}><option value="normal">Normal</option><option value="high">High</option><option value="urgent">Urgent</option></select></div>
+                <div><label className="mb-1 block text-xs font-semibold text-slate-600" htmlFor="order-priority">Priority</label><select id="order-priority" name="priority" defaultValue="normal" className={fieldClass}>{URS_PRIORITIES.map((priority) => <option key={priority.value} value={priority.value}>{priority.label} — {priority.timeline.toLowerCase()}</option>)}</select></div>
                 <div className="sm:col-span-2"><label className="mb-1 block text-xs font-semibold text-slate-600" htmlFor="order-needed">Needed by *</label><input id="order-needed" name="neededBy" type="date" required className={fieldClass} /></div>
                 <div className="sm:col-span-2"><label className="mb-1 block text-xs font-semibold text-slate-600" htmlFor="order-notes">Requirements / notes</label><textarea id="order-notes" name="notes" rows={3} maxLength={2000} className={fieldClass} placeholder="Anything else the client asked for..." /></div>
               </div>
@@ -1114,7 +1115,7 @@ export function PlatformDashboard() {
                         <div className="mt-0.5 text-xs text-slate-500">{order.service} · Qty {order.quantity}</div>
                       </div>
                       <div className="flex flex-wrap items-center gap-1.5">
-                        <span className={`rounded-full px-2 py-0.5 text-[11px] font-semibold ${order.priority === 'urgent' ? 'bg-red-50 text-red-700' : order.priority === 'high' ? 'bg-amber-50 text-amber-800' : 'bg-slate-100 text-slate-600'}`}>{label(order.priority)}</span>
+                        <span title={URS_PRIORITIES.find((priority) => priority.value === order.priority)?.timeline} className={`rounded-full px-2 py-0.5 text-[11px] font-semibold ${order.priority === 'urgent' ? 'bg-red-50 text-red-700' : order.priority === 'high' ? 'bg-amber-50 text-amber-800' : 'bg-slate-100 text-slate-600'}`}>{label(order.priority)}</span>
                         <span className={`rounded-full px-2 py-0.5 text-[11px] font-semibold ring-1 ring-inset ${order.status === 'completed' ? 'bg-emerald-50 text-emerald-700 ring-emerald-200' : order.status === 'cancelled' ? 'bg-slate-100 text-slate-600 ring-slate-200' : order.status === 'in_progress' ? 'bg-amber-50 text-amber-800 ring-amber-200' : 'bg-sky-50 text-sky-700 ring-sky-200'}`}>{label(order.status)}</span>
                       </div>
                     </div>

@@ -301,6 +301,7 @@ const notificationMail = resendRequests.at(-1);
 assert.equal(notificationMail.body.to, 'admin@example.com');
 assert.match(notificationMail.body.subject, /New client order: Installation/);
 assert.match(notificationMail.body.text, /Client: Grace/);
+assert.match(notificationMail.body.text, /Priority: High \(reply within 7 days\)/);
 assert.match(notificationMail.body.text, /https:\/\/pharmacy-manager\.example\/platform/);
 assert.match(notificationMail.body.html, /Needed by/);
 
