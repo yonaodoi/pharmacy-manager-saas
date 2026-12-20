@@ -50,8 +50,19 @@ export function createOwnerInviteMailer(env = process.env, fetchImpl = globalThi
       signal: AbortSignal.timeout(20_000),
     });
     if (!response.ok) {
+      const responseBody = typeof response.text === 'function' ? await response.text().catch(() => '') : '';
+      let resendMessage = '';
+      try {
+        const parsed = JSON.parse(responseBody);
+        resendMessage = typeof parsed?.message === 'string' ? parsed.message : '';
+      } catch {
+        resendMessage = responseBody;
+      }
+      resendMessage = String(resendMessage || '').trim().slice(0, 500);
       const error = new Error(`Resend email API request failed with HTTP ${response.status}.`);
       error.code = 'ERESEND';
+      error.status = response.status;
+      error.resendMessage = resendMessage;
       throw error;
     }
   };

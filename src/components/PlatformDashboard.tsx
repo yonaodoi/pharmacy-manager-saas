@@ -1,5 +1,5 @@
-import { FormEvent, Fragment, useCallback, useEffect, useState } from 'react';
-import { Activity, Building2, CircleAlert, Copy, LogOut, Plus, ShieldCheck, Users } from 'lucide-react';
+import { FormEvent, useCallback, useEffect, useState } from 'react';
+import { Activity, Building2, Check, CircleAlert, Copy, LogOut, Mail, Plus, RefreshCw, ShieldCheck, Users } from 'lucide-react';
 
 type Tenant = {
   id: string;
@@ -11,8 +11,10 @@ type Tenant = {
   subscription_status: string;
   subscription_expires_at?: string | null;
   owner_email?: string | null;
+  owner_display_name?: string | null;
   owner_username?: string | null;
   owner_status?: string | null;
+  owner_invite_expires_at?: string | null;
   created_at: string;
 };
 type Overview = {
@@ -41,12 +43,43 @@ type PlatformAdmin = {
   created_at: string;
 };
 type AuthMode = 'sign-in' | 'create-admin' | 'request-reset' | 'confirm-reset';
-const PLAN_OPTIONS = [
-  { value: 'trial', label: 'Trial' },
-  { value: 'basic', label: 'Basic' },
-  { value: 'standard', label: 'Standard' },
-  { value: 'premium', label: 'Premium' },
-  { value: 'enterprise', label: 'Enterprise' },
+type PlanOption = {
+  value: string;
+  label: string;
+  tagline: string;
+  covers: string[];
+};
+const PLAN_OPTIONS: PlanOption[] = [
+  {
+    value: 'trial',
+    label: 'Trial',
+    tagline: 'Evaluate the core pharmacy workflow.',
+    covers: ['Point of Sale & receipts', 'Products, stock & expiry alerts', 'Basic sales reports', 'Owner account setup'],
+  },
+  {
+    value: 'basic',
+    label: 'Basic',
+    tagline: 'Daily sales and stock control for one pharmacy.',
+    covers: ['Everything in Trial', 'Purchases & suppliers', 'Customers & credit sales', 'Stocktake', 'Stock & purchase reports'],
+  },
+  {
+    value: 'standard',
+    label: 'Standard',
+    tagline: 'Complete day-to-day pharmacy operations.',
+    covers: ['Everything in Basic', 'Expenses tracking', 'Full reporting suite', 'Staff accounts & permissions', 'Audit trail'],
+  },
+  {
+    value: 'premium',
+    label: 'Premium',
+    tagline: 'Full operational and financial control.',
+    covers: ['Everything in Standard', 'Accounting & ledger', 'Profit & loss, balance sheet & cash flow', 'Advanced reconciliation reports', 'Priority support'],
+  },
+  {
+    value: 'enterprise',
+    label: 'Enterprise',
+    tagline: 'Tailored rollout for larger pharmacy groups.',
+    covers: ['Everything in Premium', 'Dedicated onboarding & training', 'Data migration assistance', 'Integrations (EFRIS, Glovo)', 'Priority support & custom setup'],
+  },
 ];
 const TOKEN_KEY = 'pharmacy-platform-session';
 class ApiError extends Error {
@@ -67,6 +100,8 @@ const request = async <T,>(route: string, token: string, body?: unknown, method?
   return result as T;
 };
 const label = (value: string) => value.replace(/_/g, ' ').replace(/\b\w/g, (letter: string) => letter.toUpperCase());
+const planFor = (value: string): PlanOption => PLAN_OPTIONS.find((plan) => plan.value === value)
+  || { value, label: label(value), tagline: 'Custom package coverage.', covers: ['Custom coverage — confirm details with the platform administrator.'] };
 const tenantSlugFromName = (name: string) => name
   .normalize('NFKD')
   .replace(/[\u0300-\u036f]/g, '')
@@ -77,6 +112,8 @@ const tenantSlugFromName = (name: string) => name
   .replace(/-+$/g, '');
 const fieldClass = 'w-full rounded-lg border border-slate-300 bg-white px-3 py-2 text-sm text-slate-900 outline-none focus:border-teal-600 focus:ring-2 focus:ring-teal-100';
 const buttonClass = 'inline-flex items-center justify-center gap-2 rounded-lg bg-teal-700 px-4 py-2 text-sm font-semibold text-white hover:bg-teal-800 disabled:cursor-not-allowed disabled:opacity-50';
+const secondaryButtonClass = 'inline-flex items-center justify-center gap-1.5 rounded-lg border border-slate-300 bg-white px-3 py-1.5 text-xs font-medium text-slate-700 hover:bg-slate-50';
+const planCoverageClass = 'flex items-start gap-2';
 
 export function PlatformDashboard() {
   const [initialReset] = useState(() => {
@@ -104,7 +141,8 @@ export function PlatformDashboard() {
   const [adminOpen, setAdminOpen] = useState(false);
   const [inviteTenant, setInviteTenant] = useState<Tenant | null>(null);
   const [inviteEmail, setInviteEmail] = useState('');
-  const [inviteNotice, setInviteNotice] = useState<{ tenantId: string; email: string; expiresInDays: number } | null>(null);
+  const [inviteDisplayName, setInviteDisplayName] = useState('');
+  const [inviteNotice, setInviteNotice] = useState<{ tenantId: string; email: string; expiresInDays: number; reinvited: boolean } | null>(null);
   const [tokenTenant, setTokenTenant] = useState<Tenant | null>(null);
   const [issuedToken, setIssuedToken] = useState<{ tenantName: string; token: string; label: string } | null>(null);
   const [createOpen, setCreateOpen] = useState(false);
@@ -324,15 +362,22 @@ export function PlatformDashboard() {
     }
   };
 
+  const openInvite = (tenant: Tenant) => {
+    setError(''); setNotice(''); setInviteNotice(null);
+    setInviteTenant(tenant);
+    setInviteEmail(tenant.owner_email || '');
+    setInviteDisplayName(tenant.owner_display_name || '');
+  };
+
   const issueOwnerInvite = async (event: FormEvent<HTMLFormElement>) => {
     event.preventDefault();
     if (!inviteTenant) return;
     const data = new FormData(event.currentTarget);
     try {
-      const result = await request<{ owner: { email: string }; expiresInDays: number; delivery: 'email' }>(`/api/platform/tenants/${inviteTenant.id}/owner`, token, { email: data.get('email'), displayName: data.get('displayName') });
-      setInviteTenant(null); setInviteEmail('');
+      const result = await request<{ owner: { email: string }; expiresInDays: number; delivery: 'email'; reinvited: boolean }>(`/api/platform/tenants/${inviteTenant.id}/owner`, token, { email: data.get('email'), displayName: data.get('displayName') });
+      setInviteTenant(null); setInviteEmail(''); setInviteDisplayName('');
       setNotice('');
-      setInviteNotice({ tenantId: inviteTenant.id, email: result.owner.email, expiresInDays: result.expiresInDays });
+      setInviteNotice({ tenantId: inviteTenant.id, email: result.owner.email, expiresInDays: result.expiresInDays, reinvited: result.reinvited });
       await load(token);
     } catch (cause) { setError(cause instanceof Error ? cause.message : String(cause)); }
   };
@@ -423,14 +468,135 @@ export function PlatformDashboard() {
           {summaryCards.map(({ title, value, Icon }) => <article key={title} className="rounded-xl border border-slate-200 bg-white p-5 shadow-sm"><div className="flex items-center justify-between text-sm text-slate-500"><span>{title}</span><Icon size={18} /></div><div className="mt-3 text-2xl font-bold">{value}</div></article>)}
         </section>
         <section className="mb-8 rounded-xl border border-slate-200 bg-white p-5">
-          <div className="mb-4 flex flex-wrap items-center justify-between gap-3"><div><h2 className="text-lg font-semibold">Pharmacy tenants</h2><p className="text-sm text-slate-500">Register a pharmacy first, then email an owner invitation from its row.</p></div><button className={buttonClass} onClick={openTenantForm}><Plus size={16} />Register tenant</button></div>
-          <div className="overflow-x-auto"><table className="w-full min-w-[900px] text-left text-sm"><thead className="border-b border-slate-200 text-xs uppercase text-slate-500"><tr><th className="py-3">Pharmacy</th><th>Lifecycle</th><th>Owner</th><th>Plan</th><th>Subscription</th><th>Actions</th></tr></thead><tbody className="divide-y divide-slate-100">
-            {tenants.map((tenant) => <Fragment key={tenant.id}>
-              <tr className="align-top"><td className="py-4"><div className="font-semibold">{tenant.name}</div><div className="font-mono text-xs text-slate-600">{tenant.pharmacy_id}</div><div className="text-xs text-slate-500">{tenant.slug}</div></td><td className="py-4"><span className="rounded-full bg-slate-100 px-2 py-1 text-xs">{label(tenant.status)}</span></td><td className="py-4">{tenant.owner_email || <span className="text-slate-400">Not created</span>}<div className="font-mono text-xs text-slate-600">{tenant.owner_username ? `@${tenant.owner_username}` : ''}</div><div className="text-xs text-slate-500">{tenant.owner_status ? label(tenant.owner_status) : ''}</div></td><td className="py-4">{tenant.plan_code}</td><td className="py-4">{tenant.subscription_status}{tenant.subscription_expires_at && <div className="text-xs text-slate-500">Expires {new Date(tenant.subscription_expires_at).toLocaleDateString()}</div>}</td><td className="py-4"><div className="flex flex-wrap gap-2"><button className="rounded border border-slate-300 px-2 py-1 text-xs" onClick={() => void setStatus(tenant)}>{tenant.status === 'active' ? 'Suspend' : 'Activate'}</button><button className="rounded border border-slate-300 px-2 py-1 text-xs" onClick={() => { setInviteNotice(null); setInviteTenant(tenant); setInviteEmail(tenant.owner_email || ''); }}>Email owner invite</button><button className="rounded border border-slate-300 px-2 py-1 text-xs" onClick={() => setTokenTenant(tenant)}>New token</button></div><form onSubmit={(event) => void savePlan(event, tenant)} className="mt-2 flex flex-wrap items-center gap-1"><select aria-label={`${tenant.name} plan`} name="plan" defaultValue={tenant.plan_code} className="w-28 rounded border border-slate-300 bg-white px-2 py-1 text-xs">{!PLAN_OPTIONS.some((option) => option.value === tenant.plan_code) && <option value={tenant.plan_code}>{label(tenant.plan_code)}</option>}{PLAN_OPTIONS.map((option) => <option key={option.value} value={option.value}>{option.label}</option>)}</select><input aria-label={`${tenant.name} subscription`} name="subscription" defaultValue={tenant.subscription_status} className="w-28 rounded border border-slate-300 px-2 py-1 text-xs" /><input aria-label={`${tenant.name} subscription expiry`} name="subscriptionExpiresAt" type="date" defaultValue={tenant.subscription_expires_at ? new Date(tenant.subscription_expires_at).toISOString().slice(0, 10) : ''} className="rounded border border-slate-300 bg-white px-2 py-1 text-xs" title="Subscription expiry date" /><button className="rounded border border-slate-300 px-2 py-1 text-xs">Save</button></form></td></tr>
-              {inviteNotice?.tenantId === tenant.id && <tr><td colSpan={6} className="pb-3"><div role="status" className="flex items-center justify-between gap-3 rounded-lg bg-teal-50 p-3 text-sm text-teal-900"><span>Invitation sent to {inviteNotice.email}. It includes the pharmacy ID and a one-time activation link that expires in {inviteNotice.expiresInDays} days.</span><button type="button" className="shrink-0 underline" onClick={() => setInviteNotice(null)}>Dismiss</button></div></td></tr>}
-            </Fragment>)}
-            {!tenants.length && <tr><td colSpan={6} className="py-8 text-center text-slate-500">{loading ? 'Loading tenants…' : 'No tenants have been registered.'}</td></tr>}
-          </tbody></table></div>
+          <div className="mb-5 flex flex-wrap items-center justify-between gap-3"><div><h2 className="text-lg font-semibold">Pharmacy tenants</h2><p className="text-sm text-slate-500">Register a pharmacy, set its package and subscription, and invite or reinvite the owner.</p></div><button className={buttonClass} onClick={openTenantForm}><Plus size={16} />Register tenant</button></div>
+
+          <div className="mb-6 rounded-xl border border-slate-200 bg-slate-50 p-4">
+            <div className="mb-3 flex flex-wrap items-baseline justify-between gap-2">
+              <h3 className="text-sm font-semibold text-slate-900">What each package covers</h3>
+              <p className="text-xs text-slate-500">Coverage guide only — billing and package limits are not enforced in this dashboard yet.</p>
+            </div>
+            <div className="grid gap-3 md:grid-cols-2 xl:grid-cols-5">
+              {PLAN_OPTIONS.map((plan) => (
+                <article key={plan.value} className="rounded-lg border border-slate-200 bg-white p-3">
+                  <h4 className="text-sm font-semibold text-teal-900">{plan.label}</h4>
+                  <p className="mt-1 text-xs leading-5 text-slate-500">{plan.tagline}</p>
+                  <ul className="mt-2 space-y-1.5">
+                    {plan.covers.map((item) => (
+                      <li key={item} className={`${planCoverageClass} text-xs leading-4 text-slate-700`}>
+                        <Check size={13} className="mt-0.5 shrink-0 text-teal-700" />
+                        <span>{item}</span>
+                      </li>
+                    ))}
+                  </ul>
+                </article>
+              ))}
+            </div>
+          </div>
+
+          {!tenants.length && <div className="rounded-xl border border-dashed border-slate-300 p-8 text-center text-sm text-slate-500">{loading ? 'Loading tenants…' : 'No tenants have been registered.'}</div>}
+
+          <div className="space-y-4">
+            {tenants.map((tenant) => {
+              const plan = planFor(tenant.plan_code);
+              const statusClass = tenant.status === 'active'
+                ? 'bg-teal-50 text-teal-800'
+                : tenant.status === 'suspended'
+                  ? 'bg-red-50 text-red-700'
+                  : 'bg-amber-50 text-amber-800';
+              const ownerStatusClass = tenant.owner_status === 'active'
+                ? 'bg-teal-50 text-teal-800'
+                : tenant.owner_status === 'suspended'
+                  ? 'bg-red-50 text-red-700'
+                  : 'bg-amber-50 text-amber-800';
+              const invited = tenant.owner_status === 'invited';
+              return (
+                <article key={tenant.id} className="rounded-xl border border-slate-200 p-4">
+                  <div className="flex flex-col gap-3 sm:flex-row sm:items-start sm:justify-between">
+                    <div>
+                      <div className="flex flex-wrap items-center gap-2">
+                        <h3 className="text-base font-semibold text-slate-900">{tenant.name}</h3>
+                        <span className={`rounded-full px-2 py-1 text-xs font-medium ${statusClass}`}>{label(tenant.status)}</span>
+                      </div>
+                      <div className="mt-1 flex flex-wrap items-center gap-x-3 gap-y-1 text-xs text-slate-500">
+                        <span className="font-mono text-slate-600">{tenant.pharmacy_id}</span>
+                        <span>{tenant.slug}</span>
+                      </div>
+                    </div>
+                    <div className="flex flex-wrap gap-2">
+                      <button className={secondaryButtonClass} onClick={() => setTokenTenant(tenant)}>New token</button>
+                      <button className={secondaryButtonClass} onClick={() => void setStatus(tenant)}>{tenant.status === 'active' ? 'Suspend' : 'Activate'}</button>
+                    </div>
+                  </div>
+
+                  <div className="mt-4 grid gap-4 lg:grid-cols-2">
+                    <div className="rounded-lg border border-slate-200 bg-slate-50/60 p-3">
+                      <h4 className="text-xs font-semibold uppercase tracking-wide text-slate-500">Owner account</h4>
+                      {tenant.owner_email ? (
+                        <div className="mt-2 flex flex-wrap items-start justify-between gap-3">
+                          <div>
+                            <div className="text-sm font-medium text-slate-900">{tenant.owner_display_name || 'Pharmacy owner'}</div>
+                            <div className="break-all text-sm text-slate-600">{tenant.owner_email}</div>
+                            <div className="mt-1 flex flex-wrap items-center gap-2 text-xs text-slate-500">
+                              {tenant.owner_status && <span className={`rounded-full px-2 py-0.5 font-medium ${ownerStatusClass}`}>{label(tenant.owner_status)}</span>}
+                              {tenant.owner_username && <span className="font-mono">@{tenant.owner_username}</span>}
+                              {invited && tenant.owner_invite_expires_at && <span>Invite expires {new Date(tenant.owner_invite_expires_at).toLocaleDateString()}</span>}
+                            </div>
+                          </div>
+                          {!tenant.owner_status || tenant.owner_status !== 'active' ? (
+                            <button className={secondaryButtonClass} onClick={() => openInvite(tenant)}>
+                              {invited ? <RefreshCw size={14} /> : <Mail size={14} />}
+                              {invited ? 'Reinvite owner' : 'Email owner invite'}
+                            </button>
+                          ) : null}
+                        </div>
+                      ) : (
+                        <div className="mt-2 flex flex-wrap items-center justify-between gap-3">
+                          <p className="text-sm text-slate-500">No owner has been invited yet.</p>
+                          <button className={secondaryButtonClass} onClick={() => openInvite(tenant)}><Mail size={14} />Email owner invite</button>
+                        </div>
+                      )}
+                    </div>
+
+                    <div className="rounded-lg border border-slate-200 bg-slate-50/60 p-3">
+                      <h4 className="text-xs font-semibold uppercase tracking-wide text-slate-500">Package &amp; subscription</h4>
+                      <div className="mt-2 flex flex-wrap items-center gap-2">
+                        <span className="rounded-full bg-teal-50 px-2 py-1 text-xs font-semibold text-teal-800">{plan.label}</span>
+                        <span className="text-xs text-slate-600">Subscription: <strong className="font-medium text-slate-800">{label(tenant.subscription_status)}</strong></span>
+                        <span className="text-xs text-slate-600">Expires: <strong className="font-medium text-slate-800">{tenant.subscription_expires_at ? new Date(tenant.subscription_expires_at).toLocaleDateString() : 'Not set'}</strong></span>
+                      </div>
+                      <p className="mt-2 text-xs leading-5 text-slate-500">{plan.tagline}</p>
+                      <div className="mt-2 flex flex-wrap gap-1">
+                        {plan.covers.map((item) => <span key={item} className="rounded bg-white px-1.5 py-0.5 text-[11px] text-slate-600 ring-1 ring-slate-200">{item}</span>)}
+                      </div>
+                    </div>
+                  </div>
+
+                  {inviteNotice?.tenantId === tenant.id && (
+                    <div role="status" className="mt-3 flex flex-wrap items-center justify-between gap-3 rounded-lg bg-teal-50 p-3 text-sm text-teal-900">
+                      <span>{inviteNotice.reinvited ? 'New invitation sent' : 'Invitation sent'} to {inviteNotice.email}. It includes the pharmacy ID and a new one-time activation link that expires in {inviteNotice.expiresInDays} days.</span>
+                      <button type="button" className="shrink-0 underline" onClick={() => setInviteNotice(null)}>Dismiss</button>
+                    </div>
+                  )}
+
+                  <form key={`${tenant.id}-${tenant.plan_code}-${tenant.subscription_status}-${tenant.subscription_expires_at || ''}`} onSubmit={(event) => void savePlan(event, tenant)} className="mt-4 grid gap-3 rounded-lg border border-slate-200 bg-white p-3 md:grid-cols-[minmax(0,1fr)_minmax(0,1fr)_minmax(0,1fr)_auto] md:items-end">
+                    <label className="block text-xs font-medium text-slate-600">Package
+                      <select aria-label={`${tenant.name} plan`} name="plan" defaultValue={tenant.plan_code} className={`${fieldClass} mt-1 py-1.5`}>
+                        {!PLAN_OPTIONS.some((option) => option.value === tenant.plan_code) && <option value={tenant.plan_code}>{label(tenant.plan_code)}</option>}
+                        {PLAN_OPTIONS.map((option) => <option key={option.value} value={option.value}>{option.label}</option>)}
+                      </select>
+                    </label>
+                    <label className="block text-xs font-medium text-slate-600">Subscription status
+                      <input aria-label={`${tenant.name} subscription`} name="subscription" defaultValue={tenant.subscription_status} className={`${fieldClass} mt-1 py-1.5`} placeholder="trial, active, expired" />
+                    </label>
+                    <label className="block text-xs font-medium text-slate-600">Expiry date
+                      <input aria-label={`${tenant.name} subscription expiry`} name="subscriptionExpiresAt" type="date" defaultValue={tenant.subscription_expires_at ? new Date(tenant.subscription_expires_at).toISOString().slice(0, 10) : ''} className={`${fieldClass} mt-1 py-1.5`} />
+                    </label>
+                    <button className={secondaryButtonClass}>Save plan</button>
+                  </form>
+                </article>
+              );
+            })}
+          </div>
         </section>
         <section className="mb-8 rounded-xl border border-slate-200 bg-white p-5">
           <div className="mb-4"><h2 className="text-lg font-semibold">Subscription tokens</h2><p className="text-sm text-slate-500">Issue and revoke per-pharmacy access tokens. Only a token hash is stored; the full token is shown once after creation.</p></div>
@@ -446,7 +612,25 @@ export function PlatformDashboard() {
         </div>
       </div>
       {createOpen && <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-950/40 p-4"><form onSubmit={(event) => void createTenant(event)} className="w-full max-w-md rounded-2xl bg-white p-6 shadow-xl"><h2 className="mb-4 text-lg font-bold">Register a pharmacy tenant</h2><label className="mb-4 block text-sm">Pharmacy name<input name="name" className={`${fieldClass} mt-1`} value={tenantName} onChange={(event) => updateTenantName(event.currentTarget.value)} required minLength={2} maxLength={120} /></label><label className="mb-5 block text-sm">Pharmacy short ID<input name="slug" className={`${fieldClass} mt-1`} value={tenantSlug} onChange={(event) => updateTenantSlug(event.currentTarget.value)} required maxLength={50} pattern="[a-z0-9](?:[a-z0-9-]{0,48}[a-z0-9])" autoCapitalize="none" /><span className="mt-1 block text-xs text-slate-500">Suggested from the pharmacy name. Use lowercase letters, numbers and hyphens; keep it unique. You can edit it.</span></label><div className="flex justify-end gap-2"><button type="button" className="rounded-lg border border-slate-300 px-4 py-2 text-sm" onClick={closeTenantForm}>Cancel</button><button className={buttonClass}>Register</button></div></form></div>}
-      {inviteTenant && <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-950/40 p-4"><form onSubmit={(event) => void issueOwnerInvite(event)} className="w-full max-w-md rounded-2xl bg-white p-6 shadow-xl"><h2 className="mb-1 text-lg font-bold">Email owner invitation</h2><p className="mb-1 text-sm text-slate-500">{inviteTenant.name}</p><p className="mb-4 font-mono text-xs text-slate-600">Pharmacy ID: {inviteTenant.pharmacy_id}</p><label className="mb-4 block text-sm">Owner name<input name="displayName" className={`${fieldClass} mt-1`} required minLength={2} maxLength={120} /></label><label className="mb-5 block text-sm">Owner email<input name="email" type="email" className={`${fieldClass} mt-1`} defaultValue={inviteEmail} required /></label><p className="mb-4 text-xs text-amber-800">We’ll email the owner their pharmacy ID and one-time activation link. They choose their username when activating the account.</p><div className="flex justify-end gap-2"><button type="button" className="rounded-lg border border-slate-300 px-4 py-2 text-sm" onClick={() => setInviteTenant(null)}>Cancel</button><button className={buttonClass}>Send invitation</button></div></form></div>}
+      {inviteTenant && (() => {
+        const reinviting = inviteTenant.owner_status === 'invited';
+        return (
+          <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-950/40 p-4">
+            <form onSubmit={(event) => void issueOwnerInvite(event)} className="w-full max-w-md rounded-2xl bg-white p-6 shadow-xl">
+              <h2 className="mb-1 text-lg font-bold">{reinviting ? 'Reinvite pharmacy owner' : 'Email owner invitation'}</h2>
+              <p className="mb-1 text-sm text-slate-500">{inviteTenant.name}</p>
+              <p className="mb-4 font-mono text-xs text-slate-600">Pharmacy ID: {inviteTenant.pharmacy_id}</p>
+              <label className="mb-4 block text-sm">Owner name<input name="displayName" className={`${fieldClass} mt-1`} value={inviteDisplayName} onChange={(event) => setInviteDisplayName(event.currentTarget.value)} required minLength={2} maxLength={120} /></label>
+              <label className="mb-5 block text-sm">Owner email<input name="email" type="email" className={`${fieldClass} mt-1`} value={inviteEmail} onChange={(event) => setInviteEmail(event.currentTarget.value)} required /></label>
+              <p className="mb-4 text-xs text-amber-800">{reinviting ? 'Sending a new invitation replaces the previous activation link immediately. The owner will receive a fresh one-time link by email, valid for 7 days.' : 'We’ll email the owner their pharmacy ID and a one-time activation link. They choose their username when activating the account.'}</p>
+              <div className="flex justify-end gap-2">
+                <button type="button" className="rounded-lg border border-slate-300 px-4 py-2 text-sm" onClick={() => { setInviteTenant(null); setInviteEmail(''); setInviteDisplayName(''); }}>Cancel</button>
+                <button className={buttonClass}>{reinviting ? 'Send new invitation' : 'Send invitation'}</button>
+              </div>
+            </form>
+          </div>
+        );
+      })()}
       {tokenTenant && <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-950/40 p-4"><form onSubmit={(event) => void issueToken(event)} className="w-full max-w-md rounded-2xl bg-white p-6 shadow-xl"><h2 className="mb-1 text-lg font-bold">Issue subscription token</h2><p className="mb-4 text-sm text-slate-500">{tokenTenant.name} · {tokenTenant.pharmacy_id}</p><label className="mb-4 block text-sm">Token label<input name="label" className={`${fieldClass} mt-1`} defaultValue="Subscription access" maxLength={120} required /></label><label className="mb-4 block text-sm">Expiry date (optional)<input name="expiresAt" type="date" className={`${fieldClass} mt-1`} /></label><p className="mb-4 text-xs text-amber-800">The full token is shown only once. Store it safely or share it with the pharmacy owner.</p><div className="flex justify-end gap-2"><button type="button" className="rounded-lg border border-slate-300 px-4 py-2 text-sm" onClick={() => setTokenTenant(null)}>Cancel</button><button className={buttonClass}>Create token</button></div></form></div>}
       {adminOpen && <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-950/40 p-4"><form onSubmit={(event) => void createAdmin(event)} className="w-full max-w-md rounded-2xl bg-white p-6 shadow-xl"><h2 className="mb-1 text-lg font-bold">Create platform admin account</h2><p className="mb-4 text-sm text-slate-500">This account can sign in at /platform and manage pharmacies, subscriptions and other platform admins. It is separate from pharmacy owner accounts.</p><label className="mb-4 block text-sm">Administrator email<input name="email" type="email" autoComplete="off" className={`${fieldClass} mt-1`} required /></label><label className="mb-4 block text-sm">Password<input name="password" type="password" autoComplete="new-password" minLength={12} maxLength={1024} className={`${fieldClass} mt-1`} required /><span className="mt-1 block text-xs text-slate-500">Use 12 to 1024 characters.</span></label><label className="mb-5 block text-sm">Confirm password<input name="confirmPassword" type="password" autoComplete="new-password" minLength={12} maxLength={1024} className={`${fieldClass} mt-1`} required /></label><div className="flex justify-end gap-2"><button type="button" className="rounded-lg border border-slate-300 px-4 py-2 text-sm" onClick={() => setAdminOpen(false)}>Cancel</button><button className={buttonClass}>Create admin account</button></div></form></div>}
     </main>

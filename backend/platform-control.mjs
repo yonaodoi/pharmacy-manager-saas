@@ -214,7 +214,7 @@ export function createPlatformControl({ pool, bootstrapSecret, ownerInviteMailer
                 expiresInMinutes: PASSWORD_RESET_TTL_MS / 60_000,
               });
             } catch (error) {
-              console.error('Platform admin password reset email delivery failed:', error?.code || 'unknown error');
+              console.error('Platform admin password reset email delivery failed:', error?.code || 'unknown error', error?.status || '', error?.resendMessage || '');
               try {
                 await pool.query('DELETE FROM platform_admin_password_resets WHERE token_hash = $1', [resetTokenHash]);
               } catch (cleanupError) {
@@ -323,7 +323,9 @@ export function createPlatformControl({ pool, bootstrapSecret, ownerInviteMailer
           `SELECT t.id, t.pharmacy_id, t.slug, t.name, t.status, t.plan_code, t.subscription_status,
                   t.subscription_expires_at, t.created_at, t.updated_at,
                   (SELECT m.email FROM tenant_memberships m WHERE m.tenant_id = t.id AND m.role = 'owner' LIMIT 1) AS owner_email,
+                  (SELECT m.display_name FROM tenant_memberships m WHERE m.tenant_id = t.id AND m.role = 'owner' LIMIT 1) AS owner_display_name,
                   (SELECT m.status FROM tenant_memberships m WHERE m.tenant_id = t.id AND m.role = 'owner' LIMIT 1) AS owner_status,
+                  (SELECT m.invite_expires_at FROM tenant_memberships m WHERE m.tenant_id = t.id AND m.role = 'owner' LIMIT 1) AS owner_invite_expires_at,
                   (SELECT m.username FROM tenant_memberships m WHERE m.tenant_id = t.id AND m.role = 'owner' LIMIT 1) AS owner_username
            FROM pharmacy_tenants t ORDER BY t.created_at DESC`,
         );
@@ -446,6 +448,7 @@ export function createPlatformControl({ pool, bootstrapSecret, ownerInviteMailer
               [tenantId],
             );
             if (existing.rows[0]?.status === 'active') return { error: 'This tenant already has an active owner account.', conflict: true };
+            const isReinvite = existing.rowCount > 0;
             let membership;
             if (existing.rowCount) {
               const result = await client.query(
@@ -466,7 +469,7 @@ export function createPlatformControl({ pool, bootstrapSecret, ownerInviteMailer
             }
             await client.query('DELETE FROM tenant_owner_sessions WHERE membership_id = $1', [membership.id]);
             await client.query('DELETE FROM tenant_owner_credentials WHERE membership_id = $1', [membership.id]);
-            await audit(client, admin.id, 'owner_invited', tenantId, { email });
+            await audit(client, admin.id, isReinvite ? 'owner_reinvited' : 'owner_invited', tenantId, { email });
             try {
               await ownerInviteMailer.send({
                 email,
@@ -477,15 +480,18 @@ export function createPlatformControl({ pool, bootstrapSecret, ownerInviteMailer
                 expiresInDays: 7,
               });
             } catch (error) {
-              console.error('Owner invitation email delivery failed:', error?.code || 'unknown error');
-              const deliveryError = new Error('Owner invitation email could not be sent. No invitation was saved; check SMTP settings and try again.');
+              console.error('Owner invitation email delivery failed:', error?.code || 'unknown error', error?.status || '', error?.resendMessage || '');
+              const providerMessage = String(error?.resendMessage || '').trim().slice(0, 300);
+              const deliveryError = new Error(providerMessage
+                ? `Owner invitation email could not be sent: ${providerMessage} No invitation was saved.`
+                : 'Owner invitation email could not be sent. No invitation was saved; check email settings and try again.');
               deliveryError.code = 'owner_invite_email_delivery_failed';
               throw deliveryError;
             }
-            return { membership };
+            return { membership, reinvited: isReinvite };
           });
           if (outcome.error) return apiError(outcome.conflict ? 409 : 404, outcome.error);
-          return { status: 201, body: { owner: outcome.membership, expiresInDays: 7, delivery: 'email' } };
+          return { status: 201, body: { owner: outcome.membership, expiresInDays: 7, delivery: 'email', reinvited: outcome.reinvited } };
         }
       }
 
