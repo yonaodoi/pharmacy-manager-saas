@@ -1,4 +1,4 @@
-const REQUIRED_SETTINGS = ['PUBLIC_APP_URL', 'RESEND_API_KEY', 'RESEND_FROM'];
+const BREVO_EMAILS_URL = 'https://api.brevo.com/v3/smtp/email';
 const RESEND_EMAILS_URL = 'https://api.resend.com/emails';
 const escapeHtml = (value) => String(value).replace(/[&<>"']/g, (character) => ({
   '&': '&amp;',
@@ -8,67 +8,135 @@ const escapeHtml = (value) => String(value).replace(/[&<>"']/g, (character) => (
   "'": '&#39;',
 })[character]);
 
+function unconfigured(error) {
+  return { error, send: null, sendPasswordReset: null };
+}
+
+function parseSender(value) {
+  const raw = String(value || '').trim();
+  if (!raw || /[\r\n]/.test(raw)) return null;
+  const match = /^(.*?)\s*<([^<>]+)>$/.exec(raw);
+  const name = ((match ? match[1] : '').trim() || 'Pharmacy Manager').slice(0, 120);
+  const email = (match ? match[2] : raw).trim();
+  if (!/^[^\s<>@]+@[^\s<>@]+\.[^\s<>@]+$/.test(email)) return null;
+  return { name, email };
+}
+
 export function createOwnerInviteMailer(env = process.env, fetchImpl = globalThis.fetch) {
-  const missing = REQUIRED_SETTINGS.filter((name) => !String(env[name] || '').trim());
+  const brevoRequested = Boolean(String(env.BREVO_API_KEY || '').trim() || String(env.BREVO_FROM || '').trim());
+  const resendRequested = Boolean(String(env.RESEND_API_KEY || '').trim() || String(env.RESEND_FROM || '').trim());
+  if (!brevoRequested && !resendRequested) {
+    return unconfigured('Email delivery is not configured. Set BREVO_API_KEY and BREVO_FROM (or RESEND_API_KEY and RESEND_FROM) in the server environment.');
+  }
+
+  // Brevo is the preferred provider on hosted deployments; Resend remains a fallback
+  // when only its settings are present.
+  const provider = brevoRequested ? 'brevo' : 'resend';
+  const label = provider === 'brevo' ? 'Brevo' : 'Resend';
+  const required = provider === 'brevo'
+    ? ['PUBLIC_APP_URL', 'BREVO_API_KEY', 'BREVO_FROM']
+    : ['PUBLIC_APP_URL', 'RESEND_API_KEY', 'RESEND_FROM'];
+  const missing = required.filter((name) => !String(env[name] || '').trim());
   if (missing.length) {
-    return {
-      error: `Owner invitation email is not configured. Set ${missing.join(', ')} in the server environment.`,
-      send: null,
-      sendPasswordReset: null,
-    };
+    return unconfigured(`Email delivery is not configured. Set ${missing.join(', ')} in the server environment.`);
   }
   if (typeof fetchImpl !== 'function') {
-    return { error: 'Email delivery requires the Node.js fetch API.', send: null, sendPasswordReset: null };
+    return unconfigured('Email delivery requires the Node.js fetch API.');
+  }
+
+  const brevoSender = provider === 'brevo' ? parseSender(env.BREVO_FROM) : null;
+  if (provider === 'brevo' && !brevoSender) {
+    return unconfigured('BREVO_FROM must be a valid sender address, for example "Pharmacy Manager <no-reply@example.com>".');
   }
 
   let appUrl;
   try {
     appUrl = new URL(env.PUBLIC_APP_URL);
   } catch {
-    return { error: 'PUBLIC_APP_URL must be a valid HTTPS URL.', send: null, sendPasswordReset: null };
+    return unconfigured('PUBLIC_APP_URL must be a valid HTTPS URL.');
   }
   const isLocalHttp = appUrl.protocol === 'http:' && ['localhost', '127.0.0.1'].includes(appUrl.hostname);
   if ((appUrl.protocol !== 'https:' && !isLocalHttp) || appUrl.username || appUrl.password) {
-    return { error: 'PUBLIC_APP_URL must use HTTPS, except for localhost development.', send: null, sendPasswordReset: null };
+    return unconfigured('PUBLIC_APP_URL must use HTTPS, except for localhost development.');
   }
 
   const send = async ({ email, subject, text, html }) => {
-    const response = await fetchImpl(RESEND_EMAILS_URL, {
-      method: 'POST',
-      headers: {
-        Authorization: `Bearer ${String(env.RESEND_API_KEY).trim()}`,
-        'Content-Type': 'application/json',
-        'User-Agent': 'pharmacy-manager',
-      },
-      body: JSON.stringify({
-        from: String(env.RESEND_FROM).trim(),
-        to: email,
-        subject,
-        text,
-        ...(html ? { html } : {}),
-      }),
-      signal: AbortSignal.timeout(20_000),
-    });
+    const request = provider === 'brevo'
+      ? {
+          url: BREVO_EMAILS_URL,
+          init: {
+            method: 'POST',
+            headers: {
+              'api-key': String(env.BREVO_API_KEY).trim(),
+              'Content-Type': 'application/json',
+              Accept: 'application/json',
+              'User-Agent': 'pharmacy-manager',
+            },
+            body: JSON.stringify({
+              sender: brevoSender,
+              to: [{ email }],
+              subject,
+              textContent: text,
+              ...(html ? { htmlContent: html } : {}),
+            }),
+          },
+        }
+      : {
+          url: RESEND_EMAILS_URL,
+          init: {
+            method: 'POST',
+            headers: {
+              Authorization: `Bearer ${String(env.RESEND_API_KEY).trim()}`,
+              'Content-Type': 'application/json',
+              'User-Agent': 'pharmacy-manager',
+            },
+            body: JSON.stringify({
+              from: String(env.RESEND_FROM).trim(),
+              to: email,
+              subject,
+              text,
+              ...(html ? { html } : {}),
+            }),
+          },
+        };
+
+    let response;
+    try {
+      response = await fetchImpl(request.url, { ...request.init, signal: AbortSignal.timeout(20_000) });
+    } catch (cause) {
+      const timedOut = cause?.name === 'TimeoutError' || cause?.name === 'AbortError';
+      const message = timedOut
+        ? `${label} email API request timed out.`
+        : `Could not reach ${label}: ${cause?.message || 'network error'}.`;
+      const error = new Error(message);
+      error.code = provider === 'brevo' ? 'EBREVO' : 'ERESEND';
+      error.providerMessage = message;
+      throw error;
+    }
+
     if (!response.ok) {
       const responseBody = typeof response.text === 'function' ? await response.text().catch(() => '') : '';
-      let resendMessage = '';
+      let providerMessage = '';
       try {
         const parsed = JSON.parse(responseBody);
-        resendMessage = typeof parsed?.message === 'string' ? parsed.message : '';
+        providerMessage = typeof parsed?.message === 'string' ? parsed.message : '';
       } catch {
-        resendMessage = responseBody;
+        providerMessage = responseBody;
       }
-      resendMessage = String(resendMessage || '').trim().slice(0, 500);
-      const error = new Error(`Resend email API request failed with HTTP ${response.status}.`);
-      error.code = 'ERESEND';
+      providerMessage = String(providerMessage || '').trim().slice(0, 500);
+      const error = new Error(`${label} email API request failed with HTTP ${response.status}.`);
+      error.code = provider === 'brevo' ? 'EBREVO' : 'ERESEND';
       error.status = response.status;
-      error.resendMessage = resendMessage;
+      error.providerMessage = providerMessage;
+      // Older log/error readers use the Resend-specific field name.
+      error.resendMessage = providerMessage;
       throw error;
     }
   };
 
   return {
     error: null,
+    provider,
     send: async ({ email, displayName, pharmacyId, pharmacyName, inviteToken, expiresInDays }) => {
       const activationUrl = new URL('/tenant', appUrl);
       activationUrl.searchParams.set('invite', inviteToken);

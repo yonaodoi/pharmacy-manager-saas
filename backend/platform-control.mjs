@@ -251,7 +251,7 @@ export function createPlatformControl({ pool, bootstrapSecret, ownerInviteMailer
                 expiresInMinutes: PASSWORD_RESET_TTL_MS / 60_000,
               });
             } catch (error) {
-              console.error('Platform admin password reset email delivery failed:', error?.code || 'unknown error', error?.status || '', error?.resendMessage || '');
+              console.error('Platform admin password reset email delivery failed:', error?.code || 'unknown error', error?.status || '', error?.providerMessage || error?.resendMessage || '');
               try {
                 await pool.query('DELETE FROM platform_admin_password_resets WHERE token_hash = $1', [resetTokenHash]);
               } catch (cleanupError) {
@@ -556,8 +556,8 @@ export function createPlatformControl({ pool, bootstrapSecret, ownerInviteMailer
                 expiresInDays: 7,
               });
             } catch (error) {
-              console.error('Owner invitation email delivery failed:', error?.code || 'unknown error', error?.status || '', error?.resendMessage || '');
-              const providerMessage = String(error?.resendMessage || '').trim().slice(0, 300);
+              console.error('Owner invitation email delivery failed:', error?.code || 'unknown error', error?.status || '', error?.providerMessage || error?.resendMessage || '');
+              const providerMessage = String(error?.providerMessage || error?.resendMessage || '').trim().slice(0, 300);
               const deliveryError = new Error(providerMessage
                 ? `Owner invitation email could not be sent: ${providerMessage} No invitation was saved.`
                 : 'Owner invitation email could not be sent. No invitation was saved; check email settings and try again.');

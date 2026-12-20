@@ -29,5 +29,9 @@ services:
         sync: false
       - key: RESEND_FROM
         sync: false
+      - key: BREVO_API_KEY
+        sync: false
+      - key: BREVO_FROM
+        sync: false
       - key: RENDER_DEPLOY_HOOK_URL
         sync: false

@@ -151,8 +151,84 @@ assert.equal(rateLimited.status, 429, 'platform password guessing is rate limite
 assert.equal(loginQueries.some((sql) => sql.includes('FROM platform_admins')), false, 'rate-limited attempts do not run password verification');
 
 const missingMailer = createOwnerInviteMailer({});
-assert.equal(missingMailer.send, null, 'owner email delivery fails closed without Resend configuration');
+assert.equal(missingMailer.send, null, 'owner email delivery fails closed without email provider configuration');
+assert.match(missingMailer.error, /BREVO_API_KEY/);
+assert.match(missingMailer.error, /BREVO_FROM/);
 assert.match(missingMailer.error, /RESEND_API_KEY/);
+
+const brevoRequests = [];
+const brevoMailer = createOwnerInviteMailer({
+  PUBLIC_APP_URL: 'https://pharmacy-manager.example',
+  BREVO_API_KEY: 'test-brevo-key',
+  BREVO_FROM: 'Pharmacy Manager <no-reply@example.com>',
+  RESEND_API_KEY: 'unused-resend-key',
+  RESEND_FROM: 'Unused <unused@example.com>',
+}, async (url, options) => {
+  brevoRequests.push({ url, options, body: JSON.parse(options.body) });
+  return { ok: true, status: 201, text: async () => JSON.stringify({ messageId: '<test@brevo>' }) };
+});
+assert.equal(brevoMailer.provider, 'brevo', 'Brevo is the preferred email provider when configured');
+await brevoMailer.send({
+  email: 'owner@example.com',
+  displayName: 'Pharmacy Owner',
+  pharmacyId: 'PH123',
+  pharmacyName: 'North Pharmacy',
+  inviteToken: 'one_time_test_token',
+  expiresInDays: 7,
+});
+assert.equal(brevoRequests[0].url, 'https://api.brevo.com/v3/smtp/email');
+assert.equal(brevoRequests[0].options.method, 'POST');
+assert.equal(brevoRequests[0].options.headers['api-key'], 'test-brevo-key');
+assert.equal(brevoRequests[0].options.headers.Authorization, undefined, 'Brevo requests do not send the Resend key');
+assert.equal(brevoRequests[0].options.headers['User-Agent'], 'pharmacy-manager');
+assert.deepEqual(brevoRequests[0].body.sender, { name: 'Pharmacy Manager', email: 'no-reply@example.com' });
+assert.deepEqual(brevoRequests[0].body.to, [{ email: 'owner@example.com' }]);
+assert.match(brevoRequests[0].body.textContent, /Pharmacy ID: PH123/);
+assert.match(brevoRequests[0].body.textContent, /https:\/\/pharmacy-manager\.example\/tenant\?invite=one_time_test_token/);
+assert.equal(brevoRequests[0].body.htmlContent, undefined);
+await brevoMailer.sendPasswordReset({
+  email: 'admin@example.com',
+  resetToken: 'one_time_reset_token',
+  expiresInMinutes: 30,
+});
+assert.deepEqual(brevoRequests[1].body.to, [{ email: 'admin@example.com' }]);
+assert.match(brevoRequests[1].body.subject, /reset your Pharmacy Manager platform password/i);
+assert.match(brevoRequests[1].body.textContent, /https:\/\/pharmacy-manager\.example\/platform\/reset\/one_time_reset_token/);
+assert.match(brevoRequests[1].body.htmlContent, /href="https:\/\/pharmacy-manager\.example\/platform\/reset\/one_time_reset_token"/);
+assert.match(brevoRequests[1].body.textContent, /expires in 30 minutes/);
+
+const partialBrevoMailer = createOwnerInviteMailer({
+  PUBLIC_APP_URL: 'https://pharmacy-manager.example',
+  BREVO_FROM: 'Pharmacy Manager <no-reply@example.com>',
+});
+assert.equal(partialBrevoMailer.send, null, 'partial Brevo configuration fails closed');
+assert.match(partialBrevoMailer.error, /BREVO_API_KEY/);
+
+const invalidBrevoSenderMailer = createOwnerInviteMailer({
+  PUBLIC_APP_URL: 'https://pharmacy-manager.example',
+  BREVO_API_KEY: 'test-brevo-key',
+  BREVO_FROM: 'not-an-email-address',
+});
+assert.equal(invalidBrevoSenderMailer.send, null, 'invalid Brevo sender addresses fail closed');
+assert.match(invalidBrevoSenderMailer.error, /BREVO_FROM/);
+
+const rejectedBrevoError = await (async () => {
+  const mailer = createOwnerInviteMailer({
+    PUBLIC_APP_URL: 'https://pharmacy-manager.example',
+    BREVO_API_KEY: 'bad-brevo-key',
+    BREVO_FROM: 'Pharmacy Manager <no-reply@example.com>',
+  }, async () => ({ ok: false, status: 401, text: async () => JSON.stringify({ message: 'Key not found' }) }));
+  try {
+    await mailer.sendPasswordReset({ email: 'admin@example.com', resetToken: 'one_time_reset_token', expiresInMinutes: 30 });
+  } catch (error) {
+    return error;
+  }
+  return null;
+})();
+assert.ok(rejectedBrevoError, 'Brevo rejections surface as errors');
+assert.match(rejectedBrevoError.message, /Brevo email API request failed with HTTP 401/);
+assert.equal(rejectedBrevoError.providerMessage, 'Key not found');
+assert.equal(rejectedBrevoError.code, 'EBREVO');
 
 const resendRequests = [];
 const configuredMailer = createOwnerInviteMailer({
