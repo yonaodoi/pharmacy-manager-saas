@@ -1,7 +1,7 @@
-import { FormEvent, useEffect, useState } from 'react';
+import { FormEvent, useEffect, useRef, useState } from 'react';
 import {
   AlertCircle, Building2, CalendarDays, CheckCircle2, ClipboardList, Loader2, Mail, Phone, Send,
-  ShieldCheck, UserRound,
+  ShieldCheck, Sparkles, UserRound, Wand2,
 } from 'lucide-react';
 import { tenantRequest } from '@/lib/tenant-api';
 import { URS_PRIORITIES, ursNeededByDate } from '@/lib/urs';
@@ -9,11 +9,36 @@ import { URS_PRIORITIES, ursNeededByDate } from '@/lib/urs';
 const TOKEN_PATTERN = /^\/urs\/([A-Za-z0-9_-]{43})\/?$/;
 const fieldClass = 'w-full rounded-xl border border-slate-300 bg-slate-50/70 px-3.5 py-2.5 text-sm text-slate-900 outline-none transition placeholder:text-slate-400 focus:border-brand-500 focus:bg-white focus:ring-4 focus:ring-brand-100/80';
 const buttonClass = 'inline-flex w-full items-center justify-center gap-2 rounded-xl bg-brand-700 px-4 py-3.5 text-sm font-semibold text-white shadow-lg shadow-brand-900/20 transition hover:bg-brand-800 disabled:cursor-not-allowed disabled:opacity-60';
+const chipButtonClass = 'inline-flex items-center gap-1.5 rounded-lg border border-slate-300 bg-white px-2.5 py-1.5 text-xs font-semibold text-slate-700 transition hover:border-brand-300 hover:bg-brand-50 disabled:cursor-not-allowed disabled:opacity-60';
 
 type Phase = 'loading' | 'ready' | 'submitted' | 'invalid';
+type AssistFields = { clientName: string; organization: string; service: string; quantity: number; priority: string; neededBy: string; notes: string };
+
+function localSuggestion(fields: AssistFields): string {
+  const priority = URS_PRIORITIES.find((option) => option.value === fields.priority);
+  const parts: string[] = [];
+  parts.push(fields.service.trim()
+    ? `We would like ${fields.service.trim()}${fields.quantity > 1 ? ` (quantity ${fields.quantity})` : ''}.`
+    : 'We would like help with our pharmacy system.');
+  if (fields.organization.trim()) parts.push(`Our pharmacy is ${fields.organization.trim()}.`);
+  if (priority) parts.push(`Priority: ${priority.label} (${priority.timeline.toLowerCase()}).`);
+  if (fields.neededBy) parts.push(`We need it by ${new Date(`${fields.neededBy}T00:00:00`).toLocaleDateString()}.`);
+  if (fields.notes.trim()) parts.push(fields.notes.trim());
+  parts.push('Please contact us to confirm the details and any training we will need.');
+  return parts.join(' ');
+}
+
+function tidyNotes(value: string): string {
+  const cleaned = value.replace(/\s+/g, ' ').trim();
+  if (!cleaned) return '';
+  return cleaned
+    .replace(/(^|[.!?]\s+)([a-z])/g, (_match, prefix: string, letter: string) => prefix + letter.toUpperCase())
+    .replace(/\s+([.!?,;:])/g, '$1');
+}
 
 export function UrsForm() {
   const token = TOKEN_PATTERN.exec(window.location.pathname)?.[1] || '';
+  const formRef = useRef<HTMLFormElement>(null);
   const [phase, setPhase] = useState<Phase>('loading');
   const [expiresAt, setExpiresAt] = useState('');
   const [error, setError] = useState('');
@@ -21,6 +46,10 @@ export function UrsForm() {
   const [priority, setPriority] = useState('normal');
   const [neededBy, setNeededBy] = useState(() => ursNeededByDate('normal'));
   const [fixedPriority, setFixedPriority] = useState<string | null>(null);
+  const [notes, setNotes] = useState('');
+  const [aiAssist, setAiAssist] = useState(false);
+  const [assistError, setAssistError] = useState('');
+  const [polishing, setPolishing] = useState(false);
 
   useEffect(() => {
     if (!token) {
@@ -28,16 +57,61 @@ export function UrsForm() {
       setError('Open the form link that Nayotec Solutions sent you.');
       return;
     }
-    tenantRequest<{ ok: boolean; expiresAt: string; fixedPriority?: string | null }>(`/api/urs/${token}`, '')
+    tenantRequest<{ ok: boolean; expiresAt: string; fixedPriority?: string | null; fixedNeededBy?: string | null; aiAssist?: boolean }>(`/api/urs/${token}`, '')
       .then((result) => {
         setExpiresAt(result.expiresAt);
         const fixed = result.fixedPriority && URS_PRIORITIES.some((option) => option.value === result.fixedPriority) ? result.fixedPriority : null;
         setFixedPriority(fixed);
-        if (fixed) { setPriority(fixed); setNeededBy(ursNeededByDate(fixed)); }
+        if (fixed) {
+          const date = result.fixedNeededBy && /^\d{4}-\d{2}-\d{2}$/.test(result.fixedNeededBy) ? result.fixedNeededBy : ursNeededByDate(fixed);
+          setPriority(fixed);
+          setNeededBy(date);
+        }
+        setAiAssist(Boolean(result.aiAssist));
         setPhase('ready');
       })
       .catch((cause) => { setPhase('invalid'); setError(cause instanceof Error ? cause.message : String(cause)); });
   }, [token]);
+
+  const readFields = (): AssistFields => {
+    const data = formRef.current ? new FormData(formRef.current) : new FormData();
+    return {
+      clientName: String(data.get('clientName') || ''),
+      organization: String(data.get('organization') || ''),
+      service: String(data.get('service') || ''),
+      quantity: Number(data.get('quantity') || 1),
+      priority,
+      neededBy,
+      notes,
+    };
+  };
+
+  const suggestNotes = () => {
+    setAssistError('');
+    setNotes(localSuggestion(readFields()));
+  };
+
+  const improveNotes = async () => {
+    const fields = readFields();
+    if (!fields.notes.trim()) {
+      setAssistError('Type a few words first, or use "Suggest from my answers".');
+      return;
+    }
+    if (!aiAssist) {
+      setNotes(tidyNotes(fields.notes));
+      return;
+    }
+    setPolishing(true); setAssistError('');
+    try {
+      const result = await tenantRequest<{ suggestion: string }>(`/api/urs/${token}/assist`, '', { mode: 'rephrase', fields });
+      setNotes(result.suggestion);
+    } catch (cause) {
+      setNotes(tidyNotes(fields.notes));
+      setAssistError(`${cause instanceof Error ? cause.message : String(cause)} Used basic polishing instead.`);
+    } finally {
+      setPolishing(false);
+    }
+  };
 
   const submit = async (event: FormEvent<HTMLFormElement>) => {
     event.preventDefault();
@@ -52,7 +126,7 @@ export function UrsForm() {
         phone: data.get('phone'),
         service: data.get('service'),
         quantity: Number(data.get('quantity') || 1),
-        priority: data.get('priority'),
+        priority: data.get('priority') || '',
         neededBy: data.get('neededBy') || '',
         notes: data.get('notes'),
         website: data.get('website'),
@@ -107,7 +181,7 @@ export function UrsForm() {
           )}
 
           {phase === 'ready' && (
-            <form onSubmit={submit} className="space-y-4">
+            <form ref={formRef} onSubmit={submit} className="space-y-4">
               {error && <div role="alert" className="flex items-start gap-2.5 rounded-xl border border-red-200 bg-red-50 px-3.5 py-3 text-sm text-red-700"><AlertCircle size={17} className="mt-0.5 shrink-0" /><span>{error}</span></div>}
               <div className="grid gap-4 sm:grid-cols-2">
                 <div>
@@ -154,12 +228,21 @@ export function UrsForm() {
                 </div>
                 <div className="sm:col-span-2">
                   <label className="mb-1.5 block text-sm font-medium text-slate-700" htmlFor="urs-needed">Needed by *</label>
-                  <div className="relative"><CalendarDays size={15} className="pointer-events-none absolute left-3 top-3 text-slate-400" /><input id="urs-needed" name="neededBy" type="date" required value={neededBy} onChange={(event) => setNeededBy(event.target.value)} className={`${fieldClass} pl-9`} /></div>
-                  <p className="mt-1.5 text-xs text-slate-500">Suggested from the priority you choose; you can change it.</p>
+                  <div className="relative"><CalendarDays size={15} className="pointer-events-none absolute left-3 top-3 text-slate-400" /><input id="urs-needed" name="neededBy" type="date" required value={neededBy} onChange={(event) => setNeededBy(event.target.value)} disabled={Boolean(fixedPriority)} className={`${fieldClass} pl-9 disabled:bg-slate-100 disabled:text-slate-500`} /></div>
+                  <p className="mt-1.5 text-xs text-slate-500">{fixedPriority ? 'Set by Nayotec Solutions with the priority; it cannot be changed.' : 'Suggested from the priority you choose; you can change it.'}</p>
                 </div>
                 <div className="sm:col-span-2">
                   <label className="mb-1.5 block text-sm font-medium text-slate-700" htmlFor="urs-notes">Tell us more</label>
-                  <textarea id="urs-notes" name="notes" rows={4} maxLength={2000} className={fieldClass} placeholder="Anything else we should know about your request?" />
+                  <textarea id="urs-notes" name="notes" rows={4} maxLength={2000} value={notes} onChange={(event) => setNotes(event.target.value)} className={fieldClass} placeholder="Anything else we should know about your request?" />
+                  <div className="mt-2 flex flex-wrap items-center gap-2">
+                    <button type="button" onClick={suggestNotes} className={chipButtonClass}><Sparkles size={13} />Suggest from my answers</button>
+                    <button type="button" onClick={() => void improveNotes()} disabled={polishing} className={chipButtonClass}>
+                      {polishing ? <Loader2 size={13} className="animate-spin" /> : <Wand2 size={13} />}
+                      {polishing ? 'Improving…' : aiAssist ? 'Improve with AI' : 'Tidy up'}
+                    </button>
+                    <span className="text-[11px] text-slate-400">{aiAssist ? 'AI help is available for this form.' : 'Works from your answers; AI is not configured.'}</span>
+                  </div>
+                  {assistError && <p className="mt-1 text-xs text-amber-700">{assistError}</p>}
                 </div>
               </div>
               <div className="hidden" aria-hidden="true">

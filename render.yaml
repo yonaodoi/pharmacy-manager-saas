@@ -35,3 +35,9 @@ services:
         sync: false
       - key: RENDER_DEPLOY_HOOK_URL
         sync: false
+      - key: URS_AI_API_KEY
+        sync: false
+      - key: URS_AI_API_URL
+        sync: false
+      - key: URS_AI_MODEL
+        sync: false

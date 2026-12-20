@@ -806,6 +806,20 @@ const clientOrderPool = {
   }),
 };
 const platformWithOrders = createPlatformControl({ pool: clientOrderPool, bootstrapSecret: '', ownerInviteMailer: resetMailer });
+const assistantCalls = [];
+const platformWithOrdersAndAi = createPlatformControl({
+  pool: clientOrderPool,
+  bootstrapSecret: '',
+  ownerInviteMailer: resetMailer,
+  ursAssistant: {
+    available: true,
+    error: null,
+    suggest: async ({ mode, fields }) => {
+      assistantCalls.push({ mode, fields });
+      return 'Polished requirements text.';
+    },
+  },
+});
 const orderHeaders = { authorization: 'Bearer release-token' };
 const emptyOrders = await platformWithOrders.handle({ method: 'GET', route: '/api/platform/client-orders', headers: orderHeaders, body: {} });
 assert.deepEqual(emptyOrders.body.orders, []);
@@ -890,6 +904,7 @@ const invalidPriorityLink = await platformWithOrders.handle({
 assert.equal(invalidPriorityLink.status, 400, 'invalid fixed priorities are rejected');
 const fixedLinkInfo = await platformWithOrders.handleUrs({ method: 'GET', route: `/api/urs/${fixedLink.body.token}`, body: {} });
 assert.equal(fixedLinkInfo.body.fixedPriority, 'urgent', 'the client form sees the fixed priority');
+assert.match(fixedLinkInfo.body.fixedNeededBy, /^\d{4}-\d{2}-\d{2}$/, 'a fixed priority comes with a fixed needed-by date');
 const fixedSubmission = await platformWithOrders.handleUrs({
   method: 'POST', route: `/api/urs/${fixedLink.body.token}`,
   body: { clientName: 'Fixed Priority Client', service: 'Support', priority: 'normal', neededBy: '2027-03-01' },
@@ -898,6 +913,28 @@ assert.equal(fixedSubmission.status, 201);
 const fixedOrder = (await platformWithOrders.handle({ method: 'GET', route: '/api/platform/client-orders', headers: orderHeaders, body: {} }))
   .body.orders.find((order) => order.clientName === 'Fixed Priority Client');
 assert.equal(fixedOrder.priority, 'urgent', 'the priority fixed by the admin wins over the client choice');
+assert.equal(fixedOrder.neededBy, fixedLinkInfo.body.fixedNeededBy, 'the date fixed by the admin wins over the client choice');
+const assistLink = await platformWithOrdersAndAi.handle({ method: 'POST', route: '/api/platform/urs-links', headers: orderHeaders, body: { priority: 'high' } });
+const assistInfo = await platformWithOrdersAndAi.handleUrs({ method: 'GET', route: `/api/urs/${assistLink.body.token}`, body: {} });
+assert.equal(assistInfo.body.aiAssist, true, 'the form learns when AI help is available');
+const assisted = await platformWithOrdersAndAi.handleUrs({
+  method: 'POST', route: `/api/urs/${assistLink.body.token}/assist`,
+  body: { mode: 'rephrase', fields: { service: 'Support', notes: 'need help asap', priority: 'normal', neededBy: '2027-01-01' } },
+});
+assert.equal(assisted.status, 200);
+assert.equal(assisted.body.suggestion, 'Polished requirements text.');
+assert.equal(assistantCalls[0].mode, 'rephrase');
+assert.equal(assistantCalls[0].fields.priority, 'high', 'the assistant receives the fixed priority');
+assert.equal(assistantCalls[0].fields.neededBy, assistInfo.body.fixedNeededBy, 'the assistant receives the fixed date');
+const invalidAssistMode = await platformWithOrdersAndAi.handleUrs({ method: 'POST', route: `/api/urs/${assistLink.body.token}/assist`, body: { mode: 'other' } });
+assert.equal(invalidAssistMode.status, 400);
+const platformWithoutAi = createPlatformControl({
+  pool: clientOrderPool, bootstrapSecret: '', ownerInviteMailer: resetMailer,
+  ursAssistant: { available: false, error: 'AI assistance is not configured.', suggest: null },
+});
+const noAiLink = await platformWithoutAi.handle({ method: 'POST', route: '/api/platform/urs-links', headers: orderHeaders, body: {} });
+const noAiAssist = await platformWithoutAi.handleUrs({ method: 'POST', route: `/api/urs/${noAiLink.body.token}/assist`, body: { mode: 'suggest', fields: {} } });
+assert.equal(noAiAssist.status, 503, 'AI assistance fails closed when it is not configured');
 const publicLink = await platformWithOrders.handleUrs({ method: 'GET', route: `/api/urs/${issuedLink.body.token}`, body: {} });
 assert.equal(publicLink.status, 200);
 assert.equal(publicLink.body.expiresAt, issuedLink.body.expiresAt);
@@ -916,6 +953,8 @@ const ordersAfterSubmit = await platformWithOrders.handle({ method: 'GET', route
 assert.equal(ordersAfterSubmit.body.orders.some((order) => order.clientName === 'John Okello' && order.source === 'client'), true);
 const reusedLink = await platformWithOrders.handleUrs({ method: 'GET', route: `/api/urs/${issuedLink.body.token}`, body: {} });
 assert.equal(reusedLink.status, 410, 'a submitted link cannot be used again');
+const usedLinkAssist = await platformWithOrdersAndAi.handleUrs({ method: 'POST', route: `/api/urs/${issuedLink.body.token}/assist`, body: { mode: 'rephrase', fields: {} } });
+assert.equal(usedLinkAssist.status, 410, 'submitted links cannot call the assistant');
 const secondLink = await platformWithOrders.handle({ method: 'POST', route: '/api/platform/urs-links', headers: orderHeaders, body: {} });
 const invalidUrsOrder = await platformWithOrders.handleUrs({ method: 'POST', route: `/api/urs/${secondLink.body.token}`, body: { clientName: 'A' } });
 assert.equal(invalidUrsOrder.status, 400, 'invalid client submissions are rejected');

@@ -1,5 +1,6 @@
 import crypto from 'node:crypto';
 import { parseDeployHook } from './release-publisher.mjs';
+import { createUrsAssistant } from './urs-assistant.mjs';
 
 const SESSION_TTL_MS = 12 * 60 * 60 * 1000;
 const PASSWORD_RESET_TTL_MS = 30 * 60 * 1000;
@@ -24,9 +25,17 @@ const validSlug = (slug) => /^[a-z0-9](?:[a-z0-9-]{0,48}[a-z0-9])$/.test(slug);
 const CLIENT_ORDER_STATUSES = ['new', 'in_progress', 'completed', 'cancelled'];
 const CLIENT_ORDER_PRIORITIES = ['normal', 'high', 'urgent'];
 const CLIENT_ORDER_EVENTS = ['client_order_recorded', 'client_order_updated'];
+const PRIORITY_DAYS = { normal: 14, high: 7, urgent: 2 };
 const URS_LINK_TTL_MS = 14 * 24 * 60 * 60 * 1000;
 const URS_LINK_EVENTS = ['urs_link_issued', 'urs_link_used'];
 const URS_TOKEN = /^[A-Za-z0-9_-]{43}$/;
+const isDay = (value) => /^\d{4}-\d{2}-\d{2}$/.test(String(value || ''))
+  && !Number.isNaN(new Date(`${value}T00:00:00`).getTime());
+function suggestedNeededBy(priority, from = new Date()) {
+  const date = new Date(from);
+  date.setDate(date.getDate() + (PRIORITY_DAYS[priority] || PRIORITY_DAYS.normal));
+  return `${date.getFullYear()}-${String(date.getMonth() + 1).padStart(2, '0')}-${String(date.getDate()).padStart(2, '0')}`;
+}
 const orderText = (value, max) => String(value ?? '').trim().slice(0, max);
 const validPhone = (value) => /^[+0-9()\s.-]{7,30}$/.test(value);
 
@@ -95,7 +104,11 @@ export async function withTenantTransaction(pool, context, operation) {
   }
 }
 
-export function createPlatformControl({ pool, bootstrapSecret, ownerInviteMailer, releasePublisher = null }) {
+export function createPlatformControl({ pool, bootstrapSecret, ownerInviteMailer, releasePublisher = null, ursAssistant = null }) {
+  const assistant = ursAssistant || createUrsAssistant();
+  const assistantUsage = new Map();
+  const ASSISTANT_LIMIT = 20;
+  const ASSISTANT_WINDOW_MS = 60 * 60 * 1000;
   const readAdmin = async (headers) => {
     const token = String(headers.authorization || '').replace(/^Bearer\s+/i, '');
     if (!token) return null;
@@ -238,32 +251,52 @@ export function createPlatformControl({ pool, bootstrapSecret, ownerInviteMailer
 
   const handleUrs = async ({ method, route, body }) => {
     if (!pool) return apiError(503, 'Client order intake is not configured.');
-    const match = /^\/api\/urs\/([A-Za-z0-9_-]{43})$/.exec(route);
+    const match = /^\/api\/urs\/([A-Za-z0-9_-]{43})(\/assist)?$/.exec(route);
     if (!match) return apiError(404, 'Client order route not found.');
     try {
       const state = await ursLinkState(match[1]);
       if (state.status !== 200) return apiError(state.status, state.error);
+      const fixedPriority = CLIENT_ORDER_PRIORITIES.includes(state.row.details.fixedPriority) ? state.row.details.fixedPriority : null;
+      const fixedNeededBy = fixedPriority
+        ? (isDay(state.row.details.fixedNeededBy) ? state.row.details.fixedNeededBy : suggestedNeededBy(fixedPriority))
+        : null;
+      if (match[2]) {
+        if (method !== 'POST') return apiError(405, 'Use POST for AI assistance.');
+        if (!assistant.available) return apiError(503, assistant.error);
+        const request = body && typeof body === 'object' && !Array.isArray(body) ? body : {};
+        const mode = request.mode === 'rephrase' ? 'rephrase' : request.mode === 'suggest' ? 'suggest' : '';
+        if (!mode) return apiError(400, 'Choose whether to suggest or rephrase the requirements.');
+        const key = hashToken(match[1]);
+        const now = Date.now();
+        const recent = (assistantUsage.get(key) || []).filter((time) => now - time < ASSISTANT_WINDOW_MS);
+        if (recent.length >= ASSISTANT_LIMIT) return apiError(429, 'Too many AI requests for this link. Try again later.');
+        assistantUsage.set(key, [...recent, now]);
+        try {
+          const fields = fixedPriority ? { ...request.fields, priority: fixedPriority, neededBy: fixedNeededBy } : request.fields;
+          const suggestion = await assistant.suggest({ mode, fields });
+          return { status: 200, body: { suggestion } };
+        } catch (error) {
+          console.error('URS AI assistance failed:', error.code || error.message);
+          return apiError(502, 'The AI assistant is unavailable right now. You can still write your requirements yourself.');
+        }
+      }
       if (method === 'GET') {
         return {
           status: 200,
-          body: {
-            ok: true,
-            expiresAt: state.row.details.expiresAt,
-            fixedPriority: CLIENT_ORDER_PRIORITIES.includes(state.row.details.fixedPriority) ? state.row.details.fixedPriority : null,
-          },
+          body: { ok: true, expiresAt: state.row.details.expiresAt, fixedPriority, fixedNeededBy, aiAssist: assistant.available },
         };
       }
       if (method !== 'POST') return apiError(405, 'Use GET or POST with this form link.');
-      const input = body && typeof body === 'object' && !Array.isArray(body) ? body : {};
+      const source = body && typeof body === 'object' && !Array.isArray(body) ? body : {};
       // Hidden-field honeypot: bots get a normal-looking success without saving an order.
-      if (String(input.website || '').trim()) return { status: 201, body: { ok: true } };
+      if (String(source.website || '').trim()) return { status: 201, body: { ok: true } };
+      // A priority fixed by the platform admin also fixes the needed-by date.
+      const input = fixedPriority ? { ...source, priority: fixedPriority, neededBy: fixedNeededBy } : source;
       const validated = validateClientOrder(input);
       if (validated.error) return apiError(400, validated.error);
       const timestamp = new Date().toISOString();
-      const fixedPriority = CLIENT_ORDER_PRIORITIES.includes(state.row.details.fixedPriority) ? state.row.details.fixedPriority : null;
       const order = {
         ...validated.order,
-        ...(fixedPriority ? { priority: fixedPriority } : {}),
         id: crypto.randomUUID(),
         status: 'new',
         source: 'client',
@@ -885,13 +918,14 @@ export function createPlatformControl({ pool, bootstrapSecret, ownerInviteMailer
           return apiError(400, 'Choose a valid priority.');
         }
         const fixedPriority = requestedPriority || null;
+        const fixedNeededBy = fixedPriority ? suggestedNeededBy(fixedPriority) : null;
         const token = crypto.randomBytes(32).toString('base64url');
         const expiresAt = new Date(Date.now() + URS_LINK_TTL_MS).toISOString();
         const path = `/urs/${token}`;
         await transaction(async (client) => {
           await client.query(
             `INSERT INTO platform_activity (admin_id, action, details) VALUES ($1, $2, $3::jsonb)`,
-            [admin.id, URS_LINK_EVENTS[0], JSON.stringify({ tokenHash: hashToken(token), expiresAt, createdBy: admin.email, ...(fixedPriority ? { fixedPriority } : {}) })],
+            [admin.id, URS_LINK_EVENTS[0], JSON.stringify({ tokenHash: hashToken(token), expiresAt, createdBy: admin.email, ...(fixedPriority ? { fixedPriority, fixedNeededBy } : {}) })],
           );
           if (!wantsEmail) return;
           try {
@@ -911,7 +945,7 @@ export function createPlatformControl({ pool, bootstrapSecret, ownerInviteMailer
             throw deliveryError;
           }
         });
-        return { status: 201, body: { token, path, expiresAt, emailedTo: wantsEmail ? email : null, fixedPriority } };
+        return { status: 201, body: { token, path, expiresAt, emailedTo: wantsEmail ? email : null, fixedPriority, fixedNeededBy } };
       }
 
       if (route === '/api/platform/tokens' && method === 'GET') {
