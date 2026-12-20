@@ -1,30 +1,15 @@
 import { FormEvent, useEffect, useState } from 'react';
-import { AlertCircle, ArrowRight, Building2, CheckCircle2, CircleAlert, KeyRound, Loader2, LogOut, ShieldCheck, Sparkles, UserRound } from 'lucide-react';
+import { AlertCircle, ArrowRight, Building2, CheckCircle2, KeyRound, Loader2, LogOut, ShieldCheck, Sparkles, UserRound } from 'lucide-react';
 import { VendorCredit } from '@/components/Vendor';
+import { TenantWorkspace } from '@/components/TenantWorkspace';
+import { tenantRequest as request, type TenantIdentity } from '@/lib/tenant-api';
 
 const TOKEN_KEY = 'pharmacy-tenant-owner-session';
 const INVITE_REDEEMED_KEY = 'pharmacy-tenant-invite-redeemed';
 const REDEEMED_INVITE_TOKEN_KEY = 'pharmacy-tenant-redeemed-token';
 
-type TenantIdentity = {
-  owner: { id: string; username: string; email: string; displayName: string; role: 'owner' };
-  tenant: { id: string; pharmacyId: string; slug: string; name: string };
-  token: string;
-};
-
 const fieldClass = 'w-full rounded-xl border border-slate-300 bg-slate-50/70 px-3.5 py-2.5 text-sm text-slate-900 outline-none transition placeholder:text-slate-400 focus:border-brand-500 focus:bg-white focus:ring-4 focus:ring-brand-100/80';
 const buttonClass = 'inline-flex w-full items-center justify-center gap-2 rounded-xl bg-brand-700 px-4 py-3.5 text-sm font-semibold text-white shadow-lg shadow-brand-900/20 transition hover:bg-brand-800 disabled:cursor-not-allowed disabled:opacity-60';
-
-async function request<T>(route: string, token: string, body?: unknown): Promise<T> {
-  const response = await fetch(route, {
-    method: body === undefined ? 'GET' : 'POST',
-    headers: { 'Content-Type': 'application/json', ...(token ? { Authorization: `Bearer ${token}` } : {}) },
-    body: body === undefined ? undefined : JSON.stringify(body),
-  });
-  const result = await response.json().catch(() => ({}));
-  if (!response.ok) throw new Error(result.error || `Request failed (${response.status}).`);
-  return result as T;
-}
 
 export function TenantLogin() {
   const inviteFromUrl = new URLSearchParams(window.location.search).get('invite') || '';
@@ -127,7 +112,7 @@ export function TenantLogin() {
           <div className="flex items-center gap-3 rounded-2xl border border-white/10 bg-white/[0.07] px-4 py-3.5"><KeyRound size={17} className="text-amber-200" /> Activate your account with your invite link</div>
         </div>
       </div>
-      <p className="relative flex items-center gap-2 text-xs text-white/60"><ShieldCheck size={14} className="text-emerald-200" /> Pharmacy workflows are enabled after tenant migration is complete.</p>
+      <p className="relative flex items-center gap-2 text-xs text-white/60"><ShieldCheck size={14} className="text-emerald-200" /> Your pharmacy records, connected securely to your owner account.</p>
     </section>
   );
 
@@ -171,15 +156,7 @@ export function TenantLogin() {
               </div>
             </div>
 
-            <div className="mt-6 rounded-2xl border border-amber-200 bg-amber-50 p-5 text-amber-950">
-              <div className="flex items-start gap-3">
-                <CircleAlert className="mt-0.5 shrink-0 text-amber-700" size={20} />
-                <div>
-                  <h2 className="font-semibold">Your owner sign-in is ready</h2>
-                  <p className="mt-1 text-sm leading-6 text-amber-900">Pharmacy workflows are still being migrated to tenant-scoped storage. Business access stays disabled until that migration and its isolation checks are complete. Your platform administrator will let you know when the workspace opens.</p>
-                </div>
-              </div>
-            </div>
+            <TenantWorkspace identity={identity} token={token} />
           </div>
         </div>
       </main>

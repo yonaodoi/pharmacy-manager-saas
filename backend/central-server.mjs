@@ -3643,7 +3643,9 @@ const server = http.createServer(async (req, res) => {
   // may have run while waiting). Everything after it is synchronous.
   const readBody = async (...a) => { const b = await readRequestBody(...a); S = active; return b; };
   try {
-    if (TENANT_SAAS_MODE && route.startsWith('/api/tenant-business/')) {
+    // Tenant business routes are always isolated by the signed-in owner's membership, so they
+    // stay available even when the deployment is not in the global fail-closed SaaS mode.
+    if (route.startsWith('/api/tenant-business/')) {
       let tenantIdentity;
       try {
         tenantIdentity = await resolveTenantRequestIdentity(platformPool, req.headers);
@@ -3680,6 +3682,9 @@ const server = http.createServer(async (req, res) => {
         } catch (error) {
           if (error?.code === '23505') {
             return json(req, res, 409, { data: null, error: { message: 'A category with this name already exists.', code: 'duplicate_category' } });
+          }
+          if (error?.code === '42P01') {
+            return json(req, res, 503, { data: null, error: { message: 'Tenant business storage is not ready yet. Ask your platform administrator to apply the tenant business migration.', code: 'tenant_business_storage_unavailable' } });
           }
           if (error?.status) return json(req, res, error.status, { data: null, error: { message: error.message, code: error.code } });
           throw error;
