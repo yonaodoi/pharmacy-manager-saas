@@ -3,7 +3,7 @@ import {
   Activity, Ban, Building2, CalendarDays, Check, CheckCheck, CheckCircle2, CircleAlert, ClipboardList, Copy, GitBranch, KeyRound, Layers, Loader2,
   LogOut, Link2, Mail, Phone, Plus, PlayCircle, RefreshCw, Rocket, ShieldCheck, Sparkles, UserRound, Users, XCircle,
 } from 'lucide-react';
-import { URS_PRIORITIES } from '@/lib/urs';
+import { URS_PRIORITIES, ursNeededByDate } from '@/lib/urs';
 
 type Tenant = {
   id: string;
@@ -290,6 +290,8 @@ export function PlatformDashboard() {
   const [orderNotice, setOrderNotice] = useState<{ kind: 'success' | 'error'; message: string } | null>(null);
   const [savingOrder, setSavingOrder] = useState(false);
   const [updatingOrderId, setUpdatingOrderId] = useState<string | null>(null);
+  const [orderPriority, setOrderPriority] = useState('normal');
+  const [orderNeededBy, setOrderNeededBy] = useState(() => ursNeededByDate('normal'));
   const [ursLink, setUrsLink] = useState<{ url: string; expiresAt: string; emailedTo?: string | null } | null>(null);
   const [creatingUrsLink, setCreatingUrsLink] = useState(false);
   const [sendingUrsLink, setSendingUrsLink] = useState(false);
@@ -666,6 +668,8 @@ export function PlatformDashboard() {
       });
       setClientOrders((orders) => [result.order, ...orders]);
       form.reset();
+      setOrderPriority('normal');
+      setOrderNeededBy(ursNeededByDate('normal'));
       setOrderNotice({ kind: 'success', message: `Order from ${result.order.clientName} recorded.` });
     } catch (cause) {
       setOrderNotice({ kind: 'error', message: cause instanceof Error ? cause.message : String(cause) });
@@ -681,6 +685,20 @@ export function PlatformDashboard() {
       const result = await request<{ order: ClientOrder }>(`/api/platform/client-orders/${order.id}`, token, { status }, 'PATCH');
       setClientOrders((orders) => orders.map((item) => (item.id === result.order.id ? result.order : item)));
       setOrderNotice({ kind: 'success', message: `Order from ${result.order.clientName} marked ${label(status)}.` });
+    } catch (cause) {
+      setOrderNotice({ kind: 'error', message: cause instanceof Error ? cause.message : String(cause) });
+    } finally {
+      setUpdatingOrderId(null);
+    }
+  };
+
+  const updateOrderPriority = async (order: ClientOrder, priority: string) => {
+    if (updatingOrderId || priority === order.priority) return;
+    setUpdatingOrderId(order.id); setOrderNotice(null);
+    try {
+      const result = await request<{ order: ClientOrder }>(`/api/platform/client-orders/${order.id}`, token, { priority }, 'PATCH');
+      setClientOrders((orders) => orders.map((item) => (item.id === result.order.id ? result.order : item)));
+      setOrderNotice({ kind: 'success', message: `${result.order.clientName}'s order priority set to ${label(priority)}.` });
     } catch (cause) {
       setOrderNotice({ kind: 'error', message: cause instanceof Error ? cause.message : String(cause) });
     } finally {
@@ -1092,8 +1110,8 @@ export function PlatformDashboard() {
                 <div><label className="mb-1 block text-xs font-semibold text-slate-600" htmlFor="order-phone">Phone</label><input id="order-phone" name="phone" type="tel" maxLength={30} className={fieldClass} placeholder="+256 ..." /></div>
                 <div className="sm:col-span-2"><label className="mb-1 block text-xs font-semibold text-slate-600" htmlFor="order-service">Product or service requested *</label><input id="order-service" name="service" required minLength={2} maxLength={200} className={fieldClass} placeholder="e.g. Pharmacy Manager installation and setup" /></div>
                 <div><label className="mb-1 block text-xs font-semibold text-slate-600" htmlFor="order-quantity">Quantity</label><input id="order-quantity" name="quantity" type="number" min={1} max={100000} defaultValue={1} className={fieldClass} /></div>
-                <div><label className="mb-1 block text-xs font-semibold text-slate-600" htmlFor="order-priority">Priority</label><select id="order-priority" name="priority" defaultValue="normal" className={fieldClass}>{URS_PRIORITIES.map((priority) => <option key={priority.value} value={priority.value}>{priority.label} — {priority.timeline.toLowerCase()}</option>)}</select></div>
-                <div className="sm:col-span-2"><label className="mb-1 block text-xs font-semibold text-slate-600" htmlFor="order-needed">Needed by *</label><input id="order-needed" name="neededBy" type="date" required className={fieldClass} /></div>
+                <div><label className="mb-1 block text-xs font-semibold text-slate-600" htmlFor="order-priority">Priority</label><select id="order-priority" name="priority" value={orderPriority} onChange={(event) => { setOrderPriority(event.target.value); setOrderNeededBy(ursNeededByDate(event.target.value)); }} className={fieldClass}>{URS_PRIORITIES.map((priority) => <option key={priority.value} value={priority.value}>{priority.label} — {priority.timeline.toLowerCase()}</option>)}</select></div>
+                <div className="sm:col-span-2"><label className="mb-1 block text-xs font-semibold text-slate-600" htmlFor="order-needed">Needed by *</label><input id="order-needed" name="neededBy" type="date" required value={orderNeededBy} onChange={(event) => setOrderNeededBy(event.target.value)} className={fieldClass} /><p className="mt-1 text-[11px] text-slate-500">Suggested from the priority; you can change it.</p></div>
                 <div className="sm:col-span-2"><label className="mb-1 block text-xs font-semibold text-slate-600" htmlFor="order-notes">Requirements / notes</label><textarea id="order-notes" name="notes" rows={3} maxLength={2000} className={fieldClass} placeholder="Anything else the client asked for..." /></div>
               </div>
               <button className={`${buttonClass} mt-4 w-full`} disabled={savingOrder}>{savingOrder ? <Loader2 size={16} className="animate-spin" /> : <Plus size={16} />}{savingOrder ? 'Recording...' : 'Record order'}</button>
@@ -1115,7 +1133,16 @@ export function PlatformDashboard() {
                         <div className="mt-0.5 text-xs text-slate-500">{order.service} · Qty {order.quantity}</div>
                       </div>
                       <div className="flex flex-wrap items-center gap-1.5">
-                        <span title={URS_PRIORITIES.find((priority) => priority.value === order.priority)?.timeline} className={`rounded-full px-2 py-0.5 text-[11px] font-semibold ${order.priority === 'urgent' ? 'bg-red-50 text-red-700' : order.priority === 'high' ? 'bg-amber-50 text-amber-800' : 'bg-slate-100 text-slate-600'}`}>{label(order.priority)}</span>
+                        <select
+                          aria-label={`Priority for ${order.clientName}`}
+                          title={URS_PRIORITIES.find((priority) => priority.value === order.priority)?.timeline}
+                          value={order.priority}
+                          onChange={(event) => void updateOrderPriority(order, event.target.value)}
+                          disabled={updatingOrderId === order.id}
+                          className={`cursor-pointer rounded-full border-0 px-2 py-0.5 text-[11px] font-semibold outline-none ring-1 ring-inset ring-transparent transition focus:ring-teal-300 disabled:opacity-60 ${order.priority === 'urgent' ? 'bg-red-50 text-red-700' : order.priority === 'high' ? 'bg-amber-50 text-amber-800' : 'bg-slate-100 text-slate-600'}`}
+                        >
+                          {URS_PRIORITIES.map((priority) => <option key={priority.value} value={priority.value}>{priority.label}</option>)}
+                        </select>
                         <span className={`rounded-full px-2 py-0.5 text-[11px] font-semibold ring-1 ring-inset ${order.status === 'completed' ? 'bg-emerald-50 text-emerald-700 ring-emerald-200' : order.status === 'cancelled' ? 'bg-slate-100 text-slate-600 ring-slate-200' : order.status === 'in_progress' ? 'bg-amber-50 text-amber-800 ring-amber-200' : 'bg-sky-50 text-sky-700 ring-sky-200'}`}>{label(order.status)}</span>
                       </div>
                     </div>

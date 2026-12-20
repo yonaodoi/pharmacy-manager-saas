@@ -847,6 +847,13 @@ const missingOrder = await platformWithOrders.handle({
 });
 assert.equal(missingOrder.status, 404);
 assert.equal(clientOrderEvents.length, 2, 'invalid updates do not add events');
+const reprioritizedOrder = await platformWithOrders.handle({
+  method: 'PATCH', route: `/api/platform/client-orders/${createdOrder.body.order.id}`, headers: orderHeaders,
+  body: { priority: 'urgent' },
+});
+assert.equal(reprioritizedOrder.status, 200);
+assert.equal(reprioritizedOrder.body.order.priority, 'urgent', 'admins can fix a client order priority');
+assert.equal(reprioritizedOrder.body.order.status, 'in_progress', 'a priority fix keeps the rest of the order');
 
 const issuedLink = await platformWithOrders.handle({ method: 'POST', route: '/api/platform/urs-links', headers: orderHeaders, body: {} });
 assert.equal(issuedLink.status, 201);
