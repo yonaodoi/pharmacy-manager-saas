@@ -304,6 +304,17 @@ assert.match(notificationMail.body.text, /Client: Grace/);
 assert.match(notificationMail.body.text, /Priority: High \(reply within 7 days\)/);
 assert.match(notificationMail.body.text, /https:\/\/pharmacy-manager\.example\/platform/);
 assert.match(notificationMail.body.html, /Needed by/);
+await configuredMailer.sendClientEmailNotice({
+  email: 'admin@example.com',
+  clientEmail: 'grace@example.com',
+  clientName: 'Grace',
+  expiresAt: '2027-01-15T10:00:00.000Z',
+});
+const clientNoticeMail = resendRequests.at(-1);
+assert.equal(clientNoticeMail.body.to, 'admin@example.com');
+assert.match(clientNoticeMail.body.subject, /URS form link sent to grace@example\.com/);
+assert.match(clientNoticeMail.body.text, /Client email: grace@example\.com/);
+assert.match(clientNoticeMail.body.html, /Open the platform dashboard/);
 
 const rejectedMailer = createOwnerInviteMailer({
   PUBLIC_APP_URL: 'https://pharmacy-manager.example',
@@ -401,12 +412,14 @@ let resetAttempts = 0;
 let deliveredResetEmail;
 let deliveredUrsEmail;
 let deliveredOrderNotification;
+let deliveredClientEmailNotice;
 let savedPassword;
 let resetSessionsDeleted = false;
 const resetMailer = {
   sendPasswordReset: async (message) => { deliveredResetEmail = message; },
   sendUrsLink: async (message) => { deliveredUrsEmail = message; },
   sendOrderNotification: async (message) => { deliveredOrderNotification = message; },
+  sendClientEmailNotice: async (message) => { deliveredClientEmailNotice = message; },
 };
 const resetPool = {
   query: async (sql, params = []) => {
@@ -886,6 +899,8 @@ assert.equal(emailedLink.body.emailedTo, 'client@example.com');
 assert.equal(deliveredUrsEmail.email, 'client@example.com');
 assert.equal(deliveredUrsEmail.formPath, emailedLink.body.path);
 assert.equal(deliveredUrsEmail.expiresInDays, 14);
+assert.equal(deliveredClientEmailNotice.email, 'admin@example.com', 'the platform admin is notified when a client email is sent');
+assert.equal(deliveredClientEmailNotice.clientEmail, 'client@example.com');
 const invalidEmailLink = await platformWithOrders.handle({
   method: 'POST', route: '/api/platform/urs-links', headers: orderHeaders,
   body: { email: 'not-an-email' },

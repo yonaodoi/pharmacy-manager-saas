@@ -19,6 +19,7 @@ const owner = {
 let inviteHash = hash(inviteToken);
 let membershipStatus = 'invited';
 let tenantStatus = 'active';
+let inviteValid = true;
 let rejectUsername = true;
 let credentials = null;
 const sessions = new Map();
@@ -28,9 +29,12 @@ const calls = [];
 const pool = {
   async query(sql, params = []) {
     calls.push({ sql, params });
-    if (sql.includes('WHERE m.invite_token_hash = $1')) {
-      const eligible = params[0] === inviteHash && membershipStatus === 'invited' && tenantStatus === 'active';
-      return { rows: eligible ? [{ id: owner.membership_id }] : [], rowCount: eligible ? 1 : 0 };
+    if (sql.includes('WHERE m.invite_token_hash = $1') && sql.includes('tenant_status')) {
+      const matches = params[0] === inviteHash;
+      return {
+        rows: matches ? [{ id: owner.membership_id, status: membershipStatus, invite_valid: inviteValid, tenant_status: tenantStatus }] : [],
+        rowCount: matches ? 1 : 0,
+      };
     }
     if (sql.includes('FROM tenant_owner_sessions s')) {
       const session = sessions.get(params[0]);
@@ -50,7 +54,7 @@ const pool = {
         calls.push({ sql, params });
         if (['BEGIN', 'COMMIT', 'ROLLBACK'].includes(sql)) return { rows: [], rowCount: 0 };
         if (sql.includes('FOR UPDATE OF m, t')) {
-          const eligible = params[0] === inviteHash && membershipStatus === 'invited' && tenantStatus === 'active';
+          const eligible = params[0] === inviteHash && membershipStatus === 'invited' && tenantStatus === 'active' && inviteValid;
           return { rows: eligible ? [{ ...owner }] : [], rowCount: eligible ? 1 : 0 };
         }
         if (sql.startsWith('INSERT INTO tenant_owner_credentials')) {
@@ -104,13 +108,33 @@ const pool = {
 };
 
 const auth = createTenantAuth({ pool });
-const duplicateUsername = await auth.handle({
+tenantStatus = 'provisioning';
+const inactiveTenant = await auth.handle({
   method: 'POST',
   route: '/api/tenant-auth/redeem',
   headers: {},
   body: { inviteToken, username: 'OwnerOne', password: 'a-secure-owner-password' },
 });
-assert.equal(duplicateUsername.status, 409, 'duplicate usernames within a pharmacy are rejected');
+assert.equal(inactiveTenant.status, 409, 'owners cannot redeem before their pharmacy is active');
+assert.match(inactiveTenant.body.error, /not active/i);
+tenantStatus = 'active';
+inviteValid = false;
+const expiredInvite = await auth.handle({
+  method: 'POST',
+  route: '/api/tenant-auth/redeem',
+  headers: {},
+  body: { inviteToken, username: 'OwnerOne', password: 'a-secure-owner-password' },
+});
+assert.equal(expiredInvite.status, 400, 'expired invitations are refused');
+assert.match(expiredInvite.body.error, /expired/i);
+inviteValid = true;
+const duplicateUsername = await auth.handle({
+  method: 'POST',
+  route: '/api/tenant-auth/redeem',
+  headers: {},
+  body: { inviteToken: `  ${inviteToken}\n`, username: 'OwnerOne', password: 'a-secure-owner-password' },
+});
+assert.equal(duplicateUsername.status, 409, 'duplicate usernames within a pharmacy are rejected, and pasted tokens are trimmed');
 rejectUsername = false;
 const redeemed = await auth.handle({
   method: 'POST',

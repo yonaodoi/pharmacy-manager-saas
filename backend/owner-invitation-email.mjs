@@ -39,7 +39,7 @@ const escapeHtml = (value) => String(value).replace(/[&<>"']/g, (character) => (
 })[character]);
 
 function unconfigured(error) {
-  return { error, send: null, sendPasswordReset: null, sendUrsLink: null, sendOrderNotification: null };
+  return { error, send: null, sendPasswordReset: null, sendUrsLink: null, sendOrderNotification: null, sendClientEmailNotice: null };
 }
 
 function parseSender(value) {
@@ -279,6 +279,32 @@ export function createOwnerInviteMailer(env = process.env, fetchImpl = globalThi
           '<p>A new client order was submitted through the URS form.</p>',
           `<table cellpadding="6" style="border-collapse:collapse">${rows.map(([label, value]) => `<tr><td style="vertical-align:top;color:#64748b"><strong>${escapeHtml(label)}</strong></td><td>${escapeHtml(value)}</td></tr>`).join('')}</table>`,
           `<p><a href="${escapeHtml(dashboardUrl)}">Review it in the platform dashboard</a></p>`,
+        ].join('\n'),
+      });
+    },
+    sendClientEmailNotice: async ({ email, clientEmail, clientName, expiresAt }) => {
+      const dashboardUrl = new URL('/platform', appUrl).toString();
+      const rows = [
+        ['Client', clientName],
+        ['Client email', clientEmail],
+        ['Form link expires', expiresAt ? new Date(expiresAt).toLocaleString() : ''],
+      ].filter(([, value]) => String(value || '').trim());
+      await send({
+        email,
+        subject: `URS form link sent to ${clientEmail}`,
+        text: [
+          'This is a record of an email your platform sent to a client.',
+          '',
+          ...rows.map(([label, value]) => `${label}: ${value}`),
+          '',
+          'The client received a one-time link to fill in the Nayotec Solutions requirement form.',
+          `Platform dashboard: ${dashboardUrl}`,
+        ].join('\n'),
+        html: [
+          '<p>This is a record of an email your platform sent to a client.</p>',
+          `<table cellpadding="6" style="border-collapse:collapse">${rows.map(([label, value]) => `<tr><td style="vertical-align:top;color:#64748b"><strong>${escapeHtml(label)}</strong></td><td>${escapeHtml(value)}</td></tr>`).join('')}</table>`,
+          '<p>The client received a one-time link to fill in the Nayotec Solutions requirement form.</p>',
+          `<p><a href="${escapeHtml(dashboardUrl)}">Open the platform dashboard</a></p>`,
         ].join('\n'),
       });
     },

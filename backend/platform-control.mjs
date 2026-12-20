@@ -237,15 +237,14 @@ export function createPlatformControl({ pool, bootstrapSecret, ownerInviteMailer
     return { status: 200, row };
   };
 
-  const notifyPlatformAdmins = async (order) => {
-    if (!ownerInviteMailer?.sendOrderNotification) return;
+  const emailPlatformAdmins = async (compose) => {
     try {
       const result = await pool.query('SELECT email FROM platform_admins WHERE active = true');
       const emails = result.rows.map((row) => row.email).filter(Boolean);
-      await Promise.allSettled(emails.map((email) => ownerInviteMailer.sendOrderNotification({ email, order })));
+      await Promise.allSettled(emails.map((email) => compose(email)));
     } catch (error) {
-      // A notification failure never blocks the client's submission.
-      console.error('Client order notification failed:', error.message);
+      // A notification failure never blocks the action that triggered it.
+      console.error('Platform email notification failed:', error.message);
     }
   };
 
@@ -315,7 +314,9 @@ export function createPlatformControl({ pool, bootstrapSecret, ownerInviteMailer
           [null, URS_LINK_EVENTS[1], JSON.stringify({ tokenHash: hashToken(match[1]), orderId: order.id, submittedAt: timestamp })],
         );
       });
-      await notifyPlatformAdmins(order);
+      if (ownerInviteMailer?.sendOrderNotification) {
+        await emailPlatformAdmins((adminEmail) => ownerInviteMailer.sendOrderNotification({ email: adminEmail, order }));
+      }
       return { status: 201, body: { ok: true } };
     } catch (error) {
       console.error('Client order submission failed:', error.message);
@@ -945,6 +946,9 @@ export function createPlatformControl({ pool, bootstrapSecret, ownerInviteMailer
             throw deliveryError;
           }
         });
+        if (wantsEmail && ownerInviteMailer?.sendClientEmailNotice) {
+          await emailPlatformAdmins((adminEmail) => ownerInviteMailer.sendClientEmailNotice({ email: adminEmail, clientEmail: email, clientName, expiresAt }));
+        }
         return { status: 201, body: { token, path, expiresAt, emailedTo: wantsEmail ? email : null, fixedPriority, fixedNeededBy } };
       }
 

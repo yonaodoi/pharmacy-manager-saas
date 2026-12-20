@@ -61,7 +61,7 @@ export function createTenantAuth({ pool }) {
   }
 
   async function redeem(body) {
-    const inviteToken = String(body.inviteToken || '');
+    const inviteToken = String(body.inviteToken || '').trim();
     const username = String(body.username || '').trim().toLowerCase();
     const password = String(body.password || '');
     if (!/^[A-Za-z0-9_-]{40,64}$/.test(inviteToken)) return apiError(400, 'This invitation is invalid or has expired.');
@@ -69,15 +69,19 @@ export function createTenantAuth({ pool }) {
     if (password.length < 12 || password.length > 1024) return apiError(400, 'Choose a password of 12 to 1024 characters.');
 
     const inviteHash = hashToken(inviteToken);
-    const eligible = await pool.query(
-      `SELECT m.id
+    // Explain why an invitation cannot be used instead of always saying "invalid or expired".
+    const invite = await pool.query(
+      `SELECT m.id, m.status, m.invite_expires_at > now() AS invite_valid, t.status AS tenant_status
        FROM tenant_memberships m
        JOIN pharmacy_tenants t ON t.id = m.tenant_id
-       WHERE m.invite_token_hash = $1 AND m.status = 'invited'
-         AND m.invite_expires_at > now() AND t.status = 'active'`,
+       WHERE m.invite_token_hash = $1`,
       [inviteHash],
     );
-    if (!eligible.rowCount) return apiError(400, 'This invitation is invalid or has expired.');
+    const record = invite.rows[0];
+    if (!record) return apiError(400, 'This invitation is invalid. Check that you pasted the full token, or ask your platform administrator for a new invitation.');
+    if (record.status !== 'invited') return apiError(400, 'This invitation was already used. Sign in instead, or ask your platform administrator for a new invitation.');
+    if (!record.invite_valid) return apiError(400, 'This invitation has expired. Ask your platform administrator to reinvite you.');
+    if (record.tenant_status !== 'active') return apiError(409, 'Your pharmacy is not active yet. Your platform administrator must activate it before you can redeem this invitation.');
 
     const salt = crypto.randomBytes(16).toString('hex');
     const passwordDigest = await passwordHash(password, salt);
