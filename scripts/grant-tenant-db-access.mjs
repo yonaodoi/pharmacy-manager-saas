@@ -36,6 +36,20 @@ function quoteIdentifier(value) {
   return `"${String(value).replace(/"/g, '""')}"`;
 }
 
+function clientOptions(connectionString) {
+  const options = { connectionString };
+  let host = '';
+  try {
+    host = new URL(connectionString).hostname;
+  } catch {
+    return options;
+  }
+  if (host.endsWith('.render.com') || /[?&]sslmode=(require|verify-ca|verify-full)/.test(connectionString)) {
+    options.ssl = { rejectUnauthorized: false };
+  }
+  return options;
+}
+
 const args = parseArgs(process.argv.slice(2));
 const adminUrl = args['admin-url'] || process.env.PLATFORM_DB_ADMIN_URL || '';
 const runtimeUrl = args['runtime-url'] || process.env.DATABASE_URL || '';
@@ -49,7 +63,7 @@ if (!role) {
   process.exit(1);
 }
 
-const admin = new pg.Client({ connectionString: adminUrl });
+const admin = new pg.Client(clientOptions(adminUrl));
 try {
   await admin.connect();
   const exists = await admin.query('SELECT 1 FROM pg_roles WHERE rolname = $1', [role]);
