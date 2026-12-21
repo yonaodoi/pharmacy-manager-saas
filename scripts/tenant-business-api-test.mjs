@@ -7,6 +7,7 @@ const products = [
   { id: 'p-1', name: 'Paracetamol', status: 'inactive', category_id: 'c-1' },
 ];
 const categories = [{ id: 'c-1', name: 'Analgesics', internal_note: 'private-not-selected' }];
+const batches = [];
 const audits = [];
 const store = {
   async transaction(context, operation) {
@@ -18,7 +19,11 @@ const store = {
         return [];
       },
       async select(type, query = {}) {
-        const available = type === 'settings' ? [settings] : type === 'products' ? products : type === 'categories' ? categories : [];
+        const available = type === 'settings' ? [settings]
+          : type === 'products' ? products
+            : type === 'categories' ? categories
+              : type === 'batches' ? batches
+                : [];
         let selected = available.filter((row) => (query.filters || []).every((filter) => {
           const value = row[filter.field];
           if (filter.op === 'eq') return value === filter.value;
@@ -35,7 +40,11 @@ const store = {
       },
       async put(type, id, row) {
         assert.equal(String(row.id), String(id), 'record key is aligned with its payload ID');
-        const target = type === 'categories' ? categories : type === 'audit_log' ? audits : null;
+        const target = type === 'categories' ? categories
+          : type === 'products' ? products
+            : type === 'batches' ? batches
+              : type === 'audit_log' ? audits
+                : null;
         if (!target) throw new Error(`Unexpected write to ${type}`);
         const index = target.findIndex((entry) => String(entry.id) === String(id));
         if (index < 0) target.push(row);
@@ -78,7 +87,78 @@ await assert.rejects(
   'password-bearing local user records are not exposed through tenant queries',
 );
 await assert.rejects(
-  api.handleQuery({ tenantId: 'tenant-1', userId: 'owner-1' }, { table: 'products', action: 'insert', payload: {} }),
+  api.handleQuery({ tenantId: 'tenant-1', userId: 'owner-1' }, { table: 'products', action: 'insert', payload: { name: '  ' } }),
+  (error) => error.status === 400 && /Product name is required/.test(error.message),
+);
+await assert.rejects(
+  api.handleQuery({ tenantId: 'tenant-1', userId: 'owner-1' }, { table: 'products', action: 'insert', payload: { name: 'Zinc', category_id: 'missing' } }),
+  (error) => error.status === 400 && /existing category/.test(error.message),
+);
+const insertedProduct = await api.handleQuery({ tenantId: 'tenant-1', userId: 'owner-1' }, {
+  table: 'products',
+  action: 'insert',
+  payload: { name: '  Paracetamol  500mg ', category_id: 'c-1', base_unit: 'tablet', sell_price: 500, min_stock: 20, track_expiry: true },
+  returning: true,
+  select: 'id,name,base_unit,sell_unit,sell_price,min_stock,status,category(name)',
+  single: 'single',
+});
+assert.equal(insertedProduct.name, 'Paracetamol 500mg');
+assert.equal(insertedProduct.base_unit, 'tablet');
+assert.equal(insertedProduct.sell_unit, 'tablet');
+assert.equal(insertedProduct.sell_price, 500);
+assert.equal(insertedProduct.min_stock, 20);
+assert.equal(insertedProduct.status, 'active');
+assert.equal(insertedProduct.category.name, 'Analgesics');
+assert.equal(audits.at(-1).entity, 'products');
+assert.equal(audits.at(-1).action, 'create');
+await assert.rejects(
+  api.handleQuery({ tenantId: 'tenant-1', userId: 'owner-1' }, { table: 'products', action: 'insert', payload: { name: 'Bad price', sell_price: -1 } }),
+  (error) => error.status === 400 && /Selling price/.test(error.message),
+);
+const updatedProduct = await api.handleQuery({ tenantId: 'tenant-1', userId: 'owner-1' }, {
+  table: 'products',
+  action: 'update',
+  filters: [{ op: 'eq', field: 'id', value: insertedProduct.id }],
+  payload: { sell_price: 650, min_stock: 10, status: 'inactive' },
+  returning: true,
+  single: 'single',
+});
+assert.equal(updatedProduct.sell_price, 650);
+assert.equal(updatedProduct.min_stock, 10);
+assert.equal(updatedProduct.status, 'inactive');
+assert.equal(updatedProduct.name, 'Paracetamol 500mg');
+assert.equal(audits.at(-1).entity, 'products');
+assert.equal(audits.at(-1).action, 'update');
+const insertedBatch = await api.handleQuery({ tenantId: 'tenant-1', userId: 'owner-1' }, {
+  table: 'batches',
+  action: 'insert',
+  payload: { product_id: insertedProduct.id, quantity_base: 120, expiry_date: '2027-03-31', batch_no: 'LOT-1', purchase_cost: 320 },
+  returning: true,
+  select: 'id,product_id,quantity_base,expiry_date,batch_no,status',
+  single: 'single',
+});
+assert.equal(insertedBatch.product_id, insertedProduct.id);
+assert.equal(insertedBatch.quantity_base, 120);
+assert.equal(insertedBatch.expiry_date, '2027-03-31');
+assert.equal(insertedBatch.status, 'active');
+await assert.rejects(
+  api.handleQuery({ tenantId: 'tenant-1', userId: 'owner-1' }, { table: 'batches', action: 'insert', payload: { product_id: insertedProduct.id, quantity_base: 5 } }),
+  (error) => error.status === 400 && /expiry date/.test(error.message),
+);
+await assert.rejects(
+  api.handleQuery({ tenantId: 'tenant-1', userId: 'owner-1' }, { table: 'batches', action: 'insert', payload: { product_id: 'missing', quantity_base: 5, expiry_date: '2027-01-01' } }),
+  (error) => error.status === 400 && /existing product/.test(error.message),
+);
+await assert.rejects(
+  api.handleQuery({ tenantId: 'tenant-1', userId: 'owner-1' }, { table: 'batches', action: 'insert', payload: { product_id: insertedProduct.id, quantity_base: 0, expiry_date: '2027-01-01' } }),
+  (error) => error.status === 400 && /greater than zero/.test(error.message),
+);
+await assert.rejects(
+  api.handleQuery({ tenantId: 'tenant-1', userId: 'owner-1' }, { table: 'products', action: 'delete', filters: [{ op: 'eq', field: 'id', value: 'p-1' }] }),
+  (error) => error.status === 503 && error.code === 'tenant_business_write_disabled',
+);
+await assert.rejects(
+  api.handleQuery({ tenantId: 'tenant-1', userId: 'owner-1' }, { table: 'suppliers', action: 'insert', payload: {} }),
   (error) => error.status === 503 && error.code === 'tenant_business_write_disabled',
 );
 const insertedCategory = await api.handleQuery({ tenantId: 'tenant-1', userId: 'owner-1' }, {
