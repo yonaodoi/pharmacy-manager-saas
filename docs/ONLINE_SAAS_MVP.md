@@ -40,6 +40,14 @@ The migration is tenant-specific, preserves existing record IDs and payloads, an
 
 If PostgreSQL is not configured, `/api/platform/*` fails closed with HTTP 503. If the migration is absent, platform control requests fail instead of falling back to the local JSON database.
 
+### Fixing tenant business storage permissions
+
+If the owner workspace at `/tenant` says **“Tenant business storage permissions are not set up”**, the app's database account is missing grants on the tenant tables (the migrations were probably applied by a different database owner). From the repository folder, run:
+
+`node scripts/grant-tenant-db-access.mjs --admin-url="<Render Postgres External Database URL (owner)>" --runtime-url="<the DATABASE_URL used by the pharmacy-manager service>"`
+
+It grants access to the existing tables and verifies that the app account can read `tenant_business_records`. Both connection strings are secrets and are never printed. Afterwards open `/tenant` and press Refresh.
+
 ## Required before hosting multiple pharmacies
 
 This repository's existing `backend/central-server.mjs` data engine, auth/session handling, offline synchronization, reports, integrations, backups and generic `/api/query`/`/api/rpc` routes still use a single global JSON store. The RLS proof table is not that business database. Do **not** make the current free Render demo a multi-pharmacy production service or create real tenants there.
