@@ -10,7 +10,8 @@
  *     --admin-url="<Render Postgres External Database URL (owner)>" \
  *     --runtime-url="<the DATABASE_URL used by the pharmacy-manager service>"
  *
- * Both URLs are secrets: they are only used for this connection and are never printed.
+ * Both URLs are secrets: the runtime URL is only used to read the account name,
+ * and neither value is printed.
  */
 import pg from 'pg';
 
@@ -49,7 +50,6 @@ if (!role) {
 }
 
 const admin = new pg.Client({ connectionString: adminUrl });
-const runtime = new pg.Client({ connectionString: runtimeUrl });
 try {
   await admin.connect();
   const exists = await admin.query('SELECT 1 FROM pg_roles WHERE rolname = $1', [role]);
@@ -66,9 +66,17 @@ try {
   await admin.query('COMMIT');
   console.log(`Granted table access to "${role}".`);
 
-  await runtime.connect();
-  const check = await runtime.query('SELECT count(*)::int AS total FROM tenant_business_records');
-  console.log(`Verified: the app account can now read tenant business records (${check.rows[0].total} rows visible with no tenant selected).`);
+  const check = await admin.query(
+    `SELECT has_schema_privilege($1, 'public', 'USAGE') AS schema_ok,
+            has_table_privilege($1, 'tenant_business_records', 'SELECT') AS can_read,
+            has_table_privilege($1, 'tenant_business_records', 'INSERT') AS can_write`,
+    [role],
+  );
+  const { schema_ok: schemaOk, can_read: canRead, can_write: canWrite } = check.rows[0];
+  console.log(`Verified: schema ${schemaOk ? 'ok' : 'missing'}, read ${canRead ? 'ok' : 'missing'}, write ${canWrite ? 'ok' : 'missing'}.`);
+  if (!schemaOk || !canRead || !canWrite) {
+    throw new Error('Some permissions are still missing. Check that the admin URL belongs to the database owner.');
+  }
   console.log('Open /tenant again and press Refresh.');
 } catch (error) {
   await admin.query('ROLLBACK').catch(() => undefined);
@@ -76,5 +84,4 @@ try {
   process.exitCode = 1;
 } finally {
   await admin.end().catch(() => undefined);
-  await runtime.end().catch(() => undefined);
 }
