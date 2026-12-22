@@ -171,7 +171,9 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     || (profile?.role === 'dispenser' && profile.active !== false && !isBlocked(staffPermsFor(profile, 'can_submit_efris'), 'can_submit_efris')));
   const canViewGlovo = !hosted && (isOwner || (profile?.role === 'admin' && profile.active !== false && profile.glovo_visible === true)
     || (profile?.role === 'dispenser' && profile.active !== false && !isBlocked(staffPermsFor(profile, 'can_process_glovo_orders'), 'can_process_glovo_orders')));
-  const hasMainAdmin = isOwner;
+  // Main Admin is a host/self-hosted control surface. Hosted pharmacy owners use the
+  // platform control panel at /platform for platform-level controls instead.
+  const hasMainAdmin = isOwner && !hosted;
   const adminCan = (perm: AdminPermission) => {
     if (!profile || profile.role !== 'admin') return false;
     if (profile.is_owner) return true;

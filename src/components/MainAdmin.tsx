@@ -95,6 +95,7 @@ export function MainAdmin({ embedded = false }: { embedded?: boolean }) {
     return () => window.removeEventListener('pm-open-admin-updates', openUpdates);
   }, []);
   if (!isOwner) return <div><PageHeader title="Main admin" subtitle="Private controls for the main administrator" /><p className="rounded-lg border border-amber-200 bg-amber-50 p-4 text-sm text-amber-900">Only the main administrator can access these controls.</p></div>;
+  if (hosted) return <div><PageHeader title="Platform managed" subtitle="Hosted pharmacy controls" /><p className="rounded-lg border border-slate-200 bg-white p-4 text-sm text-slate-700">Platform releases, tenant access and subscription settings are managed from the platform control panel. Pharmacy owners keep their business, security, reports and appearance controls in Admin Controls.</p></div>;
   return (
     <div>
       {!embedded && <PageHeader title="Main admin" subtitle="Private controls for the main administrator" />}

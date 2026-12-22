@@ -186,9 +186,10 @@ assert.deepEqual(brevoRequests[0].body.sender, { name: 'Pharmacy Manager', email
 assert.deepEqual(brevoRequests[0].body.to, [{ email: 'owner@example.com' }]);
 assert.match(brevoRequests[0].body.textContent, /Pharmacy ID: PH123/);
 assert.match(brevoRequests[0].body.textContent, /https:\/\/pharmacy-manager\.example\/tenant\?invite=one_time_test_token/);
-assert.match(brevoRequests[0].body.textContent, /Redeem invite[\s\S]*one_time_test_token/, 'Brevo invitation text includes the raw token');
+assert.doesNotMatch(brevoRequests[0].body.textContent, /Redeem invite/, 'Brevo invitation text does not ask for manual token redemption');
+assert.equal(brevoRequests[0].body.textContent.split('\n').includes('one_time_test_token'), false, 'Brevo invitation text never prints the raw token on its own');
 assert.match(brevoRequests[0].body.htmlContent, /href="https:\/\/pharmacy-manager\.example\/tenant\?invite=one_time_test_token"/);
-assert.match(brevoRequests[0].body.htmlContent, /<code[^>]*>one_time_test_token<\/code>/, 'Brevo invitation HTML includes the raw token');
+assert.doesNotMatch(brevoRequests[0].body.htmlContent, /Redeem invite|<code[^>]*>one_time_test_token<\/code>/, 'Brevo invitation HTML carries only the activation link, never the raw token');
 assert.match(brevoRequests[0].body.textContent, /Nayotec Solutions[\s\S]*Smart Inventory\. Better Healthcare\./, 'Brevo emails carry the Nayotec signature');
 assert.match(brevoRequests[0].body.textContent, /nayotecsolutions@gmail\.com/);
 assert.match(brevoRequests[0].body.textContent, /Call \/ WhatsApp: \+256 778 453 970 \| \+256 757 138 745/);
@@ -282,9 +283,10 @@ assert.equal(resendRequests[0].body.from, 'Pharmacy Manager <no-reply@example.co
 assert.equal(resendRequests[0].body.to, 'owner@example.com');
 assert.match(resendRequests[0].body.text, /Pharmacy ID: PH123/);
 assert.match(resendRequests[0].body.text, /https:\/\/pharmacy-manager\.example\/tenant\?invite=one_time_test_token/);
-assert.match(resendRequests[0].body.text, /Redeem invite[\s\S]*one_time_test_token/, 'Resend invitation text includes the raw token');
+assert.doesNotMatch(resendRequests[0].body.text, /Redeem invite/, 'Resend invitation text does not ask for manual token redemption');
+assert.equal(resendRequests[0].body.text.split('\n').includes('one_time_test_token'), false, 'Resend invitation text never prints the raw token on its own');
 assert.match(resendRequests[0].body.html, /href="https:\/\/pharmacy-manager\.example\/tenant\?invite=one_time_test_token"/);
-assert.match(resendRequests[0].body.html, /<code[^>]*>one_time_test_token<\/code>/, 'Resend invitation HTML includes the raw token');
+assert.doesNotMatch(resendRequests[0].body.html, /Redeem invite|<code[^>]*>one_time_test_token<\/code>/, 'Resend invitation HTML carries only the activation link, never the raw token');
 assert.match(resendRequests[0].body.text, /Nayotec Solutions[\s\S]*Smart Inventory\. Better Healthcare\./, 'Resend emails carry the Nayotec signature');
 assert.match(resendRequests[0].body.text, /nayotecsolutions@gmail\.com/);
 assert.match(resendRequests[0].body.html, /Call \/ WhatsApp: \+256 778 453 970 \| \+256 757 138 745/);
@@ -425,8 +427,10 @@ assert.ok(deliveredUrl, 'the email contains the activation link');
 const deliveredInviteToken = new URL(deliveredUrl).searchParams.get('invite');
 assert.match(deliveredInviteToken, /^[A-Za-z0-9_-]{40,64}$/,
   'the email link contains the raw single-use token');
-assert.ok(inviteEmailPayload.text.includes(deliveredInviteToken), 'the email text prints the raw token for manual redemption');
-assert.ok(inviteEmailPayload.html.includes(`>${deliveredInviteToken}</code>`), 'the email HTML prints the raw token for manual redemption');
+assert.deepEqual(inviteEmailPayload.text.split('\n').filter((line) => line.includes(deliveredInviteToken)), [deliveredUrl], 'the email text carries the raw token only inside the activation link');
+assert.doesNotMatch(inviteEmailPayload.text, /Redeem invite/, 'the email text does not print a second manual-redemption instruction');
+assert.equal(inviteEmailPayload.html.includes(`>${deliveredInviteToken}</code>`), false, 'the email HTML does not print the raw token separately for manual redemption');
+assert.doesNotMatch(inviteEmailPayload.html, /Redeem invite/, 'the email HTML does not print a second manual-redemption instruction');
 
 inviteQueryLog.length = 0;
 const failedDelivery = await createPlatformControl({

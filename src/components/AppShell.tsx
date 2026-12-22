@@ -145,11 +145,11 @@ export function AppShell({ page, setPage, children }: { page: Page; setPage: (p:
 
   useEffect(() => {
     document.title = `${pharmacyName}${getMode() === 'wholesale' ? ' (Wholesale)' : ''} - ${appName}`;
-    setReportBranding({ name: pharmacyName, address: settings.address, phone: settings.phone, email: settings.email, tin: settings.tin, website: settings.website || null, logo: settings.logo_data_url || null, watermark: settings.report_watermark !== false, preparedBy: profile ? `${profile.full_name} (${profile.is_owner && profile.role === 'admin' ? 'Main administrator' : profile.job_title || (profile.role === 'admin' ? 'Administrator' : 'Staff')})` : null });
+    setReportBranding({ name: pharmacyName, address: settings.address, phone: settings.phone, email: settings.email, tin: settings.tin, website: settings.website || null, logo: settings.logo_data_url || null, watermark: settings.report_watermark !== false, preparedBy: profile ? `${profile.full_name} (${profile.is_owner && profile.role === 'admin' ? (hosted ? 'Pharmacy owner' : 'Main administrator') : profile.job_title || (profile.role === 'admin' ? 'Administrator' : 'Staff')})` : null });
     setDefaultTemplate(settings.report_template_id);
     setLetterheadAlign(settings.letterhead_align);
     setLetterheadOffset(settings.letterhead_offset_x_mm, settings.letterhead_offset_y_mm);
-  }, [pharmacyName, appName, settings.address, settings.phone, settings.email, settings.tin, settings.website, settings.logo_data_url, settings.report_watermark, settings.report_template_id, settings.letterhead_align, settings.letterhead_offset_x_mm, settings.letterhead_offset_y_mm, profile?.full_name, profile?.job_title, profile?.is_owner, profile?.role]);
+  }, [pharmacyName, appName, settings.address, settings.phone, settings.email, settings.tin, settings.website, settings.logo_data_url, settings.report_watermark, settings.report_template_id, settings.letterhead_align, settings.letterhead_offset_x_mm, settings.letterhead_offset_y_mm, profile?.full_name, profile?.job_title, profile?.is_owner, profile?.role, hosted]);
   // The business logo (Admin Controls → Reports & letterhead) shows on every device.
   // A logo saved on this device by an older version becomes the shared business logo.
   const mayChangeSettings = profile?.role === 'admin' && adminCan('admin_settings');
@@ -355,7 +355,7 @@ export function AppShell({ page, setPage, children }: { page: Page; setPage: (p:
     <div data-account-menu ref={accountMenuRef} onKeyDown={handleAccountMenuKeyDown} className="relative">
       <button type="button" onClick={() => setAccountOpen((v) => !v)} className="flex items-center gap-2 rounded-lg border border-slate-200 bg-white pl-1.5 pr-2 py-1 hover:bg-slate-50" aria-expanded={accountOpen}>
         <span className="min-w-7 h-7 px-1 rounded-md bg-brand-100 text-brand-800 flex items-center justify-center font-semibold text-[0.78rem] tracking-wide" aria-hidden="true">{initial}</span>
-        <span className="hidden sm:block text-left leading-tight max-w-[12rem]"><span className="block text-xs font-semibold text-slate-800 truncate">{profile?.full_name}</span><span className="block text-[0.68rem] text-slate-500">{profile ? (isOwner ? 'Main administrator' : profile.job_title || ROLE_LABEL[profile.role]) : ''}</span></span>
+        <span className="hidden sm:block text-left leading-tight max-w-[12rem]"><span className="block text-xs font-semibold text-slate-800 truncate">{profile?.full_name}</span><span className="block text-[0.68rem] text-slate-500">{profile ? (isOwner ? (hosted ? 'Pharmacy owner' : 'Main administrator') : profile.job_title || ROLE_LABEL[profile.role]) : ''}</span></span>
         <ChevronDown size={14} className="text-slate-400" />
       </button>
       {accountOpen && (
