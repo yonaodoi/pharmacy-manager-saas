@@ -10,9 +10,9 @@ export async function resolveTenantRequestIdentity(pool, headers) {
 
   const result = await pool.query(
     `SELECT s.membership_id, s.expires_at,
-            m.email, m.display_name, m.role,
-            t.id AS tenant_id, t.slug, t.name, t.status AS tenant_status,
-            m.status AS membership_status
+            m.username, m.email, m.display_name, m.role,
+            t.id AS tenant_id, t.pharmacy_id, t.slug, t.name,
+            t.status AS tenant_status, m.status AS membership_status
      FROM tenant_owner_sessions s
      JOIN tenant_memberships m ON m.id = s.membership_id
      JOIN pharmacy_tenants t ON t.id = m.tenant_id
@@ -30,10 +30,12 @@ export async function resolveTenantRequestIdentity(pool, headers) {
   return Object.freeze({
     membershipId: identity.membership_id,
     tenantId: identity.tenant_id,
+    tenantPharmacyId: identity.pharmacy_id,
     tenantSlug: identity.slug,
     tenantName: identity.name,
     ownerEmail: identity.email,
     ownerName: identity.display_name,
+    ownerUsername: identity.username,
   });
 }
 

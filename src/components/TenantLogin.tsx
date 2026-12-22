@@ -1,10 +1,9 @@
 import { FormEvent, useCallback, useEffect, useState } from 'react';
-import { AlertCircle, ArrowRight, Building2, CheckCircle2, KeyRound, Loader2, LogOut, ShieldCheck, Sparkles, UserRound } from 'lucide-react';
+import { AlertCircle, ArrowRight, Building2, KeyRound, Loader2, ShieldCheck, Sparkles, UserRound } from 'lucide-react';
 import { VendorCredit } from '@/components/Vendor';
-import { TenantWorkspace } from '@/components/TenantWorkspace';
-import { tenantRequest as request, type TenantIdentity } from '@/lib/tenant-api';
+import { tenantRequest as request } from '@/lib/tenant-api';
+import { setTenantSessionToken, tenantSessionToken } from '@/lib/local-db';
 
-const TOKEN_KEY = 'pharmacy-tenant-owner-session';
 const INVITE_REDEEMED_KEY = 'pharmacy-tenant-invite-redeemed';
 const REDEEMED_INVITE_TOKEN_KEY = 'pharmacy-tenant-redeemed-token';
 const USERNAMES_KEY = 'pharmacy-tenant-usernames';
@@ -14,8 +13,7 @@ const buttonClass = 'inline-flex w-full items-center justify-center gap-2 rounde
 
 export function TenantLogin() {
   const inviteFromUrl = new URLSearchParams(window.location.search).get('invite') || '';
-  const [token, setToken] = useState(() => { try { return sessionStorage.getItem(TOKEN_KEY) || ''; } catch { return ''; } });
-  const [identity, setIdentity] = useState<Omit<TenantIdentity, 'token'> | null>(null);
+  const [token, setToken] = useState(() => tenantSessionToken() || '');
   // Remembers on this browser that an invite token was already redeemed (or the owner
   // already signed in) so the redeem section disappears and only sign-in remains.
   const [inviteRedeemed, setInviteRedeemed] = useState(() => {
@@ -26,7 +24,7 @@ export function TenantLogin() {
   });
   // A fresh invite link (with a token that was not redeemed yet) opens the redeem form directly.
   const [mode, setMode] = useState<'signin' | 'redeem'>(() => (inviteFromUrl && (!inviteRedeemed || inviteFromUrl !== redeemedInviteToken) ? 'redeem' : 'signin'));
-  const [rememberedUsernames, setRememberedUsernames] = useState<{ username: string; pharmacyId: string }[]>(() => {
+  const [rememberedUsernames] = useState<{ username: string; pharmacyId: string }[]>(() => {
     try {
       const parsed = JSON.parse(localStorage.getItem(USERNAMES_KEY) || '[]');
       return Array.isArray(parsed) ? parsed.filter((entry) => entry && typeof entry.username === 'string').slice(0, 8) : [];
@@ -40,9 +38,10 @@ export function TenantLogin() {
   useEffect(() => {
     if (!token) return;
     setLoading(true);
-    request<Omit<TenantIdentity, 'token'>>('/api/tenant-auth/session', token)
-      .then((authIdentity) => setIdentity(authIdentity))
-      .catch(() => { try { sessionStorage.removeItem(TOKEN_KEY); } catch { /* storage blocked */ } setToken(''); })
+    // A stored owner session opens the full Pharmacy Manager app.
+    request('/api/tenant-auth/session', token)
+      .then(() => { window.location.assign('/'); })
+      .catch(() => { setTenantSessionToken(null); setToken(''); })
       .finally(() => setLoading(false));
   }, [token]);
 
@@ -60,21 +59,12 @@ export function TenantLogin() {
     if (inviteFromUrl) void previewInvite(inviteFromUrl);
   }, [inviteFromUrl, previewInvite]);
 
-  const rememberUsername = (username: string, pharmacyId: string) => {
-    if (!username) return;
-    setRememberedUsernames((entries) => {
-      const next = [{ username, pharmacyId }, ...entries.filter((entry) => !(entry.username === username && entry.pharmacyId === pharmacyId))].slice(0, 8);
-      try { localStorage.setItem(USERNAMES_KEY, JSON.stringify(next)); } catch { /* storage blocked */ }
-      return next;
-    });
-  };
-
   const redeem = async (event: FormEvent<HTMLFormElement>) => {
     event.preventDefault();
     const data = new FormData(event.currentTarget);
     setLoading(true); setError('');
     try {
-      const result = await request<TenantIdentity>('/api/tenant-auth/redeem', '', {
+      const result = await request<{ token: string }>('/api/tenant-auth/redeem', '', {
         inviteToken: data.get('inviteToken'),
         username: data.get('username'),
         password: data.get('password'),
@@ -87,10 +77,8 @@ export function TenantLogin() {
       setInviteRedeemed(true);
       setRedeemedInviteToken(usedInviteToken);
       try { if (window.location.search) window.history.replaceState({}, '', window.location.pathname); } catch { /* keep the invite query if history is restricted */ }
-      try { sessionStorage.setItem(TOKEN_KEY, result.token); } catch { /* keep the session in memory */ }
-      rememberUsername(result.owner.username, result.tenant.pharmacyId);
-      setToken(result.token);
-      setIdentity({ owner: result.owner, tenant: result.tenant });
+      setTenantSessionToken(result.token);
+      window.location.assign('/');
     } catch (cause) { setError(cause instanceof Error ? cause.message : String(cause)); }
     finally { setLoading(false); }
   };
@@ -100,7 +88,7 @@ export function TenantLogin() {
     const data = new FormData(event.currentTarget);
     setLoading(true); setError('');
     try {
-      const result = await request<TenantIdentity>('/api/tenant-auth/signin', '', {
+      const result = await request<{ token: string }>('/api/tenant-auth/signin', '', {
         pharmacyId: data.get('pharmacyId'),
         username: data.get('username'),
         password: data.get('password'),
@@ -108,21 +96,10 @@ export function TenantLogin() {
       // A successful sign-in means the owner already activated their account.
       try { localStorage.setItem(INVITE_REDEEMED_KEY, '1'); } catch { /* storage may be blocked */ }
       setInviteRedeemed(true);
-      try { sessionStorage.setItem(TOKEN_KEY, result.token); } catch { /* keep the session in memory */ }
-      rememberUsername(result.owner.username, result.tenant.pharmacyId);
-      setToken(result.token);
-      setIdentity({ owner: result.owner, tenant: result.tenant });
+      setTenantSessionToken(result.token);
+      window.location.assign('/');
     } catch (cause) { setError(cause instanceof Error ? cause.message : String(cause)); }
     finally { setLoading(false); }
-  };
-
-  const signOut = async () => {
-    await request('/api/tenant-auth/signout', token, {}).catch(() => undefined);
-    try { sessionStorage.removeItem(TOKEN_KEY); } catch { /* storage blocked */ }
-    setToken('');
-    setIdentity(null);
-    setMode('signin');
-    setError('');
   };
 
   const heroPanel = (
@@ -149,53 +126,6 @@ export function TenantLogin() {
       <p className="relative flex items-center gap-2 text-xs text-white/60"><ShieldCheck size={14} className="text-emerald-200" /> Your pharmacy records, connected securely to your owner account.</p>
     </section>
   );
-
-  if (identity) {
-    return (
-      <main className="relative min-h-screen overflow-hidden bg-[#f2f6f3] p-3 sm:p-5 lg:p-6">
-        <div className="pointer-events-none absolute -left-24 top-10 h-80 w-80 rounded-full bg-brand-200/40 blur-3xl" />
-        <div className="pointer-events-none absolute -right-24 bottom-0 h-96 w-96 rounded-full bg-emerald-200/30 blur-3xl" />
-        <div className="relative mx-auto w-full max-w-5xl overflow-hidden rounded-[2rem] border border-white/90 bg-white shadow-2xl shadow-slate-900/10">
-          <header className="flex flex-wrap items-center justify-between gap-3 border-b border-slate-100 px-5 py-4 sm:px-8">
-            <div className="flex items-center gap-3">
-              <span className="flex h-10 w-10 items-center justify-center rounded-xl bg-brand-50 p-1.5 ring-1 ring-brand-100"><img src="/pharmacy-manager-icon.png" alt="" className="h-full w-full object-contain" /></span>
-              <div><div className="font-semibold text-slate-900">Pharmacy Manager</div><div className="text-xs text-slate-500">Owner portal</div></div>
-            </div>
-            <button onClick={() => void signOut()} className="inline-flex items-center gap-2 rounded-xl border border-slate-200 bg-white px-3.5 py-2 text-sm font-medium text-slate-700 transition hover:border-brand-200 hover:bg-brand-50"><LogOut size={16} />Sign out</button>
-          </header>
-          <div className="p-5 sm:p-8">
-            <div className="flex flex-wrap items-start justify-between gap-4">
-              <div className="flex items-start gap-3">
-                <span className="flex h-12 w-12 shrink-0 items-center justify-center rounded-2xl bg-brand-50 text-brand-700 ring-1 ring-brand-100"><Building2 size={22} /></span>
-                <div>
-                  <h1 className="text-2xl font-bold tracking-tight text-slate-950 sm:text-3xl">{identity.tenant.name}</h1>
-                  <p className="mt-1 text-sm text-slate-500">Welcome, {identity.owner.displayName}</p>
-                </div>
-              </div>
-              <span className="inline-flex items-center gap-1.5 rounded-full bg-emerald-50 px-3 py-1 text-xs font-semibold text-emerald-700 ring-1 ring-inset ring-emerald-200"><CheckCircle2 size={14} /> Owner account active</span>
-            </div>
-
-            <div className="mt-6 grid gap-3 sm:grid-cols-3">
-              <div className="rounded-2xl border border-slate-200 bg-slate-50/70 p-4">
-                <div className="text-xs font-semibold uppercase tracking-wide text-slate-500">Pharmacy ID</div>
-                <div className="mt-1.5 break-all font-mono text-sm font-semibold text-slate-900">{identity.tenant.pharmacyId}</div>
-              </div>
-              <div className="rounded-2xl border border-slate-200 bg-slate-50/70 p-4">
-                <div className="text-xs font-semibold uppercase tracking-wide text-slate-500">Username</div>
-                <div className="mt-1.5 font-mono text-sm font-semibold text-slate-900">@{identity.owner.username}</div>
-              </div>
-              <div className="rounded-2xl border border-slate-200 bg-slate-50/70 p-4">
-                <div className="text-xs font-semibold uppercase tracking-wide text-slate-500">Email</div>
-                <div className="mt-1.5 break-all text-sm font-medium text-slate-900">{identity.owner.email}</div>
-              </div>
-            </div>
-
-            <TenantWorkspace identity={identity} token={token} />
-          </div>
-        </div>
-      </main>
-    );
-  }
 
   return (
     <main className="relative min-h-screen overflow-hidden bg-[#f2f6f3] p-3 sm:p-5 lg:p-6">

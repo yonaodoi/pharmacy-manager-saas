@@ -57,7 +57,7 @@ export function canOpenPage(page: Page, role: Role | undefined, hasPermission: (
 }
 
 export function AppShell({ page, setPage, children }: { page: Page; setPage: (p: Page) => void; children: React.ReactNode }) {
-  const { profile, signOut, hasPermission, adminCan, isOwner, ownerArea, hasMainAdmin, settings } = useAuth();
+  const { profile, signOut, hasPermission, adminCan, isOwner, ownerArea, hasMainAdmin, settings, hosted } = useAuth();
   const [mobileOpen, setMobileOpen] = useState(false);
   const [sidebarCollapsed, setSidebarCollapsed] = useState(false);
   const [fullscreen, setFullscreen] = useState(false);
@@ -95,13 +95,13 @@ export function AppShell({ page, setPage, children }: { page: Page; setPage: (p:
   useEffect(() => onInstallChange(() => setInstallTick((x) => x + 1)), []);
   const canUpdate = ownerArea('updates');
   useEffect(() => {
-    if (!profile) return;
+    if (!profile || !canUpdate) return;
     let alive = true;
     const check = () => { void apiRequest<{ active: boolean; restarting: boolean; step: string }>('/api/update/progress').then((r) => { if (alive) setUpdateProgress(r); }).catch(() => { if (alive) setUpdateProgress(null); }); };
     check();
     const timer = window.setInterval(check, 12000);
     return () => { alive = false; window.clearInterval(timer); };
-  }, [profile?.id]);
+  }, [profile?.id, canUpdate]);
   const setPageRef = useRef(setPage); setPageRef.current = setPage;
   useEffect(() => {
     if (!profile) return;
@@ -110,7 +110,7 @@ export function AppShell({ page, setPage, children }: { page: Page; setPage: (p:
     const timer = window.setInterval(register, 60000);
     return () => window.clearInterval(timer);
   }, [profile]);
-  useEffect(() => (profile ? watchNotices(() => openReport({ report: 'reorder' })) : undefined), [profile?.id]);
+  useEffect(() => (profile && !hosted ? watchNotices(() => openReport({ report: 'reorder' })) : undefined), [profile?.id, hosted]);
   // Any "open this report" link goes to Reports.
   useEffect(() => { const h = () => setPageRef.current('reports'); window.addEventListener(OPEN_REPORT_EVENT, h); return () => window.removeEventListener(OPEN_REPORT_EVENT, h); }, []);
   useEffect(() => {
@@ -361,7 +361,7 @@ export function AppShell({ page, setPage, children }: { page: Page; setPage: (p:
       {accountOpen && (
         <div className="absolute right-0 mt-2 w-64 rounded-xl border border-slate-200 bg-white shadow-pop z-40 p-1.5">
           <div className="px-2.5 py-2 border-b border-slate-100 mb-1"><div className="text-sm font-semibold text-slate-800">{profile?.full_name}</div><div className="text-xs text-slate-500 break-all">{profile?.email}</div></div>
-          <button type="button" data-account-menu-item onClick={() => { setAccountOpen(false); setPasswordOpen(true); }} className="w-full flex items-center gap-2 px-2.5 py-2 rounded-lg text-sm text-slate-700 hover:bg-slate-50"><KeyRound size={15} /> Change my password</button>
+          {!hosted && <button type="button" data-account-menu-item onClick={() => { setAccountOpen(false); setPasswordOpen(true); }} className="w-full flex items-center gap-2 px-2.5 py-2 rounded-lg text-sm text-slate-700 hover:bg-slate-50"><KeyRound size={15} /> Change my password</button>}
           <button type="button" data-account-menu-item onClick={() => { setAccountOpen(false); void signOut(); }} className="w-full flex items-center gap-2 px-2.5 py-2 rounded-lg text-sm text-red-600 hover:bg-red-50"><LogOut size={15} /> Sign out / switch user</button>
         </div>
       )}
@@ -414,7 +414,7 @@ export function AppShell({ page, setPage, children }: { page: Page; setPage: (p:
         </main>
         <footer className="no-print border-t border-slate-200 px-4 lg:px-7 py-3"><VendorCredit /></footer>
       </div>
-      {passwordOpen && <ChangePasswordModal onClose={() => setPasswordOpen(false)} />}
+      {passwordOpen && !hosted && <ChangePasswordModal onClose={() => setPasswordOpen(false)} />}
       <ExpiryAlertModal alert={expiry} onOpenProducts={() => go('products')} />
       {readyFile && (
         <Modal open onClose={() => { try { sessionStorage.setItem('pm-update-dismissed', readyFile.name); } catch { /* ignore */ } setReadyFile(null); }} title="New version ready" subtitle={readyFile.inspected?.version || readyFile.name} size="sm" footer={<>

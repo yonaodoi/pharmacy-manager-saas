@@ -30,6 +30,8 @@ interface AuthContextValue {
   canViewGlovo: boolean;
   /** Is the main administrator and may open Main Admin. */
   hasMainAdmin: boolean;
+  /** True when the app runs as the hosted SaaS deployment (owner sign-in at /tenant). */
+  hosted: boolean;
   signUp: (email: string, username: string, password: string, fullName: string) => Promise<{ error: string | null }>;
   signIn: (pharmacyId: string, username: string, password: string) => Promise<{ error: string | null }>;
   signOut: () => Promise<void>;
@@ -46,6 +48,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
   const [loading, setLoading] = useState(true);
   const [connectionError, setConnectionError] = useState<string | null>(null);
   const [offlineStart, setOfflineStart] = useState(false);
+  const [hosted, setHosted] = useState(false);
 
   const refreshSettings = useCallback(async () => {
     const { data } = await localDb.from('settings').select('*').eq('id', 1).maybeSingle();
@@ -59,6 +62,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     try {
       const next = await localGetSession();
       setSession(next as LocalSession | null);
+      setHosted(next?.hosted === true);
       const nextProfile = next?.user ? await getLocalProfile(next.user.id) : null;
       setProfile(nextProfile as Profile | null);
       if (next?.user) await refreshSettings();
@@ -106,18 +110,18 @@ export function AuthProvider({ children }: { children: ReactNode }) {
 
   useEffect(() => {
     if (!session || offlineStart) return;
-    const heartbeat = window.setInterval(() => { void localAuthHeartbeat().catch(() => undefined); }, 60_000);
+    const heartbeat = window.setInterval(() => { void localAuthHeartbeat().catch(() => undefined); }, hosted ? 300_000 : 60_000);
     return () => window.clearInterval(heartbeat);
-  }, [session, offlineStart]);
+  }, [session, offlineStart, hosted]);
 
   useEffect(() => {
     if (!session || offlineStart) return;
     const refreshVisibleSettings = () => {
       if (document.visibilityState === 'visible') void refreshSettings();
     };
-    const interval = window.setInterval(refreshVisibleSettings, 15_000);
+    const interval = window.setInterval(refreshVisibleSettings, hosted ? 60_000 : 15_000);
     return () => window.clearInterval(interval);
-  }, [session, offlineStart, refreshSettings]);
+  }, [session, offlineStart, refreshSettings, hosted]);
 
   useEffect(() => {
     if (!session) return;
@@ -160,11 +164,13 @@ export function AuthProvider({ children }: { children: ReactNode }) {
   // Restrictions model: in dispenser_permissions, `true` means the feature is BLOCKED.
   // Anything not blocked is allowed. Administrators are never restricted.
   const isOwner = profile?.role === 'admin' && profile.is_owner === true;
-  const ownerArea = (_area: OwnerArea) => isOwner;
-  const canViewEfris = isOwner || (profile?.role === 'admin' && profile.active !== false && profile.efris_visible === true)
-    || (profile?.role === 'dispenser' && profile.active !== false && !isBlocked(staffPermsFor(profile, 'can_submit_efris'), 'can_submit_efris'));
-  const canViewGlovo = isOwner || (profile?.role === 'admin' && profile.active !== false && profile.glovo_visible === true)
-    || (profile?.role === 'dispenser' && profile.active !== false && !isBlocked(staffPermsFor(profile, 'can_process_glovo_orders'), 'can_process_glovo_orders'));
+  // Host-only areas (program updates, Retail & Wholesale administration, test data) are
+  // managed by the platform in hosted mode, not by a tenant owner.
+  const ownerArea = (area: OwnerArea) => isOwner && !(hosted && (area === 'updates' || area === 'wholesale_page' || area === 'test_data'));
+  const canViewEfris = !hosted && (isOwner || (profile?.role === 'admin' && profile.active !== false && profile.efris_visible === true)
+    || (profile?.role === 'dispenser' && profile.active !== false && !isBlocked(staffPermsFor(profile, 'can_submit_efris'), 'can_submit_efris')));
+  const canViewGlovo = !hosted && (isOwner || (profile?.role === 'admin' && profile.active !== false && profile.glovo_visible === true)
+    || (profile?.role === 'dispenser' && profile.active !== false && !isBlocked(staffPermsFor(profile, 'can_process_glovo_orders'), 'can_process_glovo_orders')));
   const hasMainAdmin = isOwner;
   const adminCan = (perm: AdminPermission) => {
     if (!profile || profile.role !== 'admin') return false;
@@ -180,7 +186,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
   };
 
   return (
-    <AuthContext.Provider value={{ session, user: session?.user ?? null, profile, settings, loading, connectionError, offlineStart, hasPermission, adminCan, isOwner, ownerArea, canViewEfris, canViewGlovo, hasMainAdmin, signUp, signIn, signOut, refreshProfile, refreshSettings, retry: () => void refresh() }}>
+    <AuthContext.Provider value={{ session, user: session?.user ?? null, profile, settings, loading, connectionError, offlineStart, hasPermission, adminCan, isOwner, ownerArea, canViewEfris, canViewGlovo, hasMainAdmin, hosted, signUp, signIn, signOut, refreshProfile, refreshSettings, retry: () => void refresh() }}>
       {children}
     </AuthContext.Provider>
   );

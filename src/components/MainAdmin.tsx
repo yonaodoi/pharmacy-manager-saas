@@ -13,7 +13,7 @@ type Tab = 'wholesale_page' | 'updates' | 'test_data' | 'efris' | 'glovo' | 'acc
 const TAB_KEY = 'pm-mainadmin-tab';
 
 export function MainAdmin({ embedded = false }: { embedded?: boolean }) {
-  const { isOwner, profile, refreshProfile } = useAuth();
+  const { isOwner, profile, refreshProfile, ownerArea, canViewEfris, canViewGlovo, hosted } = useAuth();
   const [accountName, setAccountName] = useState('');
   const [accountUsername, setAccountUsername] = useState('');
   const [accountEmail, setAccountEmail] = useState('');
@@ -25,7 +25,15 @@ export function MainAdmin({ embedded = false }: { embedded?: boolean }) {
   const [nextOwnerId, setNextOwnerId] = useState('');
   const [handoverPassword, setHandoverPassword] = useState('');
   const [handoverBusy, setHandoverBusy] = useState(false);
-  const allowed: Record<Tab, boolean> = { wholesale_page: isOwner, updates: isOwner, test_data: isOwner, efris: isOwner, glovo: isOwner, access: isOwner, security_alerts: isOwner };
+  const allowed: Record<Tab, boolean> = {
+    wholesale_page: ownerArea('wholesale_page'),
+    updates: ownerArea('updates'),
+    test_data: ownerArea('test_data'),
+    efris: isOwner && canViewEfris,
+    glovo: isOwner && canViewGlovo,
+    access: isOwner,
+    security_alerts: isOwner && !hosted,
+  };
   const first = (Object.keys(allowed) as Tab[]).find((t) => allowed[t]) || 'access';
   const [tab, setTabState] = useState<Tab>(() => {
     try {
@@ -93,6 +101,7 @@ export function MainAdmin({ embedded = false }: { embedded?: boolean }) {
       <div className="mb-4 rounded-lg border border-amber-200 bg-amber-50 p-3 text-sm text-amber-950" data-testid="main-admin-only-controls">
         <strong>Main Administrator Only.</strong> These private controls remain hidden from other administrators and are protected by server-side authorization.
       </div>
+      {!hosted && (<>
       <details className="mb-4 rounded-xl border border-slate-200 bg-white shadow-sm group">
         <summary className="flex cursor-pointer list-none items-center justify-between gap-3 px-4 py-3 font-semibold text-slate-800 [&::-webkit-details-marker]:hidden">
           <span>Main administrator account</span>
@@ -130,6 +139,7 @@ export function MainAdmin({ embedded = false }: { embedded?: boolean }) {
             </form>}
         </div>
       </details>
+      </>)}
       <Tabs tabs={[
         { id: 'wholesale_page', label: 'Retail & Wholesale', hidden: !allowed.wholesale_page },
         { id: 'updates', label: 'Updates & install', hidden: !allowed.updates },

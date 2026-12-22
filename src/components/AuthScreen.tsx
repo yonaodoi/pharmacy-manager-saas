@@ -26,10 +26,17 @@ export function AuthScreen() {
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
   const [installOpen, setInstallOpen] = useState(false);
+  const [hosted, setHosted] = useState(false);
   const onPhone = deviceKind() !== 'desktop' && !isInstalled();
 
   useEffect(() => {
     setupStatus().then((status) => {
+      // Hosted deployments use the owner sign-in at /tenant; there is no local staff setup.
+      if (status.hosted) {
+        setHosted(true);
+        window.location.replace(status.tenantSignInUrl || '/tenant');
+        return;
+      }
       setMode(status.setupComplete ? 'signin' : 'signup');
       setPharmacyId(status.pharmacyId || '');
       setPharmacyName(status.pharmacyName || '');
@@ -136,7 +143,13 @@ export function AuthScreen() {
               <span className="flex h-11 w-11 items-center justify-center rounded-xl bg-brand-50 p-1.5 ring-1 ring-brand-100"><img src={logoDataUrl || '/pharmacy-manager-icon.png'} alt="" className="h-full w-full object-contain" /></span>
               <div><div className="font-semibold text-slate-900">{pharmacyName || appName}</div><div className="text-xs text-slate-500">{appName} · Pharmacy operations</div></div>
             </div>
-            {mode === null ? <div className="flex justify-center py-16 text-slate-500"><Loader2 className="animate-spin" /></div> : (
+            {hosted ? (
+              <div className="rounded-xl border border-brand-100 bg-brand-50 px-4 py-5 text-sm text-brand-900">
+                <p className="font-semibold">Owner sign-in</p>
+                <p className="mt-1 text-brand-800/80">This hosted pharmacy opens with the owner account. Taking you to the owner sign-in&hellip;</p>
+                <a href="/tenant" className="mt-3 inline-flex font-semibold text-brand-700 hover:text-brand-900">Continue to /tenant</a>
+              </div>
+            ) : mode === null ? <div className="flex justify-center py-16 text-slate-500"><Loader2 className="animate-spin" /></div> : (
               <>
                 <div className="mb-7">
                   <p className="inline-flex items-center gap-1.5 text-xs font-semibold uppercase tracking-[0.18em] text-brand-700">{mode === 'signin' ? 'Welcome back' : 'Getting started'}</p>

@@ -9,6 +9,8 @@ services:
     startCommand: npm start
     healthCheckPath: /api/health
     envVars:
+      - key: PHARMACY_SAAS_MODE
+        value: "1"
       - key: PHARMACY_HOST
         value: 0.0.0.0
       - key: PHARMACY_DATA_DIR

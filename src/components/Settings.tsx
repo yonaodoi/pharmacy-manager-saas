@@ -25,9 +25,9 @@ import { DEFAULT_PRINT_ITEMS_PER_PAGE, isValidPrintItemsPerPage, normalizePrintI
 
 type Tab = 'business' | 'security' | 'reports' | 'staff' | 'backup' | 'network' | 'tracking' | 'admin' | 'appearance' | 'about';
 export function Settings({ initialTab }: { initialTab?: Tab } = {}) {
-  const { adminCan, isOwner, profile } = useAuth();
+  const { adminCan, isOwner, hosted } = useAuth();
   const localMainComputer = typeof window !== 'undefined' && ['localhost', '127.0.0.1', '::1'].includes(window.location.hostname.toLowerCase());
-    const allowed = useMemo<Record<Tab, boolean>>(() => ({ business: adminCan('admin_settings'), security: adminCan('admin_settings'), reports: adminCan('admin_letterhead'), staff: adminCan('admin_manage_staff'), backup: adminCan('admin_backups'), network: adminCan('admin_device_access'), tracking: adminCan('admin_settings'), admin: isOwner, appearance: true, about: true }), [adminCan, isOwner, localMainComputer]);
+    const allowed = useMemo<Record<Tab, boolean>>(() => ({ business: adminCan('admin_settings'), security: adminCan('admin_settings'), reports: adminCan('admin_letterhead'), staff: adminCan('admin_manage_staff') && !hosted, backup: adminCan('admin_backups') && !hosted, network: adminCan('admin_device_access') && !hosted, tracking: adminCan('admin_settings'), admin: isOwner, appearance: true, about: true }), [adminCan, isOwner, hosted, localMainComputer]);
   const firstTab = useMemo(() => (Object.keys(allowed) as Tab[]).find((t) => allowed[t]) || 'appearance', [allowed]);
   // Opens on the tab asked for (Update ready), else the one last used, also after switching Retail / Wholesale.
   const [tab, setTabState] = useState<Tab>(() => {
@@ -572,7 +572,7 @@ function BusinessSettings() {
 }
 
 function SecuritySettings() {
-  const { settings, refreshSettings, isOwner } = useAuth();
+  const { settings, refreshSettings, isOwner, hosted } = useAuth();
   const [minutes, setMinutes] = useState(Number(settings.session_timeout_minutes) || 15);
   const [busy, setBusy] = useState(false);
   useEffect(() => { setMinutes(Number(settings.session_timeout_minutes) || 15); }, [settings.session_timeout_minutes]);
@@ -594,7 +594,7 @@ function SecuritySettings() {
         <Button loading={busy} onClick={() => void save()}><Save size={15} /> Save sign-out setting</Button>
       </div>
     </Card>
-    {isOwner && <div className="mt-4 space-y-4"><SecurityMonitoringPanel /></div>}
+    {isOwner && !hosted && <div className="mt-4 space-y-4"><SecurityMonitoringPanel /></div>}
   </div>;
 }
 

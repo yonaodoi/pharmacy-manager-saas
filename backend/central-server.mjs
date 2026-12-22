@@ -39,6 +39,7 @@ import { shouldBlockLegacyRequest } from './deployment-mode.mjs';
 import { resolveTenantRequestIdentity, tenantRequestError } from './tenant-request-boundary.mjs';
 import { createTenantBusinessStore } from './tenant-business-store.mjs';
 import { createTenantBusinessApi } from './tenant-business-api.mjs';
+import { createTenantRecordStore } from './tenant-engine-store.mjs';
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 try {
@@ -65,11 +66,17 @@ const appVersion = fs.existsSync(path.join(ROOT, 'VERSION.txt'))
   ? fs.readFileSync(path.join(ROOT, 'VERSION.txt'), 'utf8').split(/\r?\n/)[0].trim()
   : 'unknown';
 const deploymentVersion = deployedVersion(appVersion, process.env);
-const securityMonitor = createSecurityMonitor({
-  root: ROOT,
-  dataDir: DATA_DIR,
-  appVersion,
-});
+const securityMonitor = TENANT_SAAS_MODE
+  ? {
+      record() {}, setInstallationName() {}, setNotificationsEnabled() {}, scanIntegrity() { return []; },
+      async flush() { return {}; }, async heartbeat() { return {}; }, status() { return { enabled: false }; },
+      readQueue() { return []; }, ensureBaseline() { return null; },
+    }
+  : createSecurityMonitor({
+      root: ROOT,
+      dataDir: DATA_DIR,
+      appVersion,
+    });
 function platformPgOptions(databaseUrl) {
   const externalTls = /(?:sslmode=require|render\.com)/i.test(databaseUrl);
   return {
@@ -127,6 +134,7 @@ const platformControl = createPlatformControl({
 const tenantAuth = createTenantAuth({ pool: platformPool });
 const tenantBusinessStore = platformPool ? createTenantBusinessStore(platformPool) : null;
 const tenantBusinessApi = tenantBusinessStore ? createTenantBusinessApi(tenantBusinessStore) : null;
+const tenantRecordStore = platformPool && TENANT_SAAS_MODE ? createTenantRecordStore(platformPool) : null;
 
 const now = () => new Date().toISOString();
 const uuid = () => crypto.randomUUID();
@@ -141,15 +149,17 @@ const PAYMENT_METHODS = ['cash', 'mobile_money', 'bank', 'card'];
 
 /* ------------------------------------------------------------------ storage */
 
-fs.mkdirSync(DATA_DIR, { recursive: true });
-const legacyRecoveryCredentialPath = path.join(
-  process.env.LOCALAPPDATA || path.join(os.homedir(), 'AppData', 'Local'),
-  'Pharmacy Manager',
-  'account-recovery-email.json',
-);
-for (const legacyFile of [legacyRecoveryCredentialPath, path.join(DATA_DIR, 'account-recovery-codes.json')]) {
-  try { fs.rmSync(legacyFile, { force: true }); }
-  catch (error) { console.warn(`Could not remove a retired account-recovery data file: ${error.message}`); }
+if (!TENANT_SAAS_MODE) {
+  fs.mkdirSync(DATA_DIR, { recursive: true });
+  const legacyRecoveryCredentialPath = path.join(
+    process.env.LOCALAPPDATA || path.join(os.homedir(), 'AppData', 'Local'),
+    'Pharmacy Manager',
+    'account-recovery-email.json',
+  );
+  for (const legacyFile of [legacyRecoveryCredentialPath, path.join(DATA_DIR, 'account-recovery-codes.json')]) {
+    try { fs.rmSync(legacyFile, { force: true }); }
+    catch (error) { console.warn(`Could not remove a retired account-recovery data file: ${error.message}`); }
+  }
 }
 /*
  * Two separate data sets ("stores"): Retail (the original data folder) and Wholesale
@@ -243,7 +253,19 @@ function appendChange(store, change) {
 /* Transactions: every change goes through tx(). On error all changes made in the
  * transaction are rolled back in memory and nothing is written to disk. */
 let current = null;
+/* Set only while a hosted tenant request is being handled (serialized by the tenant mutex). */
+let tenantContext = null;
 const tkey = (store, key) => `${store.name}|${key}`;
+function queueTenantChanges(transaction) {
+  if (!tenantContext) return;
+  for (const put of transaction.puts.values()) {
+    const rec = put.rec;
+    tenantContext.changes.set(rec.key, { type: 'put', rec });
+  }
+  for (const del of transaction.dels.values()) {
+    tenantContext.changes.set(del.key, { type: 'del', key: del.key });
+  }
+}
 function tx(fn) {
   if (current) return fn();
   current = { originals: new Map(), puts: new Map(), dels: new Map() };
@@ -251,6 +273,10 @@ function tx(fn) {
   try {
     const result = fn();
     current = null;
+    if (tenantContext) {
+      queueTenantChanges(t);
+      return result;
+    }
     for (const store of STORES) {
       const puts = [...t.puts.values()].filter((p) => p.store === store).map((p) => p.rec);
       const dels = [...t.dels.values()].filter((d) => d.store === store).map((d) => d.key);
@@ -295,6 +321,13 @@ function byId(table, id) { const d = storeOf(table).tables.get(table)?.get(keyOf
 function put(table, values) {
   const list = (Array.isArray(values) ? values : [values]).map((v) => makeRecord(table, table === 'settings' ? { ...(v || {}), app_name: DEFAULT_APP_NAME } : v || {}));
   for (const rec of list) {
+    if (tenantContext && table === 'settings') {
+      // Hosted tenants stay on Retail and keep the platform-issued pharmacy ID.
+      rec.data.pharmacy_id = tenantContext.identity.tenantPharmacyId;
+      rec.data.edition = 'retail';
+      rec.data.wholesale_enabled = false;
+      rec.data.app_name = DEFAULT_APP_NAME;
+    }
     if (table === 'settings' && S !== RETAIL) {
       // System-wide settings changed while in Wholesale are saved in Retail.
       const sys = Object.fromEntries(SYSTEM_SETTING_KEYS.filter((k) => k in rec.data).map((k) => [k, rec.data[k]]));
@@ -831,11 +864,13 @@ function loadClientDevices() {
   }
 }
 function saveClientDevices() {
+  if (TENANT_SAAS_MODE) return;
   const tmp = `${CLIENT_DEVICES_FILE}.${process.pid}.tmp`;
   fs.writeFileSync(tmp, JSON.stringify(Object.fromEntries(clientDevices)), { mode: 0o600 });
   fs.renameSync(tmp, CLIENT_DEVICES_FILE);
 }
 function touchClientDevice(id, req, userId = null) {
+  if (tenantContext) return { blocked: false };
   const previous = clientDevices.get(id);
   if (previous?.blocked) return previous;
   const address = String(req.socket.remoteAddress || '').replace(/^::ffff:/, '');
@@ -874,7 +909,7 @@ function publicClientDevices() {
     }))
     .sort((a, b) => String(b.lastSeen).localeCompare(String(a.lastSeen)));
 }
-loadClientDevices();
+if (!TENANT_SAAS_MODE) loadClientDevices();
 function loadSessions() {
   try {
     if (!fs.existsSync(SESSION_FILE)) return;
@@ -890,6 +925,7 @@ function loadSessions() {
   } catch { /* start with no sessions */ }
 }
 function saveSessions() {
+  if (TENANT_SAAS_MODE) return;
   try { fs.writeFileSync(SESSION_FILE, JSON.stringify(Object.fromEntries(sessions)), { mode: 0o600 }); sessionsDirty = false; } catch (e) { console.warn('Could not save sign-in sessions:', e.message); }
 }
 function createToken(userId, deviceId, tabId) {
@@ -910,6 +946,11 @@ function passwordMatches(user, password) {
   return expected.length === actual.length && crypto.timingSafeEqual(actual, expected);
 }
 function getAuth(req) {
+  if (tenantContext) {
+    const profile = profileFor(tenantContext.identity.membershipId);
+    if (!profile) return null;
+    return { id: profile.id, profile, token: tenantContext.token || '' };
+  }
   const token = req.headers['x-pharmacy-session'];
   const claimedId = req.headers['x-pharmacy-user-id'];
   const deviceId = String(req.headers['x-pharmacy-device-id'] || '');
@@ -3240,13 +3281,22 @@ function rpc(auth, name, args) {
 
 /* ------------------------------------------------------------------ HTTP */
 
-function json(req, res, status, obj) {
+function writeJson(req, res, status, obj) {
   let body = Buffer.from(JSON.stringify(obj));
   const headers = { 'Content-Type': 'application/json; charset=utf-8', 'Cache-Control': 'no-store' };
   if (body.length > 16384 && /\bgzip\b/.test(String(req.headers['accept-encoding'] || ''))) { body = zlib.gzipSync(body, { level: 5 }); headers['Content-Encoding'] = 'gzip'; }
   headers['Content-Length'] = body.length;
   res.writeHead(status, headers);
   res.end(body);
+}
+/* In hosted tenant mode a handler's response is held until its queued record changes
+ * have been committed to PostgreSQL, so clients never see an uncommitted success. */
+function json(req, res, status, obj) {
+  if (tenantContext?.capture) {
+    tenantContext.response = { status, obj };
+    return;
+  }
+  writeJson(req, res, status, obj);
 }
 const tailscale = createTailscale();
 const keepAwake = createKeepAwake();
@@ -3622,6 +3672,7 @@ function tableCounts() { const out = {}; for (const [t, m] of S.tables) out[t] =
  *   'both'      - Retail and Wholesale with the switch at the top */
 const EDITIONS = ['retail', 'wholesale', 'both'];
 function edition() {
+  if (tenantContext) return 'retail';
   const r = RETAIL.tables.get('settings')?.get(keyOf('settings', 1))?.data || {};
   return EDITIONS.includes(r.edition) ? r.edition : r.wholesale_enabled === true ? 'both' : 'retail';
 }
@@ -3630,9 +3681,9 @@ const wholesaleEnabled = () => edition() !== 'retail';
 // Wholesale restrictions only matter in a Retail + Wholesale system (and are hidden otherwise).
 const canUseRetail = (auth) => !!auth && (edition() === 'retail' || (isAdmin(auth) ? adminCan(auth, 'admin_retail') : can(auth, 'can_use_retail')));
 const canUseWholesale = (auth) => !!auth && (edition() === 'wholesale' || (isAdmin(auth) ? adminCan(auth, 'admin_wholesale') : can(auth, 'can_use_wholesale')));
-function storeForRequest(req) { return String(req.headers['x-pharmacy-mode'] || '').toLowerCase() === 'wholesale' ? WHOLESALE : RETAIL; }
+function storeForRequest(req) { return !tenantContext && String(req.headers['x-pharmacy-mode'] || '').toLowerCase() === 'wholesale' ? WHOLESALE : RETAIL; }
 
-const server = http.createServer(async (req, res) => {
+async function handleRequest(req, res) {
   let url;
   try { url = new URL(req.url || '/', 'http://localhost'); } catch { res.writeHead(400); res.end(); return; }
   const route = url.pathname;
@@ -3712,7 +3763,28 @@ const server = http.createServer(async (req, res) => {
         tenantId: tenantIdentity.tenantId,
       });
     }
-    if (shouldBlockLegacyRequest(route, TENANT_SAAS_MODE)) {
+    // Hosted deployments use the owner sign-in at /tenant. Local staff setup/sign-in is
+    // disabled there, and an unauthenticated visitor can discover that this is hosted.
+    if (TENANT_SAAS_MODE && (route === '/api/auth/signup' || route === '/api/auth/signin') && req.method === 'POST') {
+      return json(req, res, 403, {
+        error: 'Use the pharmacy owner sign-in at /tenant.',
+        code: 'tenant_owner_signin_required',
+        signInUrl: '/tenant',
+      });
+    }
+    if (TENANT_SAAS_MODE && route === '/api/auth/status' && req.method === 'GET' && !tenantContext) {
+      return json(req, res, 200, {
+        hosted: true,
+        setupComplete: true,
+        tenantSignInUrl: '/tenant',
+        businessDate: today(),
+        businessTimeZone: TIMEZONE,
+        appName: appName(),
+        pharmacyName: null,
+        logoDataUrl: null,
+      });
+    }
+    if (!tenantContext && shouldBlockLegacyRequest(route, TENANT_SAAS_MODE)) {
       return json(req, res, 503, {
         error: 'Pharmacy workflows are unavailable until the tenant-scoped data migration is complete.',
         code: 'tenant_saas_migration_incomplete',
@@ -3748,9 +3820,10 @@ const server = http.createServer(async (req, res) => {
     if (route.startsWith('/api/')) {
       if (route === '/api/health' && req.method === 'GET') {
         if (TENANT_SAAS_MODE) {
-          return json(req, res, 503, {
-            ok: false, ready: false, storage: 'tenant-saas-migration-incomplete',
-            error: 'The tenant-scoped pharmacy data plane is not ready.',
+          const ready = Boolean(platformPool && tenantRecordStore);
+          return json(req, res, ready ? 200 : 503, {
+            ok: ready, ready, hosted: true, storage: ready ? 'tenant-postgres' : 'tenant-storage-unconfigured',
+            ...(ready ? {} : { error: 'Tenant PostgreSQL storage is not configured.' }),
             host: HOST, port: PORT, version: deploymentVersion,
           });
         }
@@ -3768,17 +3841,30 @@ const server = http.createServer(async (req, res) => {
       }
       if (route === '/api/auth/tab-close' && req.method === 'POST') {
         const body = await readBody(req);
-        const closed = closeAuthTab(body || {});
+        const closed = tenantContext ? false : closeAuthTab(body || {});
         return json(req, res, 200, { ok: closed });
       }
       const deviceId = String(req.headers['x-pharmacy-device-id'] || '');
-      if (!CLIENT_DEVICE_ID.test(deviceId)) return json(req, res, 400, { error: 'This browser needs to refresh to use the current Pharmacy Manager version.', code: 'device_id_required' });
-      const device = touchClientDevice(deviceId, req);
-      if (device.blocked) return json(req, res, 403, { error: 'This browser has been blocked by a pharmacy administrator. Contact the main administrator.', code: 'device_blocked' });
-      if (route === '/api/network-info' && req.method === 'GET') return json(req, res, 200, await detectNetworkInfo(req));
+      if (!tenantContext) {
+        if (!CLIENT_DEVICE_ID.test(deviceId)) return json(req, res, 400, { error: 'This browser needs to refresh to use the current Pharmacy Manager version.', code: 'device_id_required' });
+        const device = touchClientDevice(deviceId, req);
+        if (device.blocked) return json(req, res, 403, { error: 'This browser has been blocked by a pharmacy administrator. Contact the main administrator.', code: 'device_blocked' });
+      }
+      if (route === '/api/network-info' && req.method === 'GET') {
+        if (tenantContext) {
+          return json(req, res, 200, {
+            lan: [], primary: null, preferred: null, networkWarning: null, secureUrl: null, powerSetup: null,
+            tailscale: [], port: 0, hostname: os.hostname(), client: { address: '', kind: 'other' },
+            keepAwake: { active: false, platform: 'hosted', reason: null, since: null },
+            autoStart: { supported: false, installed: false },
+          });
+        }
+        return json(req, res, 200, await detectNetworkInfo(req));
+      }
       if (route === '/api/auth/status' && req.method === 'GET') {
         const cfg = settings();
         return json(req, res, 200, {
+          hosted: TENANT_SAAS_MODE,
           setupComplete: hasExistingUsers(),
           pharmacyId: cfg.pharmacy_id,
           businessDate: today(),
@@ -3819,7 +3905,7 @@ const server = http.createServer(async (req, res) => {
         return json(req, res, 200, { user: { id: user.id, email: user.email, username: user.username }, token: createToken(user.id, deviceId, req.headers['x-pharmacy-tab-id']) });
       }
       const auth = getAuth(req);
-      if (auth) touchClientDevice(deviceId, req, auth.id);
+      if (auth && !tenantContext) touchClientDevice(deviceId, req, auth.id);
       const dataRoute = auth && !['/api/auth/session', '/api/auth/signout'].includes(route) && !route.startsWith('/api/update/') && !route.startsWith('/api/tailscale/') && !route.startsWith('/api/system/');
       /* Which data set this request may use. A device on the wrong one (Wholesale turned off,
        * the person not allowed, or the system locked to one side) can still READ - it is answered
@@ -3841,10 +3927,57 @@ const server = http.createServer(async (req, res) => {
         if (mismatch && req.method !== 'GET' && route !== '/api/query' && route !== '/api/rpc') return json(req, res, 403, mismatch);
       }
       const READ_RPCS = new Set(['net_profit', 'offline_snapshot', 'business_day_status', 'customer_balances', 'supplier_balances', 'wholesale_info', 'demo_data_summary']);
-      if (route.startsWith('/api/tailscale/')) return await handleTailscale(req, res, route, auth);
-      if (route === '/api/auth/session' && req.method === 'GET') return json(req, res, 200, { user: auth ? { id: auth.id, email: byId('local_users', auth.id)?.email || auth.profile.email, username: byId('local_users', auth.id)?.username || auth.profile.username } : null });
-      if (route === '/api/auth/signout' && req.method === 'POST') { sessions.delete(hashToken(req.headers['x-pharmacy-session'] || '')); saveSessions(); return json(req, res, 200, { ok: true }); }
+      if (route.startsWith('/api/tailscale/')) {
+        if (tenantContext) return json(req, res, 403, { error: 'Network and VPN controls run on the pharmacy host computer and are not available in the hosted app.', code: 'host_only_feature' });
+        return await handleTailscale(req, res, route, auth);
+      }
+      if (route === '/api/auth/session' && req.method === 'GET') return json(req, res, 200, {
+        hosted: TENANT_SAAS_MODE,
+        user: auth ? { id: auth.id, email: byId('local_users', auth.id)?.email || auth.profile.email, username: byId('local_users', auth.id)?.username || auth.profile.username } : null,
+      });
+      if (route === '/api/auth/signout' && req.method === 'POST') {
+        if (tenantContext) {
+          const result = await tenantAuth.handle({ method: 'POST', route: '/api/tenant-auth/signout', headers: req.headers, body: {} });
+          return json(req, res, result.status, result.body);
+        }
+        sessions.delete(hashToken(req.headers['x-pharmacy-session'] || '')); saveSessions(); return json(req, res, 200, { ok: true });
+      }
       if (!auth) return json(req, res, 401, { error: 'Your sign-in has expired. Please sign in again.' });
+      if (tenantContext) {
+        /* Host-only features (local backups, updates, network/Tailscale, EFRIS/Glovo host
+         * credentials and security telemetry) are not available to hosted tenants. Return
+         * safe read-only stubs for screens that probe them, and refuse host actions. */
+        if (route === '/api/status' && req.method === 'GET') {
+          const counts = tableCounts();
+          return json(req, res, 200, {
+            mode: 'retail', recordCount: Object.values(counts).reduce((a, b) => a + b, 0), tables: Object.keys(counts).length,
+            database: 'Hosted tenant storage', backupFolder: null, lastBackup: null, backupCount: 0,
+            businessDate: today(), backupTime: backupTime(), lastAutoBackup: null, hosted: true,
+          });
+        }
+        if (route === '/api/backup/events' || route === '/api/notices') return json(req, res, 200, { events: [], last: 0 });
+        if (route === '/api/backup/export' && req.method === 'GET') {
+          assertAdminCan(auth, 'admin_backups');
+          return json(req, res, 200, { backup: { product: 'Pharmacy Manager Offline Backup', version: 1, exported_at: now(), records: allRecords().filter((r) => !['till_devices', 'local_users', 'profiles'].includes(r.table)) } });
+        }
+        if (route === '/api/backup/list' && req.method === 'GET') return json(req, res, 200, { files: [], folder: 'Hosted tenant storage' });
+        if (route === '/api/backup/settings' && req.method === 'GET') return json(req, res, 200, { time: backupTime(), folder: null, effectiveFolder: 'Hosted tenant storage', defaultFolder: 'Hosted tenant storage', last: null, now: clockNow(), lastEvent: 0 });
+        if (route.startsWith('/api/backup/')) return json(req, res, 403, { error: 'File backups and restores run on the pharmacy host computer and are not available in the hosted app.', code: 'host_only_feature' });
+        if (route === '/api/update/progress' && req.method === 'GET') return json(req, res, 200, { active: false, restarting: false, step: '' });
+        if (route.startsWith('/api/update/')) return json(req, res, 403, { error: 'Program updates are not available in the hosted app. The platform publishes releases.', code: 'host_only_feature' });
+        if (route === '/api/network/devices' && req.method === 'GET') return json(req, res, 200, { devices: [] });
+        if (route.startsWith('/api/network/')) return json(req, res, 403, { error: 'Browser device controls run on the pharmacy host computer and are not available in the hosted app.', code: 'host_only_feature' });
+        if (route.startsWith('/api/efris/')) {
+          if (route === '/api/efris/status' && req.method === 'GET') return json(req, res, 200, { sandboxOnly: true, mode: 'hosted-unavailable', configured: false, transmissionEnabled: false, reason: 'EFRIS is configured on the pharmacy host computer, not in the hosted app.' });
+          if (route === '/api/efris/candidates' && req.method === 'GET') return json(req, res, 200, []);
+          return json(req, res, 403, { error: 'EFRIS submission and certificate setup run on the pharmacy host computer and are not available in the hosted app.', code: 'host_only_feature' });
+        }
+        if (route === '/api/glovo/status' && req.method === 'GET') return json(req, res, 200, { configured: false, integrationEnabled: false, webhookConfigured: false, reason: 'Glovo Partner credentials are configured on the pharmacy host computer, not in the hosted app.' });
+        if (route === '/api/glovo/orders' && req.method === 'GET') return json(req, res, 200, []);
+        if (route.startsWith('/api/glovo/')) return json(req, res, 403, { error: 'Glovo Partner setup runs on the pharmacy host computer and is not available in the hosted app.', code: 'host_only_feature' });
+        if (route.startsWith('/api/security/')) return json(req, res, 200, { enabled: false, events: [], integrityIssues: [], pendingEvents: 0, notificationDeliveryEnabled: false, hosted: true });
+        if (route.startsWith('/api/tailscale/') || route.startsWith('/api/system/')) return json(req, res, 403, { error: 'Network and power controls run on the pharmacy host computer and are not available in the hosted app.', code: 'host_only_feature' });
+      }
       if (route === '/api/network/devices' && req.method === 'GET') {
         assertAdminCan(auth, 'admin_device_access');
         return json(req, res, 200, { devices: publicClientDevices() });
@@ -4307,48 +4440,228 @@ const server = http.createServer(async (req, res) => {
     const status = !known ? 500 : /administrator|not permitted|Only /i.test(e.message || '') ? 403 : 400;
     json(req, res, status, { error: known ? e.message : 'The pharmacy server hit an unexpected error. Details were written to the server log.' });
   }
+}
+
+/* ------------------------------------------------------------------ hosted tenant engine */
+
+/* The legacy engine keeps its stores and sessions in module-level variables. Hosted
+ * tenant requests are therefore serialized through one queue: each request hydrates the
+ * signed-in tenant's records into memory, runs the real engine, and commits its queued
+ * changes through RLS before the response is sent. Nothing stays in memory for the next
+ * tenant, and nothing touches the local JSON files. */
+let tenantQueue = Promise.resolve();
+function withTenantMutex(task) {
+  const run = tenantQueue.then(task, task);
+  tenantQueue = run.then(() => undefined, () => undefined);
+  return run;
+}
+function clearTenantStore(store) {
+  store.tables.clear();
+  store.revision = 0;
+  store.pendingInventory = null;
+}
+function hydrateTenantRecords(rowList) {
+  clearTenantStore(RETAIL);
+  clearTenantStore(WHOLESALE);
+  RETAIL.ready = true;
+  WHOLESALE.ready = false;
+  let skipped = 0;
+  for (const row of rowList || []) {
+    const table = row?.record_type;
+    if (!ALL_TABLES.has(table)) { skipped++; continue; }
+    const recordId = String(row.record_id ?? '');
+    if (!recordId) { skipped++; continue; }
+    const data = row.data && typeof row.data === 'object' && !Array.isArray(row.data) ? { ...row.data } : null;
+    if (!data) { skipped++; continue; }
+    const id = table === 'settings' && /^\d+$/.test(recordId) ? Number(recordId) : recordId;
+    if (String(data.id ?? '') !== String(id)) data.id = id;
+    setRecord({ key: keyOf(table, id), table, id, data }, RETAIL);
+  }
+  if (skipped) console.warn(`Ignored ${skipped} unsupported tenant record(s) while opening the hosted store.`);
+}
+function ensureTenantOwnerIdentity(identity) {
+  const id = identity.membershipId;
+  const email = identity.ownerEmail || '';
+  const username = String(identity.ownerUsername || '').trim().toLowerCase() || email.split('@')[0] || 'owner';
+  const displayName = identity.ownerName || 'Pharmacy Owner';
+  let user = byId('local_users', id);
+  if (!user) {
+    const salt = crypto.randomBytes(16).toString('hex');
+    user = { id, email, username, password_hash: hashPassword(crypto.randomBytes(32).toString('hex'), salt), password_salt: salt, created_at: now() };
+    tx(() => put('local_users', user));
+  } else if ((email && user.email !== email) || user.username !== username) {
+    user = { ...user, email: email || user.email, username };
+    tx(() => put('local_users', user));
+  }
+  let profile = byId('profiles', id);
+  if (!profile) {
+    profile = { id, email, username, full_name: displayName, role: 'admin', active: true, is_owner: true, dispenser_permissions: {}, admin_permissions: {}, created_at: now() };
+    tx(() => put('profiles', profile));
+  } else {
+    const patch = {};
+    if (profile.email !== email) patch.email = email;
+    if (profile.username !== username) patch.username = username;
+    if (profile.role !== 'admin') patch.role = 'admin';
+    if (profile.is_owner !== true) patch.is_owner = true;
+    if (profile.active !== true) patch.active = true;
+    if (Object.keys(patch).length) { profile = { ...profile, ...patch }; tx(() => put('profiles', profile)); }
+  }
+  const otherOwners = rows('profiles').filter((entry) => entry.id !== id && entry.is_owner === true);
+  if (otherOwners.length) tx(() => put('profiles', otherOwners.map((entry) => ({ ...entry, is_owner: false }))));
+}
+function ensureTenantSettings(identity) {
+  ensureSeed();
+  const cfg = byId('settings', 1) || {};
+  const patch = {};
+  if (cfg.pharmacy_id !== identity.tenantPharmacyId) patch.pharmacy_id = identity.tenantPharmacyId;
+  if (!cfg.pharmacy_name || cfg.pharmacy_name === 'My Pharmacy') patch.pharmacy_name = identity.tenantName;
+  if (cfg.app_name !== DEFAULT_APP_NAME) patch.app_name = DEFAULT_APP_NAME;
+  if (cfg.edition !== 'retail') patch.edition = 'retail';
+  if (cfg.wholesale_enabled) patch.wholesale_enabled = false;
+  if (Object.keys(patch).length) tx(() => put('settings', { ...cfg, ...patch }));
+}
+async function hydrateTenant(identity) {
+  const rows = await tenantRecordStore.loadAll({ tenantId: identity.tenantId, userId: identity.membershipId });
+  hydrateTenantRecords(rows);
+  ensureSeed();
+  ensureTenantOwnerIdentity(identity);
+  migrate();
+  ensureTenantSettings(identity);
+}
+async function runTenantEngineRequest(req, res, identity) {
+  return withTenantMutex(async () => {
+    const bearer = String(req.headers.authorization || '').replace(/^Bearer\s+/i, '');
+    const context = { identity, token: bearer, changes: new Map(), response: null, capture: true };
+    tenantContext = context;
+    try {
+      S = RETAIL;
+      await hydrateTenant(identity);
+      await handleRequest(req, res);
+      if (!context.response) {
+        if (!res.headersSent) writeJson(req, res, 500, { error: 'The hosted pharmacy server did not produce a response.' });
+        return;
+      }
+      if (context.changes.size) {
+        const puts = [];
+        const dels = [];
+        for (const change of context.changes.values()) {
+          if (change.type === 'put') puts.push(change.rec);
+          else dels.push(change.key);
+        }
+        try {
+          await tenantRecordStore.applyChanges({ tenantId: identity.tenantId, userId: identity.membershipId }, { puts, dels });
+        } catch (error) {
+          console.error('Tenant record save failed:', error?.code || error?.message);
+          if (!res.headersSent) writeJson(req, res, 503, { error: 'Your pharmacy data could not be saved. Nothing was changed; please try again.', code: 'tenant_save_failed' });
+          return;
+        }
+      }
+      if (!res.headersSent) writeJson(req, res, context.response.status, context.response.obj);
+    } catch (error) {
+      console.error('Tenant engine request failed:', error?.code || error?.message);
+      if (!res.headersSent) writeJson(req, res, 503, { error: 'The hosted pharmacy storage could not complete this request. Please try again.', code: 'tenant_engine_failed' });
+    } finally {
+      tenantContext = null;
+      S = RETAIL;
+    }
+  });
+}
+function isPublicHostedRoute(route) {
+  // /api/auth/status stays outside: without an owner token the engine answers with the
+  // hosted sign-in stub, and a signed-in owner gets the real pharmacy status.
+  return route === '/api/health'
+    || route.startsWith('/api/tenant-auth/')
+    || route.startsWith('/api/platform/')
+    || route.startsWith('/api/urs/')
+    || route.startsWith('/api/tenant-business/');
+}
+async function routeRequest(req, res) {
+  let route = '';
+  try { route = new URL(req.url || '/', 'http://localhost').pathname; } catch { return handleRequest(req, res); }
+  if (TENANT_SAAS_MODE && route.startsWith('/api/') && !isPublicHostedRoute(route)) {
+    let identity = null;
+    try {
+      identity = await resolveTenantRequestIdentity(platformPool, req.headers);
+    } catch (error) {
+      if (error?.code === 'tenant_signin_required' || error?.code === 'tenant_storage_unconfigured') return handleRequest(req, res);
+      const result = tenantRequestError(error);
+      return writeJson(req, res, result.status, result.body);
+    }
+    if (identity) {
+      if (!tenantRecordStore) return writeJson(req, res, 503, { error: 'Tenant PostgreSQL storage is not configured.', code: 'tenant_storage_unconfigured' });
+      return runTenantEngineRequest(req, res, identity);
+    }
+  }
+  return handleRequest(req, res);
+}
+const server = http.createServer((req, res) => {
+  void routeRequest(req, res).catch((error) => {
+    console.error('Request routing failed:', error?.message || error);
+    if (!res.headersSent) writeJson(req, res, 500, { error: 'The pharmacy server hit an unexpected error.' });
+  });
 });
 
 /* ------------------------------------------------------------------ start */
 
-const updater = createUpdater({ root: ROOT, onBeforeRestart: { safetyCopy: (label) => { let first = null; eachStore((st) => { const t = safetyCopy(label, st); first = first || t; }); return first; }, flush: () => { compactAll(); saveSessions(); } }, pruneOnStartup: process.env.PHARMACY_SELFTEST !== '1' });
-const finder = createUpdateFinder({ updatesDir: path.join(ROOT, 'updates'), currentVersion: () => updater.currentVersion(), getSettings: () => retailSettings(), onFound: (name) => { void Promise.resolve().then(() => updater.inspect(name)).catch(() => undefined); } });
-openStore(RETAIL);
-// Wholesale data is opened at start when it exists (so its backups run), otherwise on first use.
-if (fs.existsSync(WHOLESALE.dbFile)) openStore(WHOLESALE);
-checkLowStock(true);
-loadSessions();
-startupBackup();
-setInterval(scheduledBackupTick, 60 * 1000).unref();
-keepAwake.start();
-keepAwake.autoRestoreSleep(ROOT, DATA_DIR);
-finder.start();
-securityMonitor.ensureBaseline?.();
-securityMonitor.setNotificationsEnabled(settings().security_notifications_enabled !== false);
-securityMonitor.scanIntegrity();
-void securityMonitor.flush().catch((error) => console.warn('Security notification queue flush failed:', error.message));
-void securityMonitor.heartbeat().catch((error) => console.warn('Security heartbeat failed:', error.message));
-setInterval(() => {
+const updater = TENANT_SAAS_MODE
+  ? {
+      status: () => ({ state: 'idle', step: '', steps: [], log: [], error: null, file: null, from: null, to: null, current: appVersion, updatesFolder: '', files: [], rollbacks: [] }),
+      list: () => [], rollbacks: () => [], currentVersion: () => appVersion,
+      inspect: async () => { throw new Error('Updates are not available in the hosted app.'); },
+      install: async () => { throw new Error('Updates are not available in the hosted app.'); },
+      rollback: async () => { throw new Error('Updates are not available in the hosted app.'); },
+      removeFile: () => { throw new Error('Updates are not available in the hosted app.'); },
+      saveUpload: async () => { throw new Error('Updates are not available in the hosted app.'); },
+    }
+  : createUpdater({ root: ROOT, onBeforeRestart: { safetyCopy: (label) => { let first = null; eachStore((st) => { const t = safetyCopy(label, st); first = first || t; }); return first; }, flush: () => { compactAll(); saveSessions(); } }, pruneOnStartup: process.env.PHARMACY_SELFTEST !== '1' });
+const finder = TENANT_SAAS_MODE
+  ? { status: () => ({ at: null, found: [], error: null, searched: [], running: false, online: null }), start() {}, scan: async () => ({ found: [], searched: [], online: null }) }
+  : createUpdateFinder({ updatesDir: path.join(ROOT, 'updates'), currentVersion: () => updater.currentVersion(), getSettings: () => retailSettings(), onFound: (name) => { void Promise.resolve().then(() => updater.inspect(name)).catch(() => undefined); } });
+if (!TENANT_SAAS_MODE) {
+  /*
+   * Local host computer mode: load the JSON databases and start the background jobs that
+   * belong to one pharmacy computer. Hosted SaaS mode uses PostgreSQL-backed tenant records,
+   * which are hydrated per request, so none of these single-store/file jobs may run there.
+   */
+  openStore(RETAIL);
+  // Wholesale data is opened at start when it exists (so its backups run), otherwise on first use.
+  if (fs.existsSync(WHOLESALE.dbFile)) openStore(WHOLESALE);
+  checkLowStock(true);
+  loadSessions();
+  startupBackup();
+  setInterval(scheduledBackupTick, 60 * 1000).unref();
+  keepAwake.start();
+  keepAwake.autoRestoreSleep(ROOT, DATA_DIR);
+  finder.start();
+  securityMonitor.ensureBaseline?.();
   securityMonitor.setNotificationsEnabled(settings().security_notifications_enabled !== false);
-  try { securityMonitor.scanIntegrity(); }
-  catch (error) { console.error('Security integrity scan failed:', error.message); }
-}, 10 * 60 * 1000).unref();
-setInterval(() => {
-  securityMonitor.setNotificationsEnabled(settings().security_notifications_enabled !== false);
+  securityMonitor.scanIntegrity();
   void securityMonitor.flush().catch((error) => console.warn('Security notification queue flush failed:', error.message));
   void securityMonitor.heartbeat().catch((error) => console.warn('Security heartbeat failed:', error.message));
-}, 60 * 1000).unref();
-setInterval(() => { if (sessionsDirty) saveSessions(); }, 5 * 60 * 1000).unref();
-setInterval(compactAll, 15 * 60 * 1000).unref();
-const shutdown = () => { try { compactAll(); if (sessionsDirty) saveSessions(); } catch (e) { console.error(e.message); } process.exit(0); };
+  setInterval(() => {
+    securityMonitor.setNotificationsEnabled(settings().security_notifications_enabled !== false);
+    try { securityMonitor.scanIntegrity(); }
+    catch (error) { console.error('Security integrity scan failed:', error.message); }
+  }, 10 * 60 * 1000).unref();
+  setInterval(() => {
+    securityMonitor.setNotificationsEnabled(settings().security_notifications_enabled !== false);
+    void securityMonitor.flush().catch((error) => console.warn('Security notification queue flush failed:', error.message));
+    void securityMonitor.heartbeat().catch((error) => console.warn('Security heartbeat failed:', error.message));
+  }, 60 * 1000).unref();
+  setInterval(() => { if (sessionsDirty) saveSessions(); }, 5 * 60 * 1000).unref();
+  setInterval(compactAll, 15 * 60 * 1000).unref();
+}
+const shutdown = () => { try { if (!TENANT_SAAS_MODE) { compactAll(); if (sessionsDirty) saveSessions(); } } catch (e) { console.error(e.message); } process.exit(0); };
 process.on('SIGINT', shutdown);
 process.on('SIGTERM', shutdown);
 // An unexpected error is written to the log; the data is saved and the server stops with code 2
 // so the supervisor (or the Windows start-at-boot task) starts it again.
-process.on('uncaughtException', (e) => { console.error(`[${new Date().toISOString()}] Unexpected error:`, e?.stack || e); try { compactAll(); } catch { /* ignore */ } process.exit(2); });
+process.on('uncaughtException', (e) => { console.error(`[${new Date().toISOString()}] Unexpected error:`, e?.stack || e); try { if (!TENANT_SAAS_MODE) compactAll(); } catch { /* ignore */ } process.exit(2); });
 process.on('unhandledRejection', (e) => { console.error(`[${new Date().toISOString()}] Unhandled problem (server keeps running):`, e?.stack || e); });
 server.on('error', (e) => { console.error(e.code === 'EADDRINUSE' ? `Port ${PORT} is already in use. Is Pharmacy Manager already running?` : e.message); process.exit(1); });
 server.listen(PORT, HOST, () => {
-  console.log(`Pharmacy Manager central server listening on http://${HOST}:${PORT}; database: ${RETAIL.dbFile}`);
-  recoverEfrisQueue();
+  console.log(TENANT_SAAS_MODE
+    ? `Pharmacy Manager hosted server listening on http://${HOST}:${PORT}; tenant storage: PostgreSQL`
+    : `Pharmacy Manager central server listening on http://${HOST}:${PORT}; database: ${RETAIL.dbFile}`);
+  if (!TENANT_SAAS_MODE) recoverEfrisQueue();
 });

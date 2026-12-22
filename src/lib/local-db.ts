@@ -22,6 +22,14 @@ let memoryDeviceId: string | null = null;
 const memoryAuthStorage = new Map<string, string>();
 const AUTH_TAB_ID = globalThis.crypto.randomUUID();
 const TENANT_TOKEN_KEY = 'pharmacy-tenant-owner-session';
+/** Storage key for the hosted owner session used by /tenant and the full app. */
+export const TENANT_SESSION_STORAGE_KEY = TENANT_TOKEN_KEY;
+export function tenantSessionToken(): string | null {
+  try { return sessionStorage.getItem(TENANT_TOKEN_KEY); } catch { return null; }
+}
+export function setTenantSessionToken(token: string | null) {
+  try { if (token) sessionStorage.setItem(TENANT_TOKEN_KEY, token); else sessionStorage.removeItem(TENANT_TOKEN_KEY); } catch { /* storage unavailable */ }
+}
 const authChannel = typeof BroadcastChannel === 'undefined' ? null : new BroadcastChannel(AUTH_CHANNEL_NAME);
 const pendingAuthShares = new Map<string, (shared: boolean) => void>();
 
@@ -144,10 +152,8 @@ function retryDelay(milliseconds: number): Promise<void> {
 
 export async function apiRequest<T = any>(path: string, body?: unknown, method?: string, mode?: Mode, keepalive = false): Promise<T> {
   const headers: Record<string, string> = { 'Content-Type': 'application/json', 'X-Pharmacy-Mode': mode || getMode(), 'X-Pharmacy-Device-ID': clientDeviceId(), 'X-Pharmacy-Tab-ID': AUTH_TAB_ID };
-  let tenantToken = '';
-  try { tenantToken = sessionStorage.getItem(TENANT_TOKEN_KEY) || ''; } catch { /* tenant bearer unavailable */ }
+  const tenantToken = tenantSessionToken();
   if (tenantToken) headers.Authorization = `Bearer ${tenantToken}`;
-  if (tenantToken && path === '/api/query') path = '/api/tenant-business/query';
   const userId = readStorage(SESSION_KEY);
   const token = readStorage(TOKEN_KEY);
   if (userId) headers['X-Pharmacy-User-ID'] = userId;
@@ -181,7 +187,8 @@ export async function apiRequest<T = any>(path: string, body?: unknown, method?:
     broadcastSignOut(token);
     window.dispatchEvent(new CustomEvent(SESSION_EXPIRED_EVENT));
   }
-  if (response.status === 401 && !path.startsWith('/api/auth/sign')) {
+  if (response.status === 401 && !path.startsWith('/api/auth/sign') && !path.startsWith('/api/tenant-auth/')) {
+    if (tenantToken) setTenantSessionToken(null);
     writeStorage(SESSION_KEY, null); writeStorage(TOKEN_KEY, null);
     broadcastSignOut(token);
     window.dispatchEvent(new CustomEvent(SESSION_EXPIRED_EVENT));
@@ -308,6 +315,8 @@ export async function setupStatus(): Promise<{
   pharmacyId: string;
   pharmacyName?: string;
   logoDataUrl?: string | null;
+  hosted?: boolean;
+  tenantSignInUrl?: string;
 }> {
   return apiRequest('/api/auth/status');
 }
@@ -320,6 +329,20 @@ export async function localSignIn(pharmacyId: string, username: string, password
   writeStorage(SESSION_KEY, result.user.id); writeStorage(TOKEN_KEY, result.token); return result.user;
 }
 export async function localGetSession() {
+  // Hosted owner session: the /tenant bearer token is the session. The server resolves
+  // the owner's pharmacy profile from it; no local staff session exists in hosted mode.
+  if (tenantSessionToken()) {
+    try {
+      const result = await apiRequest<{ user: { id: string; email: string; username: string } | null; hosted?: boolean }>('/api/auth/session');
+      if (!result.user) { setTenantSessionToken(null); return null; }
+      return { user: result.user, hosted: result.hosted === true };
+    } catch (e) {
+      // A 401 has already cleared the expired owner session. Any other failure is
+      // treated as temporary: keep the token and report the connection problem.
+      if (tenantSessionToken()) throw e;
+      return null;
+    }
+  }
   let id = readStorage(SESSION_KEY); let token = readStorage(TOKEN_KEY);
   if (!id || !token) {
     await requestSharedAuthSession();
@@ -327,9 +350,9 @@ export async function localGetSession() {
   }
   if (!id || !token) return null;
   try {
-    const result = await apiRequest<{ user: { id: string; email: string; username: string } | null }>('/api/auth/session');
+    const result = await apiRequest<{ user: { id: string; email: string; username: string } | null; hosted?: boolean }>('/api/auth/session');
     if (!result.user) { writeStorage(SESSION_KEY, null); writeStorage(TOKEN_KEY, null); return null; }
-    return { user: result.user };
+    return { user: result.user, hosted: result.hosted === true };
   } catch (e) {
     // Keep the session if the server is only temporarily unreachable.
     if (e instanceof Error && e.message.startsWith('Cannot reach')) throw e;
@@ -337,6 +360,12 @@ export async function localGetSession() {
   }
 }
 export function localSignOut() {
+  if (tenantSessionToken()) {
+    void apiRequest('/api/tenant-auth/signout', {}, 'POST', undefined, true).catch(() => undefined);
+    setTenantSessionToken(null);
+    try { window.location.assign('/tenant'); } catch { /* navigation unavailable */ }
+    return;
+  }
   const token = readStorage(TOKEN_KEY);
   if (token) {
     void apiRequest('/api/auth/signout', {}, 'POST', undefined, true).catch(() => undefined);
@@ -394,6 +423,8 @@ export function uploadUpdate(file: File, onProgress?: (fraction: number) => void
     const userId = readStorage(SESSION_KEY); const token = readStorage(TOKEN_KEY);
     xhr.setRequestHeader('X-Pharmacy-Device-ID', clientDeviceId());
     xhr.setRequestHeader('X-Pharmacy-Tab-ID', AUTH_TAB_ID);
+    const tenantToken = tenantSessionToken();
+    if (tenantToken) xhr.setRequestHeader('Authorization', `Bearer ${tenantToken}`);
     if (userId) xhr.setRequestHeader('X-Pharmacy-User-ID', userId);
     if (token) xhr.setRequestHeader('X-Pharmacy-Session', token);
     xhr.setRequestHeader('X-Pharmacy-Mode', getMode());

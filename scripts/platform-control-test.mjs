@@ -132,7 +132,7 @@ assert.equal(shouldBlockLegacyRequest('/api/query', true), true, 'SaaS mode bloc
 assert.equal(shouldBlockLegacyRequest('/glovo/orders/dispatched', true), true, 'SaaS mode blocks legacy webhook writes');
 assert.equal(shouldBlockLegacyRequest('/api/platform/overview', true), false, 'platform administration remains reachable in SaaS mode');
 assert.equal(shouldBlockLegacyRequest('/api/tenant-auth/session', true), false, 'tenant authentication remains reachable in SaaS mode');
-assert.equal(shouldBlockLegacyRequest('/api/health', true), false, 'health uses a separate not-ready response in SaaS mode');
+assert.equal(shouldBlockLegacyRequest('/api/health', true), false, 'health stays reachable in SaaS mode and reports tenant storage readiness');
 const unauthenticated = await createPlatformControl({
   pool: { query: async () => ({ rows: [] }) },
   bootstrapSecret: 'x'.repeat(32),
