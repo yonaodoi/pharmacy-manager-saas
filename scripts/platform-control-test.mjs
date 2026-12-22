@@ -203,6 +203,23 @@ assert.match(brevoRequests[1].body.subject, /reset your Pharmacy Manager platfor
 assert.match(brevoRequests[1].body.textContent, /https:\/\/pharmacy-manager\.example\/platform\/reset\/one_time_reset_token/);
 assert.match(brevoRequests[1].body.htmlContent, /href="https:\/\/pharmacy-manager\.example\/platform\/reset\/one_time_reset_token"/);
 assert.match(brevoRequests[1].body.textContent, /expires in 30 minutes/);
+await brevoMailer.sendTenantPasswordReset({
+  email: 'owner@example.com',
+  resetToken: 'one_time_owner_reset_token',
+  expiresInMinutes: 30,
+  ownerName: 'Nancy <Owner>',
+  pharmacyName: 'North <Pharmacy>',
+});
+const brevoOwnerReset = brevoRequests[2];
+assert.deepEqual(brevoOwnerReset.body.to, [{ email: 'owner@example.com' }]);
+assert.match(brevoOwnerReset.body.subject, /reset your Pharmacy Manager owner password/i);
+assert.match(brevoOwnerReset.body.textContent, /Hello Nancy <Owner>,/);
+assert.match(brevoOwnerReset.body.textContent, /https:\/\/pharmacy-manager\.example\/tenant\/reset\/one_time_owner_reset_token/);
+assert.match(brevoOwnerReset.body.textContent, /expires in 30 minutes/);
+assert.match(brevoOwnerReset.body.htmlContent, /href="https:\/\/pharmacy-manager\.example\/tenant\/reset\/one_time_owner_reset_token"/);
+assert.match(brevoOwnerReset.body.htmlContent, /North &lt;Pharmacy&gt;/, 'owner-supplied names are HTML-escaped');
+assert.match(brevoOwnerReset.body.textContent, /Nayotec Solutions[\s\S]*Smart Inventory\. Better Healthcare\./, 'owner reset emails carry the Nayotec signature');
+assert.match(brevoOwnerReset.body.textContent, /nayotecsolutions@gmail\.com/);
 
 const partialBrevoMailer = createOwnerInviteMailer({
   PUBLIC_APP_URL: 'https://pharmacy-manager.example',
@@ -211,6 +228,7 @@ const partialBrevoMailer = createOwnerInviteMailer({
 assert.equal(partialBrevoMailer.send, null, 'partial Brevo configuration fails closed');
 assert.equal(partialBrevoMailer.sendUrsLink, null, 'URS email delivery fails closed without full email settings');
 assert.equal(partialBrevoMailer.sendOrderNotification, null, 'order notifications fail closed without full email settings');
+assert.equal(partialBrevoMailer.sendTenantPasswordReset, null, 'owner password reset emails fail closed without full email settings');
 assert.match(partialBrevoMailer.error, /BREVO_API_KEY/);
 
 const invalidBrevoSenderMailer = createOwnerInviteMailer({
@@ -281,6 +299,22 @@ assert.match(resendRequests[1].body.text, /https:\/\/pharmacy-manager\.example\/
 assert.match(resendRequests[1].body.html, /href="https:\/\/pharmacy-manager\.example\/platform\/reset\/one_time_reset_token"/);
 assert.match(resendRequests[1].body.html, /platform administrator password/);
 assert.match(resendRequests[1].body.text, /expires in 30 minutes/);
+await configuredMailer.sendTenantPasswordReset({
+  email: 'owner@example.com',
+  resetToken: 'one_time_owner_reset_token',
+  expiresInMinutes: 30,
+  ownerName: 'Nancy',
+  pharmacyName: 'North Pharmacy',
+});
+const resendOwnerReset = resendRequests[2];
+assert.equal(resendOwnerReset.body.to, 'owner@example.com');
+assert.match(resendOwnerReset.body.subject, /reset your Pharmacy Manager owner password/i);
+assert.match(resendOwnerReset.body.text, /Hello Nancy,/);
+assert.match(resendOwnerReset.body.text, /https:\/\/pharmacy-manager\.example\/tenant\/reset\/one_time_owner_reset_token/);
+assert.match(resendOwnerReset.body.html, /href="https:\/\/pharmacy-manager\.example\/tenant\/reset\/one_time_owner_reset_token"/);
+assert.match(resendOwnerReset.body.html, /North Pharmacy/);
+assert.match(resendOwnerReset.body.text, /expires in 30 minutes/);
+assert.match(resendOwnerReset.body.text, /Nayotec Solutions[\s\S]*Smart Inventory\. Better Healthcare\./);
 await configuredMailer.sendUrsLink({
   email: 'client@example.com',
   clientName: 'Grace',

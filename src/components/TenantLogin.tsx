@@ -1,17 +1,19 @@
 import { FormEvent, useCallback, useEffect, useState } from 'react';
-import { AlertCircle, ArrowRight, Building2, KeyRound, Loader2, ShieldCheck, Sparkles, UserRound } from 'lucide-react';
+import { AlertCircle, ArrowRight, Building2, CheckCircle2, KeyRound, Loader2, ShieldCheck, Sparkles, UserRound } from 'lucide-react';
 import { VendorCredit } from '@/components/Vendor';
 import { tenantRequest as request } from '@/lib/tenant-api';
 import { setTenantSessionToken, tenantSessionToken } from '@/lib/local-db';
 
 const INVITE_REDEEMED_KEY = 'pharmacy-tenant-invite-redeemed';
 const REDEEMED_INVITE_TOKEN_KEY = 'pharmacy-tenant-redeemed-token';
-const USERNAMES_KEY = 'pharmacy-tenant-usernames';
 
 const fieldClass = 'w-full rounded-xl border border-slate-300 bg-slate-50/70 px-3.5 py-2.5 text-sm text-slate-900 outline-none transition placeholder:text-slate-400 focus:border-brand-500 focus:bg-white focus:ring-4 focus:ring-brand-100/80';
 const buttonClass = 'inline-flex w-full items-center justify-center gap-2 rounded-xl bg-brand-700 px-4 py-3.5 text-sm font-semibold text-white shadow-lg shadow-brand-900/20 transition hover:bg-brand-800 disabled:cursor-not-allowed disabled:opacity-60';
 
+type Mode = 'signin' | 'redeem' | 'forgot' | 'reset';
+
 export function TenantLogin() {
+  const resetToken = window.location.pathname.match(/^\/tenant\/reset\/([A-Za-z0-9_-]{43})\/?$/)?.[1] || '';
   const inviteFromUrl = new URLSearchParams(window.location.search).get('invite') || '';
   const [token, setToken] = useState(() => tenantSessionToken() || '');
   // Remembers on this browser that an invite token was already redeemed (or the owner
@@ -22,28 +24,25 @@ export function TenantLogin() {
   const [redeemedInviteToken, setRedeemedInviteToken] = useState(() => {
     try { return localStorage.getItem(REDEEMED_INVITE_TOKEN_KEY) || ''; } catch { return ''; }
   });
-  // A fresh invite link (with a token that was not redeemed yet) opens the redeem form directly.
-  const [mode, setMode] = useState<'signin' | 'redeem'>(() => (inviteFromUrl && (!inviteRedeemed || inviteFromUrl !== redeemedInviteToken) ? 'redeem' : 'signin'));
-  const [rememberedUsernames] = useState<{ username: string; pharmacyId: string }[]>(() => {
-    try {
-      const parsed = JSON.parse(localStorage.getItem(USERNAMES_KEY) || '[]');
-      return Array.isArray(parsed) ? parsed.filter((entry) => entry && typeof entry.username === 'string').slice(0, 8) : [];
-    } catch { return []; }
-  });
+  // A fresh invite link (with a token that was not redeemed yet) opens the redeem form directly,
+  // and a password-reset link opens the new-password form.
+  const [mode, setMode] = useState<Mode>(() => (resetToken ? 'reset' : inviteFromUrl && (!inviteRedeemed || inviteFromUrl !== redeemedInviteToken) ? 'redeem' : 'signin'));
   const [inviteSuggestions, setInviteSuggestions] = useState<string[]>([]);
   const [redeemUsername, setRedeemUsername] = useState('');
   const [error, setError] = useState('');
+  const [notice, setNotice] = useState('');
   const [loading, setLoading] = useState(false);
 
   useEffect(() => {
-    if (!token) return;
+    // A reset link must stay usable even if this browser still holds an owner session.
+    if (!token || resetToken) return;
     setLoading(true);
     // A stored owner session opens the full Pharmacy Manager app.
     request('/api/tenant-auth/session', token)
       .then(() => { window.location.assign('/'); })
       .catch(() => { setTenantSessionToken(null); setToken(''); })
       .finally(() => setLoading(false));
-  }, [token]);
+  }, [token, resetToken]);
 
   const previewInvite = useCallback(async (value: string) => {
     const inviteToken = value.trim();
@@ -62,7 +61,7 @@ export function TenantLogin() {
   const redeem = async (event: FormEvent<HTMLFormElement>) => {
     event.preventDefault();
     const data = new FormData(event.currentTarget);
-    setLoading(true); setError('');
+    setLoading(true); setError(''); setNotice('');
     try {
       const result = await request<{ token: string }>('/api/tenant-auth/redeem', '', {
         inviteToken: data.get('inviteToken'),
@@ -86,7 +85,7 @@ export function TenantLogin() {
   const signIn = async (event: FormEvent<HTMLFormElement>) => {
     event.preventDefault();
     const data = new FormData(event.currentTarget);
-    setLoading(true); setError('');
+    setLoading(true); setError(''); setNotice('');
     try {
       const result = await request<{ token: string }>('/api/tenant-auth/signin', '', {
         pharmacyId: data.get('pharmacyId'),
@@ -101,6 +100,50 @@ export function TenantLogin() {
     } catch (cause) { setError(cause instanceof Error ? cause.message : String(cause)); }
     finally { setLoading(false); }
   };
+
+  const requestReset = async (event: FormEvent<HTMLFormElement>) => {
+    event.preventDefault();
+    const data = new FormData(event.currentTarget);
+    setLoading(true); setError(''); setNotice('');
+    try {
+      const result = await request<{ message?: string }>('/api/tenant-auth/password-reset/request', '', {
+        pharmacyId: data.get('pharmacyId'),
+        username: data.get('username'),
+      });
+      setNotice(result.message || 'If those details match an active owner account, a password reset link will be sent to the email on file.');
+    } catch (cause) { setError(cause instanceof Error ? cause.message : String(cause)); }
+    finally { setLoading(false); }
+  };
+
+  const confirmReset = async (event: FormEvent<HTMLFormElement>) => {
+    event.preventDefault();
+    const data = new FormData(event.currentTarget);
+    const password = String(data.get('password') || '');
+    if (password !== data.get('confirmPassword')) {
+      setError('The passwords do not match.');
+      return;
+    }
+    setLoading(true); setError(''); setNotice('');
+    try {
+      await request('/api/tenant-auth/password-reset/confirm', '', { token: resetToken, password });
+      setTenantSessionToken(null);
+      setToken('');
+      try { window.history.replaceState({}, '', '/tenant'); } catch { /* ignore */ }
+      setMode('signin');
+      setNotice('Password reset. Sign in with your new password.');
+    } catch (cause) { setError(cause instanceof Error ? cause.message : String(cause)); }
+    finally { setLoading(false); }
+  };
+
+  const eyebrow = mode === 'signin' ? 'Welcome back' : mode === 'redeem' ? 'Getting started' : mode === 'forgot' ? 'Account help' : 'Password recovery';
+  const description = mode === 'signin'
+    ? 'Sign in with your pharmacy ID, username, and password.'
+    : mode === 'redeem'
+      ? 'Activate your owner account using the invitation from your platform administrator.'
+      : mode === 'forgot'
+        ? 'Enter your pharmacy ID and username. If they match an active owner account, we will email a password reset link to the address on file.'
+        : 'Choose a new password for your owner account.';
+  const submitLabel = mode === 'signin' ? 'Sign in' : mode === 'redeem' ? 'Activate owner account' : mode === 'forgot' ? 'Send reset link' : 'Set new password';
 
   const heroPanel = (
     <section
@@ -141,44 +184,57 @@ export function TenantLogin() {
               <div><div className="font-semibold text-slate-900">Pharmacy Manager</div><div className="text-xs text-slate-500">Owner portal</div></div>
             </div>
             <div className="mb-7">
-              <p className="inline-flex items-center gap-1.5 text-xs font-semibold uppercase tracking-[0.18em] text-brand-700">{mode === 'signin' ? 'Welcome back' : 'Getting started'}</p>
+              <p className="inline-flex items-center gap-1.5 text-xs font-semibold uppercase tracking-[0.18em] text-brand-700">{eyebrow}</p>
               <h1 className="mt-2.5 text-3xl font-bold tracking-tight text-slate-950">Pharmacy owner portal</h1>
-              <p className="mt-2.5 text-sm leading-6 text-slate-500">{mode === 'signin' ? 'Sign in with your pharmacy ID, username, and password.' : 'Activate your owner account using the invitation from your platform administrator.'}</p>
+              <p className="mt-2.5 text-sm leading-6 text-slate-500">{description}</p>
             </div>
-            {(!inviteRedeemed || mode === 'redeem') && (
+            {(mode === 'signin' || mode === 'redeem') && (!inviteRedeemed || mode === 'redeem') && (
               <div className="mb-5 grid grid-cols-2 gap-1 rounded-xl border border-slate-200 bg-slate-50 p-1">
-                <button type="button" onClick={() => { setMode('signin'); setError(''); }} className={`rounded-lg px-3 py-2 text-sm font-semibold transition ${mode === 'signin' ? 'bg-white text-brand-800 shadow-sm ring-1 ring-slate-200/70' : 'text-slate-600 hover:text-slate-900'}`}>Sign in</button>
-                <button type="button" onClick={() => { setMode('redeem'); setError(''); }} className={`rounded-lg px-3 py-2 text-sm font-semibold transition ${mode === 'redeem' ? 'bg-white text-brand-800 shadow-sm ring-1 ring-slate-200/70' : 'text-slate-600 hover:text-slate-900'}`}>Redeem invite</button>
+                <button type="button" onClick={() => { setMode('signin'); setError(''); setNotice(''); }} className={`rounded-lg px-3 py-2 text-sm font-semibold transition ${mode === 'signin' ? 'bg-white text-brand-800 shadow-sm ring-1 ring-slate-200/70' : 'text-slate-600 hover:text-slate-900'}`}>Sign in</button>
+                <button type="button" onClick={() => { setMode('redeem'); setError(''); setNotice(''); }} className={`rounded-lg px-3 py-2 text-sm font-semibold transition ${mode === 'redeem' ? 'bg-white text-brand-800 shadow-sm ring-1 ring-slate-200/70' : 'text-slate-600 hover:text-slate-900'}`}>Redeem invite</button>
               </div>
             )}
-            <form onSubmit={mode === 'signin' ? signIn : redeem} className="space-y-4">
+            <form onSubmit={mode === 'signin' ? signIn : mode === 'redeem' ? redeem : mode === 'forgot' ? requestReset : confirmReset} className="space-y-4">
               {error && <div role="alert" className="flex items-start gap-2.5 rounded-xl border border-red-200 bg-red-50 px-3.5 py-3 text-sm text-red-700"><AlertCircle size={17} className="mt-0.5 shrink-0" /><span>{error}</span></div>}
-              {mode === 'signin' ? (
+              {notice && <div role="status" className="flex items-start gap-2.5 rounded-xl border border-emerald-200 bg-emerald-50 px-3.5 py-3 text-sm text-emerald-800"><CheckCircle2 size={17} className="mt-0.5 shrink-0" /><span>{notice}</span></div>}
+              {mode === 'signin' && (
                 <>
                   <div><label className="mb-1.5 block text-sm font-medium text-slate-700" htmlFor="tenant-pharmacy-id">Pharmacy ID</label><input id="tenant-pharmacy-id" className={`${fieldClass} font-mono uppercase tracking-wide`} name="pharmacyId" autoComplete="organization" required pattern="PH-[0-9A-Fa-f]{16}" placeholder="PH-XXXXXXXXXXXXXXXX" /></div>
-                  <div><label className="mb-1.5 block text-sm font-medium text-slate-700" htmlFor="tenant-username">Username</label><input id="tenant-username" className={fieldClass} name="username" autoComplete="username" list="tenant-signin-usernames" required minLength={3} maxLength={30} pattern="[A-Za-z0-9][A-Za-z0-9._-]{2,29}" placeholder="Your pharmacy username" /></div>
+                  <div><label className="mb-1.5 block text-sm font-medium text-slate-700" htmlFor="tenant-username">Username</label><input id="tenant-username" className={fieldClass} name="username" autoComplete="off" required minLength={3} maxLength={30} pattern="[A-Za-z0-9][A-Za-z0-9._-]{2,29}" placeholder="Your pharmacy username" /></div>
                   <div><label className="mb-1.5 block text-sm font-medium text-slate-700" htmlFor="tenant-password">Password</label><input id="tenant-password" className={fieldClass} name="password" type="password" autoComplete="current-password" minLength={12} required placeholder="Enter your account password" /></div>
+                  <div className="flex justify-end">
+                    <button type="button" onClick={() => { setMode('forgot'); setError(''); setNotice(''); }} className="text-xs font-semibold text-brand-700 underline decoration-brand-200 underline-offset-4 hover:text-brand-900">Forgot password?</button>
+                  </div>
                 </>
-              ) : (
+              )}
+              {mode === 'redeem' && (
                 <>
                   <div><label className="mb-1.5 block text-sm font-medium text-slate-700" htmlFor="tenant-invite">Single-use invite token</label><input id="tenant-invite" className={`${fieldClass} font-mono`} name="inviteToken" defaultValue={inviteFromUrl} onBlur={(event) => void previewInvite(event.target.value)} required placeholder="Paste your invitation token" /><p className="mt-1.5 text-xs text-slate-500">Paste the full token from your invitation email, or open the invitation link directly.</p></div>
                   <div><label className="mb-1.5 block text-sm font-medium text-slate-700" htmlFor="tenant-new-username">Choose a username</label><input id="tenant-new-username" className={fieldClass} name="username" autoComplete="username" list="tenant-redeem-usernames" value={redeemUsername} onChange={(event) => setRedeemUsername(event.target.value)} required minLength={3} maxLength={30} pattern="[A-Za-z0-9][A-Za-z0-9._-]{2,29}" placeholder="3–30 letters, numbers, . _ -" /></div>
                   <div><label className="mb-1.5 block text-sm font-medium text-slate-700" htmlFor="tenant-new-password">Create owner password</label><input id="tenant-new-password" className={fieldClass} name="password" type="password" autoComplete="new-password" minLength={12} maxLength={1024} required placeholder="At least 12 characters" /></div>
+                  <datalist id="tenant-redeem-usernames">
+                    {inviteSuggestions.map((username) => <option key={username} value={username} />)}
+                  </datalist>
                 </>
               )}
-              <datalist id="tenant-signin-usernames">
-                {rememberedUsernames.map((entry) => <option key={`${entry.pharmacyId}-${entry.username}`} value={entry.username}>{entry.pharmacyId}</option>)}
-              </datalist>
-              <datalist id="tenant-redeem-usernames">
-                {inviteSuggestions.map((username) => <option key={username} value={username} />)}
-              </datalist>
-              <button className={buttonClass} disabled={loading}>{loading ? <Loader2 size={17} className="animate-spin" /> : <UserRound size={16} />}{loading ? 'Please wait…' : mode === 'signin' ? 'Sign in' : 'Activate owner account'}{!loading && <ArrowRight size={16} />}</button>
+              {mode === 'forgot' && (
+                <>
+                  <div><label className="mb-1.5 block text-sm font-medium text-slate-700" htmlFor="tenant-reset-pharmacy-id">Pharmacy ID</label><input id="tenant-reset-pharmacy-id" className={`${fieldClass} font-mono uppercase tracking-wide`} name="pharmacyId" autoComplete="organization" required pattern="PH-[0-9A-Fa-f]{16}" placeholder="PH-XXXXXXXXXXXXXXXX" /></div>
+                  <div><label className="mb-1.5 block text-sm font-medium text-slate-700" htmlFor="tenant-reset-username">Username</label><input id="tenant-reset-username" className={fieldClass} name="username" autoComplete="off" required minLength={3} maxLength={30} pattern="[A-Za-z0-9][A-Za-z0-9._-]{2,29}" placeholder="Your pharmacy username" /></div>
+                </>
+              )}
+              {mode === 'reset' && (
+                <>
+                  <div><label className="mb-1.5 block text-sm font-medium text-slate-700" htmlFor="tenant-reset-password">New password</label><input id="tenant-reset-password" className={fieldClass} name="password" type="password" autoComplete="new-password" minLength={12} maxLength={1024} required placeholder="At least 12 characters" /></div>
+                  <div><label className="mb-1.5 block text-sm font-medium text-slate-700" htmlFor="tenant-reset-confirm">Confirm new password</label><input id="tenant-reset-confirm" className={fieldClass} name="confirmPassword" type="password" autoComplete="new-password" minLength={12} maxLength={1024} required placeholder="Repeat your new password" /></div>
+                </>
+              )}
+              <button className={buttonClass} disabled={loading}>{loading ? <Loader2 size={17} className="animate-spin" /> : mode === 'forgot' || mode === 'reset' ? <KeyRound size={16} /> : <UserRound size={16} />}{loading ? 'Please wait…' : submitLabel}{!loading && <ArrowRight size={16} />}</button>
             </form>
-            <div className="mt-8 flex flex-wrap items-center justify-between gap-2 border-t border-slate-100 pt-5 text-xs text-slate-500">
-              <span>Pharmacy staff?</span>
-              <a href="/" className="font-semibold text-brand-700 hover:text-brand-900">Go to staff sign in</a>
-            </div>
-            <VendorCredit className="mt-4 text-center lg:hidden" />
+            {(mode === 'forgot' || mode === 'reset') && (
+              <button type="button" onClick={() => { if (resetToken) setTenantSessionToken(null); try { window.history.replaceState({}, '', '/tenant'); } catch { /* ignore */ } setToken(''); setMode('signin'); setError(''); setNotice(''); }} className="mt-4 w-full text-center text-sm font-medium text-slate-600 underline decoration-slate-300 underline-offset-4 hover:text-slate-900">Back to sign in</button>
+            )}
+            <VendorCredit className="mt-6 text-center lg:hidden" />
           </div>
         </section>
       </div>

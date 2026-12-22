@@ -3,7 +3,10 @@ import { promisify } from 'node:util';
 
 const scrypt = promisify(crypto.scrypt);
 const SESSION_TTL_MS = 12 * 60 * 60 * 1000;
+const PASSWORD_RESET_TTL_MS = 30 * 60 * 1000;
 const hashToken = (token) => crypto.createHash('sha256').update(String(token)).digest('hex');
+const validEmail = (email) => /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email) && email.length <= 254;
+const PASSWORD_RESET_MESSAGE = 'If those details match an active owner account, a password reset link will be sent to the email on file.';
 const dummySalt = crypto.randomBytes(16).toString('hex');
 const dummyHash = crypto.scryptSync('not-a-valid-tenant-password', dummySalt, 64).toString('hex');
 
@@ -63,7 +66,7 @@ function usernameSuggestions(displayName, email) {
   return [...new Set(candidates)].filter((value) => /^[a-z0-9][a-z0-9._-]{2,29}$/.test(value)).slice(0, 4);
 }
 
-export function createTenantAuth({ pool }) {
+export function createTenantAuth({ pool, ownerInviteMailer = null }) {
   async function readSession(headers) {
     const token = String(headers.authorization || '').replace(/^Bearer\s+/i, '');
     if (!token || token.length > 256) return null;
@@ -217,6 +220,156 @@ export function createTenantAuth({ pool }) {
     return { status: 200, body: { ...publicIdentity(result.owner), token } };
   }
 
+  async function requestPasswordReset(body) {
+    const generic = { status: 200, body: { ok: true, message: PASSWORD_RESET_MESSAGE } };
+    const pharmacyId = String(body.pharmacyId || '').trim().toUpperCase();
+    const username = String(body.username || '').trim().toLowerCase();
+    if (!/^PH-[0-9A-F]{16}$/.test(pharmacyId) || !/^[a-z0-9][a-z0-9._-]{2,29}$/.test(username)) return generic;
+
+    const subjectHash = hashToken(`tenant-password-reset:${pharmacyId}\0${username}`);
+    const resetToken = crypto.randomBytes(32).toString('base64url');
+    const resetTokenHash = hashToken(resetToken);
+    const mailer = ownerInviteMailer?.sendTenantPasswordReset ? ownerInviteMailer : null;
+    if (!mailer && ownerInviteMailer?.error) {
+      console.warn('Tenant owner password reset email is not configured:', ownerInviteMailer.error);
+    }
+
+    const owner = await withTransaction(pool, async (client) => {
+      await client.query('SELECT pg_advisory_xact_lock(hashtext($1)::bigint)', [subjectHash]);
+      await client.query(`DELETE FROM tenant_auth_attempts WHERE attempted_at < now() - interval '1 day'`);
+      const attempts = await client.query(
+        `SELECT count(*)::int AS attempts FROM tenant_auth_attempts
+         WHERE subject_hash = $1 AND attempted_at > now() - interval '1 hour'`,
+        [subjectHash],
+      );
+      if (attempts.rows[0].attempts >= 6) return null;
+      await client.query('INSERT INTO tenant_auth_attempts (subject_hash) VALUES ($1)', [subjectHash]);
+      if (!mailer) return null;
+
+      // Locking the active owner row serializes reset requests for this membership,
+      // so a newer request always replaces the previous one-time link.
+      const lookup = await client.query(
+        `SELECT m.id AS membership_id, m.username, m.email, m.display_name, t.name AS pharmacy_name
+         FROM tenant_memberships m
+         JOIN pharmacy_tenants t ON t.id = m.tenant_id
+         JOIN tenant_owner_credentials c ON c.membership_id = m.id
+         WHERE t.pharmacy_id = $1 AND lower(m.username) = $2
+           AND m.role = 'owner' AND m.status = 'active' AND t.status = 'active'
+         FOR UPDATE OF m, t`,
+        [pharmacyId, username],
+      );
+      const matchedOwner = lookup.rows[0];
+      if (!matchedOwner || !validEmail(String(matchedOwner.email || '').trim())) return null;
+
+      await client.query(
+        'DELETE FROM tenant_owner_password_resets WHERE expires_at <= now() OR membership_id = $1',
+        [matchedOwner.membership_id],
+      );
+      await client.query(
+        `INSERT INTO tenant_owner_password_resets (token_hash, membership_id, expires_at)
+         VALUES ($1, $2, now() + ($3 * interval '1 millisecond'))`,
+        [resetTokenHash, matchedOwner.membership_id, PASSWORD_RESET_TTL_MS],
+      );
+      return matchedOwner;
+    });
+    if (!owner) return generic;
+
+    setImmediate(() => {
+      void (async () => {
+        try {
+          await mailer.sendTenantPasswordReset({
+            email: owner.email,
+            resetToken,
+            expiresInMinutes: PASSWORD_RESET_TTL_MS / 60_000,
+            ownerName: owner.display_name,
+            pharmacyName: owner.pharmacy_name,
+          });
+        } catch (error) {
+          console.error('Tenant owner password reset email delivery failed:', error?.code || 'unknown error', error?.status || '', error?.providerMessage || error?.resendMessage || '');
+          try {
+            await pool.query('DELETE FROM tenant_owner_password_resets WHERE token_hash = $1', [resetTokenHash]);
+          } catch (cleanupError) {
+            console.error('Tenant owner password reset cleanup failed:', cleanupError?.code || 'unknown error');
+          }
+        }
+      })();
+    });
+    return generic;
+  }
+
+  async function confirmPasswordReset(body) {
+    const resetToken = String(body.token || '');
+    const password = body.password;
+    if (!/^[A-Za-z0-9_-]{43}$/.test(resetToken)) return apiError(400, 'This reset link is invalid or expired.');
+    if (typeof password !== 'string' || password.length < 12 || password.length > 1024) {
+      return apiError(400, 'Choose a password of 12 to 1024 characters.');
+    }
+    const resetTokenHash = hashToken(resetToken);
+    const updated = await withTransaction(pool, async (client) => {
+      // Identify the owner first. Sign-in, reset requests and confirmations then serialize
+      // on the same per-owner advisory keys before touching owner, attempt or token rows.
+      const pending = await client.query(
+        `SELECT r.membership_id, m.username, t.pharmacy_id
+         FROM tenant_owner_password_resets r
+         JOIN tenant_memberships m ON m.id = r.membership_id
+         JOIN pharmacy_tenants t ON t.id = m.tenant_id
+         WHERE r.token_hash = $1 AND r.expires_at > now()`,
+        [resetTokenHash],
+      );
+      if (!pending.rowCount) return false;
+      const pendingOwner = pending.rows[0];
+      const normalizedPharmacyId = String(pendingOwner.pharmacy_id || '').trim().toUpperCase();
+      const normalizedUsername = String(pendingOwner.username || '').trim().toLowerCase();
+      const subjectHashes = [
+        hashToken(`${normalizedPharmacyId}\0${normalizedUsername}`),
+        hashToken(`tenant-password-reset:${normalizedPharmacyId}\0${normalizedUsername}`),
+      ];
+      // Lock in a fixed order: sign-in key first, then reset key. Sign-in only takes the
+      // sign-in key and reset requests only take the reset key, so no lock cycle can form.
+      for (const subjectHash of subjectHashes) {
+        await client.query('SELECT pg_advisory_xact_lock(hashtext($1)::bigint)', [subjectHash]);
+      }
+      const ownerResult = await client.query(
+        `SELECT m.id, m.username, m.role, m.status, t.pharmacy_id, t.status AS tenant_status
+         FROM tenant_memberships m
+         JOIN pharmacy_tenants t ON t.id = m.tenant_id
+         WHERE m.id = $1
+         FOR UPDATE OF m, t`,
+        [pendingOwner.membership_id],
+      );
+      const owner = ownerResult.rows[0];
+      if (!owner || owner.role !== 'owner' || owner.status !== 'active' || owner.tenant_status !== 'active') {
+        await client.query('DELETE FROM tenant_owner_password_resets WHERE token_hash = $1', [resetTokenHash]);
+        return false;
+      }
+      const reset = await client.query(
+        `SELECT membership_id FROM tenant_owner_password_resets
+         WHERE token_hash = $1 AND membership_id = $2 AND expires_at > now()
+         FOR UPDATE`,
+        [resetTokenHash, owner.id],
+      );
+      if (!reset.rowCount) return false;
+
+      const salt = crypto.randomBytes(16).toString('hex');
+      const passwordDigest = await passwordHash(password, salt);
+      await client.query(
+        `INSERT INTO tenant_owner_credentials (membership_id, password_salt, password_hash, updated_at)
+         VALUES ($1, $2, $3, now())
+         ON CONFLICT (membership_id) DO UPDATE
+         SET password_salt = EXCLUDED.password_salt, password_hash = EXCLUDED.password_hash, updated_at = now()`,
+        [owner.id, salt, passwordDigest],
+      );
+      await client.query('DELETE FROM tenant_owner_password_resets WHERE membership_id = $1', [owner.id]);
+      await client.query('DELETE FROM tenant_owner_sessions WHERE membership_id = $1', [owner.id]);
+      for (const subjectHash of subjectHashes) {
+        await client.query('DELETE FROM tenant_auth_attempts WHERE subject_hash = $1', [subjectHash]);
+      }
+      return true;
+    });
+    if (!updated) return apiError(400, 'This reset link is invalid or expired.');
+    return { status: 200, body: { ok: true } };
+  }
+
   async function handle({ method, route, headers, body }) {
     if (!pool) return apiError(503, 'Tenant sign-in is not configured. Set DATABASE_URL and apply all documented migrations.');
     try {
@@ -224,6 +377,8 @@ export function createTenantAuth({ pool }) {
       if (route === '/api/tenant-auth/redeem' && method === 'POST') return await redeem(input);
       if (route === '/api/tenant-auth/invite-preview' && method === 'POST') return await invitePreview(input);
       if (route === '/api/tenant-auth/signin' && method === 'POST') return await signIn(input);
+      if (route === '/api/tenant-auth/password-reset/request' && method === 'POST') return await requestPasswordReset(input);
+      if (route === '/api/tenant-auth/password-reset/confirm' && method === 'POST') return await confirmPasswordReset(input);
       if (route === '/api/tenant-auth/session' && method === 'GET') {
         const owner = await readSession(headers);
         return owner

@@ -39,7 +39,7 @@ const escapeHtml = (value) => String(value).replace(/[&<>"']/g, (character) => (
 })[character]);
 
 function unconfigured(error) {
-  return { error, send: null, sendPasswordReset: null, sendUrsLink: null, sendOrderNotification: null, sendClientEmailNotice: null };
+  return { error, send: null, sendPasswordReset: null, sendTenantPasswordReset: null, sendUrsLink: null, sendOrderNotification: null, sendClientEmailNotice: null };
 }
 
 function parseSender(value) {
@@ -223,6 +223,38 @@ export function createOwnerInviteMailer(env = process.env, fetchImpl = globalThi
           '<p>Set a new password using this one-time link:</p>',
           `<p><a href="${escapeHtml(resetLink)}">Reset your platform administrator password</a></p>`,
           `<p>This link expires in ${expiresInMinutes} minutes and can only be used once.</p>`,
+          '<p>If you did not request this reset, you can ignore this email.</p>',
+        ].join('\n'),
+      });
+    },
+    sendTenantPasswordReset: async ({ email, resetToken, expiresInMinutes, ownerName, pharmacyName }) => {
+      const resetUrl = new URL(`/tenant/reset/${encodeURIComponent(resetToken)}`, appUrl);
+      const resetLink = resetUrl.toString();
+      const name = String(ownerName || '').trim().slice(0, 120);
+      const greeting = name ? `Hello ${name},` : 'Hello,';
+      const pharmacy = String(pharmacyName || '').trim().slice(0, 160);
+      const accountLabel = pharmacy ? `your Pharmacy Manager owner account for ${pharmacy}` : 'your Pharmacy Manager owner account';
+      const minutes = Number(expiresInMinutes) || 30;
+      await send({
+        email,
+        subject: 'Reset your Pharmacy Manager owner password',
+        text: [
+          greeting,
+          '',
+          `A password reset was requested for ${accountLabel}.`,
+          '',
+          'Set a new password using this one-time link:',
+          resetLink,
+          '',
+          `This link expires in ${minutes} minutes and can only be used once.`,
+          'If you did not request this reset, you can ignore this email.',
+        ].join('\n'),
+        html: [
+          `<p>${escapeHtml(greeting)}</p>`,
+          `<p>A password reset was requested for ${escapeHtml(accountLabel)}.</p>`,
+          '<p>Set a new password using this one-time link:</p>',
+          `<p><a href="${escapeHtml(resetLink)}">Reset your Pharmacy Manager owner password</a></p>`,
+          `<p>This link expires in ${minutes} minutes and can only be used once.</p>`,
           '<p>If you did not request this reset, you can ignore this email.</p>',
         ].join('\n'),
       });

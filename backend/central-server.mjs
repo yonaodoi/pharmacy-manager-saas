@@ -31,6 +31,7 @@ import { createSecurityMonitor } from './security-monitor.mjs';
 import { createPlatformControl } from './platform-control.mjs';
 import { ensurePlatformAdminPasswordResetSchema } from './platform-admin-password-reset-migration.mjs';
 import { ensurePlatformSubscriptionSchema } from './platform-subscription-migration.mjs';
+import { ensureTenantOwnerPasswordResetSchema } from './tenant-owner-password-reset-migration.mjs';
 import { createOwnerInviteMailer } from './owner-invitation-email.mjs';
 import { createReleasePublisher, deployedVersion } from './release-publisher.mjs';
 import { createTenantAuth } from './tenant-auth.mjs';
@@ -120,18 +121,30 @@ if (platformPool) {
       error.code || error.message,
     );
   }
+  try {
+    const migrated = await ensureTenantOwnerPasswordResetSchema(platformPool);
+    console.info(migrated
+      ? 'Applied the tenant owner password reset schema migration.'
+      : 'Tenant owner password reset schema is already present.');
+  } catch (error) {
+    console.error(
+      'Tenant owner password reset schema migration failed; owner password recovery is unavailable until it is applied:',
+      error.code || error.message,
+    );
+  }
 }
 const releasePublisher = createReleasePublisher({
   env: process.env,
   version: appVersion,
 });
+const ownerInviteMailer = createOwnerInviteMailer(process.env);
 const platformControl = createPlatformControl({
   pool: platformPool,
   bootstrapSecret: process.env.PLATFORM_ADMIN_BOOTSTRAP_SECRET || '',
-  ownerInviteMailer: createOwnerInviteMailer(process.env),
+  ownerInviteMailer,
   releasePublisher,
 });
-const tenantAuth = createTenantAuth({ pool: platformPool });
+const tenantAuth = createTenantAuth({ pool: platformPool, ownerInviteMailer });
 const tenantBusinessStore = platformPool ? createTenantBusinessStore(platformPool) : null;
 const tenantBusinessApi = tenantBusinessStore ? createTenantBusinessApi(tenantBusinessStore) : null;
 const tenantRecordStore = platformPool && TENANT_SAAS_MODE ? createTenantRecordStore(platformPool) : null;

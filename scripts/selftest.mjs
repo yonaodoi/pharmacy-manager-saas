@@ -1019,6 +1019,7 @@ async function main() {
   const posSource = fs.readFileSync(path.join(ROOT, 'src', 'components', 'POS.tsx'), 'utf8');
   const purchasesSource = fs.readFileSync(path.join(ROOT, 'src', 'components', 'Purchases.tsx'), 'utf8');
   const authScreenSource = fs.readFileSync(path.join(ROOT, 'src', 'components', 'AuthScreen.tsx'), 'utf8');
+  const tenantLoginSource = fs.readFileSync(path.join(ROOT, 'src', 'components', 'TenantLogin.tsx'), 'utf8');
   const usernamePattern = '[A-Za-z0-9][A-Za-z0-9._\\x2D]{2,29}';
   const usernamePatternSource = "pattern={'[A-Za-z0-9][A-Za-z0-9._\\\\x2D]{2,29}'}";
   let usernamePatternWorksInModernBrowsers = false;
@@ -1064,6 +1065,24 @@ async function main() {
   const settingsUiSource = fs.readFileSync(path.join(ROOT, 'src', 'components', 'Settings.tsx'), 'utf8');
   check('username form patterns are valid with modern browser regex rules and accept hyphenated usernames',
     authScreenSource.includes(usernamePatternSource) && settingsUiSource.includes(usernamePatternSource) && usernamePatternWorksInModernBrowsers);
+  check('tenant owner sign-in has no username suggestions or staff link and offers forgot/reset password',
+    tenantLoginSource.includes('id="tenant-username"')
+    && tenantLoginSource.includes('name="username" autoComplete="off"')
+    && !tenantLoginSource.includes('tenant-signin-usernames')
+    && !tenantLoginSource.includes('rememberedUsernames')
+    && !tenantLoginSource.includes('USERNAMES_KEY')
+    && !tenantLoginSource.includes('Pharmacy staff?')
+    && !tenantLoginSource.includes('Go to staff sign in')
+    && tenantLoginSource.includes('list="tenant-redeem-usernames"')
+    && tenantLoginSource.includes('<datalist id="tenant-redeem-usernames">')
+    && tenantLoginSource.includes('Forgot password?')
+    && tenantLoginSource.includes('/api/tenant-auth/password-reset/request')
+    && tenantLoginSource.includes('/api/tenant-auth/password-reset/confirm')
+    && tenantLoginSource.includes("setMode('forgot')")
+    && tenantLoginSource.includes('Back to sign in')
+    && appSource.includes("window.location.pathname === '/tenant' || window.location.pathname.startsWith('/tenant/')")
+    && centralServerSource.includes('ensureTenantOwnerPasswordResetSchema(platformPool)')
+    && centralServerSource.includes('createTenantAuth({ pool: platformPool, ownerInviteMailer })'));
   const authSource = fs.readFileSync(path.join(ROOT, 'src', 'lib', 'auth.tsx'), 'utf8');
   const soundSource = fs.readFileSync(path.join(ROOT, 'src', 'lib', 'sound.ts'), 'utf8');
   const displayPreferencesSource = fs.readFileSync(path.join(ROOT, 'src', 'lib', 'displayPreferences.ts'), 'utf8');
