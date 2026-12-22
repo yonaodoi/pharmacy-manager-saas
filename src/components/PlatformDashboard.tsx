@@ -1,8 +1,9 @@
 import { FormEvent, ReactNode, useCallback, useEffect, useState } from 'react';
 import {
-  Activity, Ban, Building2, CalendarDays, Check, CheckCheck, CheckCircle2, ChevronDown, ChevronUp, CircleAlert, ClipboardList, Copy, GitBranch, KeyRound, Layers, Loader2,
+  Activity, ArrowRight, Ban, Building2, CalendarDays, Check, CheckCheck, CheckCircle2, ChevronDown, CircleAlert, ClipboardList, Copy, Database, GitBranch, KeyRound, Layers, LayoutDashboard, Loader2,
   LogOut, Link2, Mail, Phone, Plus, PlayCircle, RefreshCw, Rocket, ShieldCheck, Sparkles, UserRound, Users, XCircle,
 } from 'lucide-react';
+import { SearchInput } from '@/components/ui';
 import { URS_PRIORITIES, ursNeededByDate } from '@/lib/urs';
 
 type Tenant = {
@@ -211,28 +212,68 @@ const ModalShell = ({ children, maxWidth = 'max-w-md' }: { children: ReactNode; 
   </div>
 );
 
-const SECTION_KEY_PREFIX = 'pm-platform-section-';
-/** Remembers whether a dashboard section is folded open in this browser. */
-function useSectionOpen(id: string, defaultOpen = true) {
-  const [open, setOpen] = useState(() => {
-    try {
-      const saved = localStorage.getItem(SECTION_KEY_PREFIX + id);
-      return saved === null ? defaultOpen : saved === '1';
-    } catch { return defaultOpen; }
-  });
-  const toggle = () => setOpen((value) => {
-    const next = !value;
-    try { localStorage.setItem(SECTION_KEY_PREFIX + id, next ? '1' : '0'); } catch { /* storage blocked */ }
-    return next;
-  });
-  return [open, toggle] as const;
+type PlatformView = 'overview' | 'pharmacies' | 'orders' | 'releases' | 'tokens' | 'access' | 'activity';
+type PharmacyFilter = 'all' | Tenant['status'];
+type OrderFilter = 'all' | ClientOrderStatus;
+type NavItem = { id: PlatformView; label: string; icon: typeof LayoutDashboard };
+
+const NAV_GROUPS: Array<{ label: string; items: NavItem[] }> = [
+  {
+    label: 'Workspace',
+    items: [
+      { id: 'overview', label: 'Overview', icon: LayoutDashboard },
+      { id: 'pharmacies', label: 'Pharmacies', icon: Building2 },
+      { id: 'orders', label: 'Client orders', icon: ClipboardList },
+    ],
+  },
+  {
+    label: 'Operations',
+    items: [
+      { id: 'releases', label: 'Releases', icon: Rocket },
+      { id: 'tokens', label: 'Subscription tokens', icon: KeyRound },
+    ],
+  },
+  {
+    label: 'Administration',
+    items: [
+      { id: 'access', label: 'Admins & links', icon: ShieldCheck },
+      { id: 'activity', label: 'Activity & health', icon: Activity },
+    ],
+  },
+];
+const NAV_ITEMS = NAV_GROUPS.flatMap((group) => group.items);
+const VIEW_TITLES: Record<PlatformView, string> = {
+  overview: 'Overview',
+  pharmacies: 'Pharmacies',
+  orders: 'Client orders',
+  releases: 'Releases & publishing',
+  tokens: 'Subscription tokens',
+  access: 'Admins & links',
+  activity: 'Activity & health',
+};
+function readPlatformView(): PlatformView {
+  if (typeof window === 'undefined') return 'overview';
+  const raw = window.location.hash.replace(/^#\/?/, '');
+  return NAV_ITEMS.some((item) => item.id === raw) ? raw as PlatformView : 'overview';
 }
-const SectionBody = ({ open, children }: { open: boolean; children: ReactNode }) => (open ? <>{children}</> : null);
-const SectionToggle = ({ open, onToggle, label }: { open: boolean; onToggle: () => void; label: string }) => (
-  <button type="button" onClick={onToggle} aria-expanded={open} className="inline-flex shrink-0 items-center gap-1.5 rounded-lg border border-slate-300 bg-white px-2.5 py-1.5 text-xs font-semibold text-slate-600 shadow-sm transition hover:border-slate-400 hover:bg-slate-50">
-    {open ? <ChevronUp size={14} /> : <ChevronDown size={14} />}{open ? 'Hide' : 'Show'}<span className="sr-only"> {label}</span>
-  </button>
-);
+
+const PlatformNavButton = ({ item, active, count, onSelect }: { item: NavItem; active: boolean; count?: number; onSelect: () => void }) => {
+  const Icon = item.icon;
+  return (
+    <button
+      type="button"
+      aria-current={active ? 'page' : undefined}
+      onClick={onSelect}
+      className={`group flex w-full items-center justify-between gap-2 rounded-xl px-3 py-2 text-left text-sm font-medium transition ${active ? 'bg-teal-500/15 text-white ring-1 ring-inset ring-teal-400/25' : 'text-slate-300 hover:bg-white/5 hover:text-white'}`}
+    >
+      <span className="flex min-w-0 items-center gap-2.5">
+        <Icon size={16} className={active ? 'text-teal-300' : 'text-slate-400 group-hover:text-slate-200'} />
+        <span className="truncate">{item.label}</span>
+      </span>
+      {count !== undefined && <span className={`rounded-full px-2 py-0.5 text-[11px] font-semibold tabular-nums ${active ? 'bg-teal-400/20 text-teal-100' : 'bg-white/5 text-slate-400'}`}>{count}</span>}
+    </button>
+  );
+};
 
 const ModalFeedback = ({ feedback }: { feedback: InviteFeedback | null }) => {
   if (!feedback) return null;
@@ -320,14 +361,10 @@ export function PlatformDashboard() {
   const [creatingUrsLink, setCreatingUrsLink] = useState(false);
   const [sendingUrsLink, setSendingUrsLink] = useState(false);
   const [ursNotice, setUrsNotice] = useState<{ kind: 'success' | 'error'; message: string } | null>(null);
-  const [ordersOpen, toggleOrders] = useSectionOpen('client-orders');
-  const [tenantsOpen, toggleTenants] = useSectionOpen('pharmacy-tenants');
-  const [publishingOpen, togglePublishing] = useSectionOpen('update-publishing', false);
-  const [tokensOpen, toggleTokens] = useSectionOpen('subscription-tokens', false);
-  const [adminsOpen, toggleAdmins] = useSectionOpen('platform-admins', false);
-  const [linksOpen, toggleLinks] = useSectionOpen('account-links', false);
-  const [activityOpen, toggleActivity] = useSectionOpen('control-activity', false);
-  const [usageOpen, toggleUsage] = useSectionOpen('service-health', false);
+  const [view, setView] = useState<PlatformView>(readPlatformView);
+  const [pharmacyQuery, setPharmacyQuery] = useState('');
+  const [pharmacyFilter, setPharmacyFilter] = useState<PharmacyFilter>('all');
+  const [orderFilter, setOrderFilter] = useState<OrderFilter>('all');
 
   const load = useCallback(async (sessionToken: string) => {
     const [tenantResult, summary, tokenResult, adminResult, releaseResult, orderResult] = await Promise.all([
@@ -373,6 +410,36 @@ export function PlatformDashboard() {
       })
       .finally(() => setLoading(false));
   }, [token, load, authMode]);
+  useEffect(() => {
+    const syncView = () => setView(readPlatformView());
+    window.addEventListener('popstate', syncView);
+    window.addEventListener('hashchange', syncView);
+    return () => {
+      window.removeEventListener('popstate', syncView);
+      window.removeEventListener('hashchange', syncView);
+    };
+  }, []);
+
+  const navigate = (next: PlatformView) => {
+    setView(next);
+    const base = `${window.location.pathname}${window.location.search}`;
+    const target = next === 'overview' ? base : `${base}#${next}`;
+    if (`${base}${window.location.hash}` !== target) window.history.pushState(null, '', target);
+    window.scrollTo({ top: 0, behavior: 'auto' });
+  };
+
+  const refreshDashboard = async () => {
+    if (!token || loading) return;
+    setLoading(true);
+    setError('');
+    try {
+      await load(token);
+    } catch (cause) {
+      setError(cause instanceof Error ? cause.message : String(cause));
+    } finally {
+      setLoading(false);
+    }
+  };
 
   const authenticate = async (event: FormEvent<HTMLFormElement>) => {
     event.preventDefault();
@@ -437,8 +504,11 @@ export function PlatformDashboard() {
       await request('/api/platform/tenants', token, { name: data.get('name'), slug: data.get('slug') });
       setCreateOpen(false);
       resetTenantForm();
+      setPharmacyQuery('');
+      setPharmacyFilter('all');
       setNotice('Pharmacy registered. You can now set its package and invite the owner.');
       await load(token);
+      navigate('pharmacies');
     } catch (cause) { setCreateError(cause instanceof Error ? cause.message : String(cause)); }
   };
 
@@ -530,6 +600,7 @@ export function PlatformDashboard() {
       setTokenTenant(null);
       setTokenError('');
       await load(token);
+      navigate('tokens');
     } catch (cause) { setTokenError(cause instanceof Error ? cause.message : String(cause)); }
   };
 
@@ -699,6 +770,7 @@ export function PlatformDashboard() {
         notes: data.get('notes'),
       });
       setClientOrders((orders) => [result.order, ...orders]);
+      setOrderFilter('all');
       form.reset();
       setOrderPriority('normal');
       setOrderNeededBy(ursNeededByDate('normal'));
@@ -780,19 +852,6 @@ export function PlatformDashboard() {
     setRelease(null); setReleaseNotice(null); setDeployHookInput(''); setHookNotice(null);
     setClientOrders([]); setOrderNotice(null); setUrsLink(null); setUrsNotice(null);
   };
-  const platformDashboardUrl = new URL('/platform', window.location.origin).toString();
-  const ownerActivationUrl = new URL('/tenant', window.location.origin).toString();
-  const summaryCards: Array<{ title: string; value: string | number; hint: string; Icon: typeof Building2; tone: string }> = [
-    { title: 'Registered tenants', value: overview?.tenants.total ?? '—', hint: 'Pharmacies on the platform', Icon: Building2, tone: 'bg-teal-50 text-teal-700' },
-    { title: 'Active tenants', value: overview?.tenants.active ?? '—', hint: 'Can access their workspace', Icon: ShieldCheck, tone: 'bg-emerald-50 text-emerald-700' },
-    { title: 'Suspended tenants', value: overview?.tenants.suspended ?? '—', hint: 'Access paused by an admin', Icon: CircleAlert, tone: 'bg-red-50 text-red-700' },
-    { title: 'Owner accounts', value: `${overview?.owners.active ?? 0} active · ${overview?.owners.invited ?? 0} invited`, hint: 'Owner sign-in readiness', Icon: Users, tone: 'bg-sky-50 text-sky-700' },
-  ];
-  const planCounts = tenants.reduce<Record<string, number>>((counts, tenant) => {
-    counts[tenant.plan_code] = (counts[tenant.plan_code] || 0) + 1;
-    return counts;
-  }, {});
-
   if (authMode !== 'sign-in' || !token || !adminEmail) {
     const requestReset = authMode === 'request-reset';
     const confirmReset = authMode === 'confirm-reset';
@@ -852,573 +911,966 @@ export function PlatformDashboard() {
     );
   }
 
+
+  const platformDashboardUrl = new URL('/platform', window.location.origin).toString();
+  const ownerActivationUrl = new URL('/tenant', window.location.origin).toString();
+  const planCounts = tenants.reduce<Record<string, number>>((counts, tenant) => {
+    counts[tenant.plan_code] = (counts[tenant.plan_code] || 0) + 1;
+    return counts;
+  }, {});
+  const openOrders = clientOrders.filter((order) => order.status === 'new' || order.status === 'in_progress').length;
+  const activeTokens = tokens.filter((record) => record.status === 'active').length;
+  const navCounts: Partial<Record<PlatformView, number>> = {
+    pharmacies: tenants.length,
+    ...(openOrders ? { orders: openOrders } : {}),
+    ...(activeTokens ? { tokens: activeTokens } : {}),
+  };
+  const summaryCards: Array<{ title: string; value: string | number; hint: string; Icon: typeof Building2; tone: string; onClick: () => void }> = [
+    { title: 'Registered tenants', value: overview?.tenants.total ?? '—', hint: 'Pharmacies on the platform', Icon: Building2, tone: 'bg-teal-50 text-teal-700', onClick: () => { setPharmacyFilter('all'); navigate('pharmacies'); } },
+    { title: 'Active tenants', value: overview?.tenants.active ?? '—', hint: 'Can access their workspace', Icon: ShieldCheck, tone: 'bg-emerald-50 text-emerald-700', onClick: () => { setPharmacyFilter('active'); navigate('pharmacies'); } },
+    { title: 'Suspended tenants', value: overview?.tenants.suspended ?? '—', hint: 'Access paused by an admin', Icon: CircleAlert, tone: 'bg-red-50 text-red-700', onClick: () => { setPharmacyFilter('suspended'); navigate('pharmacies'); } },
+    { title: 'Owner accounts', value: `${overview?.owners.active ?? 0} active · ${overview?.owners.invited ?? 0} invited`, hint: 'Owner sign-in readiness', Icon: Users, tone: 'bg-sky-50 text-sky-700', onClick: () => { setPharmacyFilter('all'); navigate('pharmacies'); } },
+  ];
+  const planMix = [
+    ...PLAN_OPTIONS.map((plan) => ({ ...plan, count: planCounts[plan.value] || 0 })),
+    ...Object.keys(planCounts).filter((code) => !PLAN_OPTIONS.some((plan) => plan.value === code)).map((code) => ({ ...planFor(code), count: planCounts[code] })),
+  ];
+  const pharmacyStatusOptions: Array<{ id: PharmacyFilter; label: string; count: number }> = [
+    { id: 'all', label: 'All', count: tenants.length },
+    { id: 'active', label: 'Active', count: tenants.filter((tenant) => tenant.status === 'active').length },
+    { id: 'suspended', label: 'Suspended', count: tenants.filter((tenant) => tenant.status === 'suspended').length },
+    { id: 'provisioning', label: 'Provisioning', count: tenants.filter((tenant) => tenant.status === 'provisioning').length },
+  ];
+  const pharmacySearch = pharmacyQuery.trim().toLowerCase();
+  const visibleTenants = tenants.filter((tenant) => {
+    if (pharmacyFilter !== 'all' && tenant.status !== pharmacyFilter) return false;
+    if (!pharmacySearch) return true;
+    return [tenant.name, tenant.pharmacy_id, tenant.slug, tenant.plan_code, tenant.owner_email, tenant.owner_display_name, tenant.owner_username]
+      .some((value) => String(value || '').toLowerCase().includes(pharmacySearch));
+  });
+  const orderCounts: Record<OrderFilter, number> = {
+    all: clientOrders.length,
+    new: clientOrders.filter((order) => order.status === 'new').length,
+    in_progress: clientOrders.filter((order) => order.status === 'in_progress').length,
+    completed: clientOrders.filter((order) => order.status === 'completed').length,
+    cancelled: clientOrders.filter((order) => order.status === 'cancelled').length,
+  };
+  const orderFilterOptions: Array<{ id: OrderFilter; label: string }> = [
+    { id: 'all', label: 'All' },
+    { id: 'new', label: 'New' },
+    { id: 'in_progress', label: 'In progress' },
+    { id: 'completed', label: 'Completed' },
+    { id: 'cancelled', label: 'Cancelled' },
+  ];
+  const visibleOrders = clientOrders.filter((order) => orderFilter === 'all' || order.status === orderFilter);
+  const suspendedCount = tenants.filter((tenant) => tenant.status === 'suspended').length;
+  const ownersAwaitingCount = tenants.filter((tenant) => tenant.owner_status !== 'active').length;
+  const recentActivity = overview?.activity || [];
+  const attentionItems = [
+    { key: 'suspended', label: 'Suspended pharmacies', detail: 'Review access before reactivating a workspace.', count: suspendedCount, tone: 'bg-red-50 text-red-700', onClick: () => { setPharmacyFilter('suspended'); navigate('pharmacies'); } },
+    { key: 'owners', label: 'Owners not yet active', detail: 'Invite or reinvite owners so they can sign in.', count: ownersAwaitingCount, tone: 'bg-amber-50 text-amber-700', onClick: () => { setPharmacyFilter('all'); navigate('pharmacies'); } },
+    { key: 'orders', label: 'Open client orders', detail: 'New or in-progress requests from Nayotec clients.', count: openOrders, tone: 'bg-sky-50 text-sky-700', onClick: () => { setOrderFilter('all'); navigate('orders'); } },
+  ];
+
   return (
-    <main className="min-h-screen bg-[radial-gradient(ellipse_at_top,_rgba(13,148,136,0.06),_transparent_38%),#f8fafc] text-slate-900">
-      <header className="sticky top-0 z-30 border-b border-slate-200/80 bg-white/90 backdrop-blur">
-        <div className="mx-auto flex max-w-7xl items-center justify-between gap-3 px-4 py-3.5 sm:px-6">
-          <div className="flex min-w-0 items-center gap-3">
-            <span className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl bg-gradient-to-br from-teal-600 to-emerald-700 text-white shadow-sm"><Building2 size={20} /></span>
-            <div className="min-w-0">
-              <h1 className="truncate font-bold tracking-tight text-slate-950">Pharmacy platform control</h1>
-              <p className="truncate text-xs text-slate-500">Signed in as {adminEmail}</p>
-            </div>
+    <div className="min-h-screen bg-[radial-gradient(ellipse_at_top,_rgba(13,148,136,0.06),_transparent_38%),#f8fafc] text-slate-900">
+      <aside className="fixed inset-y-0 left-0 z-40 hidden w-64 flex-col bg-slate-950 text-slate-200 lg:flex">
+        <div className="flex h-16 shrink-0 items-center gap-3 border-b border-white/10 px-5">
+          <span className="flex h-9 w-9 items-center justify-center rounded-xl bg-gradient-to-br from-teal-500 to-emerald-600 text-white shadow-sm"><ShieldCheck size={18} /></span>
+          <div className="min-w-0">
+            <div className="truncate text-sm font-semibold tracking-tight text-white">Pharmacy platform</div>
+            <div className="text-[11px] uppercase tracking-[0.16em] text-slate-400">Control plane</div>
           </div>
-          <button onClick={() => void signOut()} className="inline-flex shrink-0 items-center gap-2 rounded-lg border border-slate-300 bg-white px-3 py-2 text-sm font-medium text-slate-700 shadow-sm transition hover:bg-slate-50"><LogOut size={16} />Sign out</button>
         </div>
-      </header>
-      <div className="mx-auto max-w-7xl px-4 py-6 sm:px-6 sm:py-8">
-        <div className="mb-6 flex items-start gap-3 rounded-2xl border border-amber-200 bg-amber-50/80 p-4 text-sm leading-6 text-amber-950">
-          <ShieldCheck size={18} className="mt-0.5 shrink-0 text-amber-700" />
-          <p><strong>Control plane.</strong> This dashboard manages tenant metadata, package labels, invitations and subscription tokens. Owners can already open their business workspace at <code className="rounded bg-amber-100 px-1 py-0.5 text-[12px]">/tenant</code> to view their inventory and manage categories; stock-moving workflows and billing enforcement are not enabled here yet.</p>
-        </div>
-        {error && <div role="alert" className="mb-4 flex items-start gap-2 rounded-xl border border-red-200 bg-red-50 p-3.5 text-sm text-red-800"><CircleAlert size={17} className="mt-0.5 shrink-0" /><span>{error}</span></div>}
-        {notice && <div role="status" className="mb-4 flex items-start justify-between gap-3 rounded-xl border border-teal-200 bg-teal-50 p-3.5 text-sm text-teal-900"><span className="flex items-start gap-2"><CheckCircle2 size={17} className="mt-0.5 shrink-0 text-teal-700" />{notice}</span><button type="button" onClick={() => setNotice('')} className="shrink-0 text-xs font-medium underline underline-offset-2">Dismiss</button></div>}
-
-        <section className="mb-8 grid gap-4 sm:grid-cols-2 xl:grid-cols-4">
-          {summaryCards.map(({ title, value, hint, Icon, tone }) => (
-            <article key={title} className="rounded-2xl border border-slate-200/80 bg-white p-5 shadow-sm">
-              <div className="flex items-start justify-between gap-3">
-                <div>
-                  <div className="text-xs font-semibold uppercase tracking-wide text-slate-500">{title}</div>
-                  <div className="mt-2 text-2xl font-bold tracking-tight text-slate-950">{value}</div>
+        <nav aria-label="Platform sections" className="flex-1 overflow-y-auto px-3 py-5">
+          <div className="space-y-6">
+            {NAV_GROUPS.map((group) => (
+              <div key={group.label}>
+                <div className="mb-2 px-3 text-[10px] font-bold uppercase tracking-[0.16em] text-slate-500">{group.label}</div>
+                <div className="space-y-1">
+                  {group.items.map((item) => (
+                    <PlatformNavButton key={item.id} item={item} active={view === item.id} count={navCounts[item.id]} onSelect={() => navigate(item.id)} />
+                  ))}
                 </div>
-                <span className={`flex h-10 w-10 shrink-0 items-center justify-center rounded-xl ${tone}`}><Icon size={19} /></span>
               </div>
-              <p className="mt-3 text-xs text-slate-500">{hint}</p>
-            </article>
-          ))}
-        </section>
-
-        <section className="mb-8 rounded-2xl border border-slate-200/80 bg-white p-5 shadow-sm sm:p-6">
-          <div className="mb-5 flex flex-wrap items-end justify-between gap-3">
-            <div>
-              <div className="flex items-center gap-2"><span className="flex h-8 w-8 items-center justify-center rounded-lg bg-teal-50 text-teal-700"><Layers size={16} /></span><h2 className="text-xl font-bold tracking-tight text-slate-950">Pharmacy tenants</h2></div>
-              <p className="mt-1.5 max-w-2xl text-sm text-slate-500">Register a pharmacy, review its package coverage, invite or reinvite the owner, and manage subscription tokens from one tenant card.</p>
+            ))}
+          </div>
+        </nav>
+        <div className="shrink-0 border-t border-white/10 p-4">
+          <div className="rounded-xl border border-white/10 bg-white/5 p-3">
+            <div className="flex items-center gap-3">
+              <span className="flex h-9 w-9 shrink-0 items-center justify-center rounded-full bg-teal-500/20 text-sm font-bold text-teal-200">{adminEmail.slice(0, 1).toUpperCase()}</span>
+              <div className="min-w-0">
+                <div className="truncate text-xs font-semibold text-white" title={adminEmail}>{adminEmail}</div>
+                <div className="text-[11px] text-slate-400">Platform administrator</div>
+              </div>
             </div>
-            <div className="flex items-center gap-2">
-              <button className={buttonClass} onClick={openTenantForm}><Plus size={16} />Register tenant</button>
-              <SectionToggle open={tenantsOpen} onToggle={toggleTenants} label="pharmacy tenants" />
+            <button type="button" onClick={() => void signOut()} className="mt-3 inline-flex w-full items-center justify-center gap-2 rounded-lg border border-white/10 bg-white/5 px-3 py-2 text-xs font-semibold text-slate-200 transition hover:bg-white/10 hover:text-white">
+              <LogOut size={14} />Sign out
+            </button>
+          </div>
+        </div>
+      </aside>
+
+      <div className="min-w-0 lg:pl-64">
+        <header className="sticky top-0 z-30 border-b border-slate-200/80 bg-white/85 backdrop-blur">
+          <div className="flex h-16 items-center justify-between gap-3 px-4 sm:px-6 lg:px-8">
+            <div className="flex min-w-0 items-center gap-3">
+              <span className="flex h-9 w-9 shrink-0 items-center justify-center rounded-xl bg-gradient-to-br from-teal-600 to-emerald-700 text-white shadow-sm lg:hidden"><ShieldCheck size={17} /></span>
+              <div className="min-w-0">
+                <div className="flex min-w-0 items-center gap-2 text-sm">
+                  <span className="hidden text-slate-500 sm:inline">Platform control</span>
+                  <span className="hidden text-slate-300 sm:inline">/</span>
+                  <span className="truncate font-semibold text-slate-900">{VIEW_TITLES[view]}</span>
+                </div>
+                <div className="truncate text-xs text-slate-500">Signed in as {adminEmail}</div>
+              </div>
+            </div>
+            <div className="flex shrink-0 items-center gap-2">
+              <button type="button" onClick={() => void refreshDashboard()} disabled={loading} className={secondaryButtonClass} aria-label="Refresh dashboard data">
+                <RefreshCw size={14} className={loading ? 'animate-spin' : ''} /><span className="hidden sm:inline">Refresh</span>
+              </button>
+              <button type="button" onClick={() => void signOut()} className="inline-flex items-center justify-center gap-1.5 rounded-lg border border-slate-300 bg-white px-3 py-2 text-xs font-semibold text-slate-700 shadow-sm transition hover:bg-slate-50 lg:hidden" aria-label="Sign out">
+                <LogOut size={14} /><span className="hidden sm:inline">Sign out</span>
+              </button>
             </div>
           </div>
-          <SectionBody open={tenantsOpen}>
-
-          <div className="mb-6 rounded-2xl border border-slate-200 bg-slate-50/70 p-4 sm:p-5">
-            <div className="mb-4 flex flex-wrap items-baseline justify-between gap-2">
-              <div>
-                <h3 className="text-sm font-bold text-slate-900">What each package covers</h3>
-                <p className="mt-0.5 text-xs text-slate-500">A quick comparison of the features included at each level.</p>
-              </div>
-              <p className="rounded-full border border-slate-200 bg-white px-2.5 py-1 text-[11px] font-medium text-slate-500">Coverage guide only — billing and limits are not enforced yet</p>
-            </div>
-            <div className="grid gap-3 md:grid-cols-2 xl:grid-cols-5">
-              {PLAN_OPTIONS.map((plan) => {
-                const inUse = planCounts[plan.value] || 0;
-                return (
-                  <article key={plan.value} className={`flex flex-col rounded-xl border border-slate-200 border-t-4 bg-white p-3.5 shadow-sm ${plan.accent} ${inUse ? 'ring-2 ring-teal-200 ring-offset-1' : ''}`}>
-                    <div className="flex items-start justify-between gap-2">
-                      <h4 className="text-sm font-bold text-slate-900">{plan.label}</h4>
-                      <div className="flex flex-col items-end gap-1">
-                        <span className={`rounded-full px-2 py-0.5 text-[10px] font-semibold uppercase tracking-wide ${plan.badge}`}>Plan</span>
-                        {inUse > 0 && <span className="text-[10px] font-semibold text-teal-700">{inUse} {inUse === 1 ? 'pharmacy' : 'pharmacies'}</span>}
-                      </div>
-                    </div>
-                    <p className="mt-1.5 min-h-[2.5rem] text-xs leading-5 text-slate-500">{plan.tagline}</p>
-                    <ul className="mt-3 space-y-1.5">
-                      {plan.covers.map((item) => (
-                        <li key={item} className={`${planCoverageClass} text-xs leading-4 text-slate-700`}>
-                          <Check size={13} className="mt-0.5 shrink-0 text-teal-600" />
-                          <span>{item}</span>
-                        </li>
-                      ))}
-                    </ul>
-                  </article>
-                );
-              })}
-            </div>
-          </div>
-
-          {!tenants.length && <div className="rounded-2xl border border-dashed border-slate-300 bg-slate-50/50 p-10 text-center text-sm text-slate-500">{loading ? 'Loading tenants…' : 'No tenants have been registered yet. Click Register tenant to add the first pharmacy.'}</div>}
-
-          <div className="space-y-5">
-            {tenants.map((tenant) => {
-              const plan = planFor(tenant.plan_code);
-              const statusClass = tenant.status === 'active'
-                ? 'bg-emerald-50 text-emerald-700 ring-emerald-200'
-                : tenant.status === 'suspended'
-                  ? 'bg-red-50 text-red-700 ring-red-200'
-                  : 'bg-amber-50 text-amber-800 ring-amber-200';
-              const ownerStatusClass = tenant.owner_status === 'active'
-                ? 'bg-emerald-50 text-emerald-700 ring-emerald-200'
-                : tenant.owner_status === 'suspended'
-                  ? 'bg-red-50 text-red-700 ring-red-200'
-                  : 'bg-amber-50 text-amber-800 ring-amber-200';
-              const invited = tenant.owner_status === 'invited';
-              const ownerNeedsInvite = tenant.owner_status !== 'active';
+          <nav aria-label="Platform sections" className="flex gap-1 overflow-x-auto border-t border-slate-100 px-3 py-2 lg:hidden">
+            {NAV_ITEMS.map((item) => {
+              const Icon = item.icon;
+              const active = view === item.id;
+              const count = navCounts[item.id];
               return (
-                <article key={tenant.id} className="overflow-hidden rounded-2xl border border-slate-200 bg-white shadow-sm transition hover:border-slate-300 hover:shadow-md">
-                  <div className="flex flex-wrap items-start justify-between gap-4 border-b border-slate-100 bg-gradient-to-r from-slate-50/80 to-white p-5">
-                    <div className="min-w-0">
-                      <div className="flex flex-wrap items-center gap-2">
-                        <h3 className="text-lg font-bold tracking-tight text-slate-950">{tenant.name}</h3>
-                        <span className={`rounded-full px-2.5 py-0.5 text-[11px] font-semibold ring-1 ring-inset ${statusClass}`}>{label(tenant.status)}</span>
-                      </div>
-                      <div className="mt-2 flex flex-wrap items-center gap-2 text-xs text-slate-500">
-                        <button type="button" title="Copy pharmacy ID" onClick={() => void copyValue(tenant.pharmacy_id, `id:${tenant.id}`, 'Pharmacy ID copied to clipboard.')} className="inline-flex items-center gap-1.5 rounded-md border border-slate-200 bg-white px-2 py-1 font-mono font-medium text-slate-700 shadow-sm transition hover:bg-slate-50">
-                          {tenant.pharmacy_id}
-                          {copiedKey === `id:${tenant.id}` ? <Check size={12} className="text-teal-600" /> : <Copy size={12} className="text-slate-400" />}
-                        </button>
-                        <span className="rounded-md bg-slate-100 px-2 py-1 font-medium text-slate-600">{tenant.slug}</span>
-                        <span>Created {formatDate(tenant.created_at)}</span>
-                      </div>
-                    </div>
-                    <div className="flex items-center gap-2 rounded-full border border-slate-200 bg-white px-3 py-1.5 text-xs font-semibold text-slate-700 shadow-sm">
-                      <span className={`h-2 w-2 rounded-full ${tenant.status === 'active' ? 'bg-emerald-500' : tenant.status === 'suspended' ? 'bg-red-500' : 'bg-amber-500'}`} />
-                      {tenant.status === 'active' ? 'Workspace active' : tenant.status === 'suspended' ? 'Workspace suspended' : 'Provisioning'}
-                    </div>
-                  </div>
-
-                  <div className="grid gap-4 p-5 lg:grid-cols-2">
-                    <div className="rounded-xl border border-slate-200 bg-slate-50/60 p-4">
-                      <div className="flex items-center justify-between gap-2">
-                        <h4 className="flex items-center gap-2 text-xs font-bold uppercase tracking-wide text-slate-500"><UserRound size={14} /> Owner account</h4>
-                        {tenant.owner_status && <span className={`rounded-full px-2 py-0.5 text-[11px] font-semibold ring-1 ring-inset ${ownerStatusClass}`}>{label(tenant.owner_status)}</span>}
-                      </div>
-                      {tenant.owner_email ? (
-                        <div className="mt-3 space-y-2">
-                          <div>
-                            <div className="text-sm font-semibold text-slate-900">{tenant.owner_display_name || 'Pharmacy owner'}</div>
-                            <div className="break-all text-sm text-slate-600">{tenant.owner_email}</div>
-                          </div>
-                          <div className="flex flex-wrap gap-x-4 gap-y-1 text-xs text-slate-500">
-                            {tenant.owner_username && <span>Username <span className="font-mono font-medium text-slate-700">@{tenant.owner_username}</span></span>}
-                            {invited && <span>Invite expires <strong className="font-medium text-slate-700">{formatDate(tenant.owner_invite_expires_at)}</strong></span>}
-                            {tenant.owner_status === 'active' && <span className="text-emerald-700">Owner has activated this account.</span>}
-                          </div>
-                        </div>
-                      ) : (
-                        <p className="mt-3 text-sm leading-6 text-slate-500">No owner has been invited yet. Use <strong className="font-medium text-slate-700">Email owner invite</strong> below to send the pharmacy ID and activation link.</p>
-                      )}
-                    </div>
-
-                    <div className="rounded-xl border border-slate-200 bg-slate-50/60 p-4">
-                      <div className="flex items-center justify-between gap-2">
-                        <h4 className="flex items-center gap-2 text-xs font-bold uppercase tracking-wide text-slate-500"><Layers size={14} /> Package &amp; subscription</h4>
-                        <span className={`rounded-full px-2.5 py-0.5 text-[11px] font-semibold ring-1 ring-inset ${plan.badge}`}>{plan.label}</span>
-                      </div>
-                      <div className="mt-3 flex flex-wrap items-center gap-x-4 gap-y-1 text-xs text-slate-600">
-                        <span>Subscription <strong className="font-semibold text-slate-800">{label(tenant.subscription_status)}</strong></span>
-                        <span>Expires <strong className="font-semibold text-slate-800">{formatDate(tenant.subscription_expires_at)}</strong></span>
-                      </div>
-                      <p className="mt-2 text-xs leading-5 text-slate-500">{plan.tagline}</p>
-                      <div className="mt-3 flex flex-wrap gap-1.5">
-                        {plan.covers.map((item) => <span key={item} className="rounded-md bg-white px-2 py-0.5 text-[11px] text-slate-600 ring-1 ring-inset ring-slate-200">{item}</span>)}
-                      </div>
-                    </div>
-                  </div>
-
-                  {inviteNotice?.tenantId === tenant.id && (
-                    <div role="status" className="mx-5 mb-4 flex flex-wrap items-center justify-between gap-3 rounded-xl border border-teal-200 bg-teal-50 p-3.5 text-sm text-teal-950">
-                      <span className="flex items-start gap-2">
-                        <CheckCircle2 size={17} className="mt-0.5 shrink-0 text-teal-700" />
-                        <span><strong>{inviteNotice.reinvited ? 'New invitation sent' : 'Invitation sent'}</strong> to {inviteNotice.email}. It includes the pharmacy ID and a new one-time activation link valid for {inviteNotice.expiresInDays} days.</span>
-                      </span>
-                      <button type="button" className="shrink-0 text-xs font-semibold underline underline-offset-2" onClick={() => setInviteNotice(null)}>Dismiss</button>
-                    </div>
-                  )}
-
-                  <div className="border-t border-slate-100 bg-slate-50/70 p-5">
-                    <div className="rounded-xl border border-slate-200 bg-white p-4 shadow-sm">
-                      <div className="flex flex-wrap items-center justify-between gap-3">
-                        <div>
-                          <h4 className="flex items-center gap-2 text-sm font-bold text-slate-900"><Sparkles size={15} className="text-teal-700" /> Actions</h4>
-                          <p className="mt-0.5 text-xs text-slate-500">Owner invitation, subscription tokens and workspace status.</p>
-                        </div>
-                        <div className="flex flex-wrap gap-2">
-                          {ownerNeedsInvite && (
-                            <button className="inline-flex items-center justify-center gap-1.5 rounded-lg bg-teal-700 px-3 py-2 text-xs font-semibold text-white shadow-sm transition hover:bg-teal-800" onClick={() => openInvite(tenant)}>
-                              {invited ? <RefreshCw size={14} /> : <Mail size={14} />}
-                              {invited ? 'Reinvite owner' : 'Email owner invite'}
-                            </button>
-                          )}
-                          <button className={secondaryButtonClass} onClick={() => { setTokenError(''); setIssuedToken(null); setTokenTenant(tenant); }}><KeyRound size={14} />New token</button>
-                          <button
-                            className={`${secondaryButtonClass} ${tenant.status === 'active' ? 'border-red-200 text-red-700 hover:border-red-300 hover:bg-red-50' : 'border-teal-200 text-teal-800 hover:border-teal-300 hover:bg-teal-50'}`}
-                            onClick={() => void setStatus(tenant)}
-                          >
-                            {tenant.status === 'active' ? <Ban size={14} /> : <PlayCircle size={14} />}
-                            {tenant.status === 'active' ? 'Suspend tenant' : 'Activate tenant'}
-                          </button>
-                        </div>
-                      </div>
-                      <p className="mt-3 border-t border-slate-100 pt-3 text-xs leading-5 text-slate-500">Reinviting replaces the previous activation link immediately. New tokens are shown once after creation. Suspending a tenant signs out its owner sessions.</p>
-                    </div>
-
-                    {planNotice?.tenantId === tenant.id && (
-                      <div role="status" className={`mt-4 rounded-xl border p-3 text-sm ${planNotice.kind === 'success' ? 'border-teal-200 bg-teal-50 text-teal-900' : 'border-red-200 bg-red-50 text-red-800'}`}>{planNotice.message}</div>
-                    )}
-
-                    <form key={`${tenant.id}-${tenant.plan_code}-${tenant.subscription_status}-${tenant.subscription_expires_at || ''}`} onSubmit={(event) => void savePlan(event, tenant)} className="mt-4 rounded-xl border border-slate-200 bg-white p-4 shadow-sm">
-                      <h4 className="text-xs font-bold uppercase tracking-wide text-slate-500">Package &amp; subscription settings</h4>
-                      <div className="mt-3 grid gap-3 sm:grid-cols-2 lg:grid-cols-[minmax(0,1.1fr)_minmax(0,1fr)_minmax(0,1fr)_auto] lg:items-end">
-                        <label className="block text-xs font-medium text-slate-600">Package
-                          <select aria-label={`${tenant.name} plan`} name="plan" defaultValue={tenant.plan_code} className={`${fieldClass} mt-1`}>
-                            {!PLAN_OPTIONS.some((option) => option.value === tenant.plan_code) && <option value={tenant.plan_code}>{label(tenant.plan_code)}</option>}
-                            {PLAN_OPTIONS.map((option) => <option key={option.value} value={option.value}>{option.label}</option>)}
-                          </select>
-                        </label>
-                        <label className="block text-xs font-medium text-slate-600">Subscription status
-                          <input aria-label={`${tenant.name} subscription`} name="subscription" list="platform-subscription-statuses" defaultValue={tenant.subscription_status} className={`${fieldClass} mt-1`} placeholder="trial, active, expired" />
-                        </label>
-                        <label className="block text-xs font-medium text-slate-600">Expiry date
-                          <input aria-label={`${tenant.name} subscription expiry`} name="subscriptionExpiresAt" type="date" defaultValue={tenant.subscription_expires_at ? new Date(tenant.subscription_expires_at).toISOString().slice(0, 10) : ''} className={`${fieldClass} mt-1`} />
-                        </label>
-                        <button className={buttonClass} disabled={savingPlanTenantId === tenant.id}>
-                          {savingPlanTenantId === tenant.id && <Loader2 size={14} className="animate-spin" />}
-                          {savingPlanTenantId === tenant.id ? 'Saving…' : 'Save plan'}
-                        </button>
-                      </div>
-                    </form>
-                  </div>
-                </article>
+                <button key={item.id} type="button" aria-current={active ? 'page' : undefined} onClick={() => navigate(item.id)} className={`inline-flex shrink-0 items-center gap-1.5 rounded-lg px-2.5 py-1.5 text-xs font-semibold transition ${active ? 'bg-teal-50 text-teal-800 ring-1 ring-inset ring-teal-200' : 'text-slate-600 hover:bg-slate-100 hover:text-slate-900'}`}>
+                  <Icon size={14} />{item.label}
+                  {count !== undefined && <span className={`rounded-full px-1.5 py-0.5 text-[10px] tabular-nums ${active ? 'bg-teal-100 text-teal-800' : 'bg-slate-100 text-slate-500'}`}>{count}</span>}
+                </button>
               );
             })}
-          </div>
-          <datalist id="platform-subscription-statuses">
-            <option value="trial" />
-            <option value="active" />
-            <option value="past_due" />
-            <option value="expired" />
-            <option value="cancelled" />
-          </datalist>
-          </SectionBody>
-        </section>
+          </nav>
+        </header>
 
-        <section className="mb-8 overflow-hidden rounded-2xl border border-slate-200/80 bg-white shadow-sm">
-          <div className="flex flex-wrap items-start justify-between gap-4 border-b border-slate-100 bg-gradient-to-r from-slate-50 via-white to-teal-50/40 p-5 sm:p-6">
-            <div className="flex items-start gap-3">
-              <span className="flex h-11 w-11 shrink-0 items-center justify-center rounded-2xl bg-gradient-to-br from-teal-600 to-emerald-700 text-white shadow-sm"><ClipboardList size={20} /></span>
-              <div>
-                <h2 className="text-lg font-bold tracking-tight text-slate-950">Client orders (URS)</h2>
-                <p className="mt-1 max-w-2xl text-sm leading-6 text-slate-500">Record what a client needs from Nayotec Solutions, then follow each order from new to completed.</p>
-              </div>
-            </div>
-            <div className="flex flex-wrap items-center gap-2">
-              <span className="rounded-full bg-slate-100 px-2.5 py-1 text-[11px] font-semibold text-slate-600 ring-1 ring-inset ring-slate-200">{clientOrders.length} order{clientOrders.length === 1 ? '' : 's'}</span>
-              <button type="button" className={secondaryButtonClass} onClick={() => void createUrsLink()} disabled={creatingUrsLink}>
-                {creatingUrsLink ? <Loader2 size={14} className="animate-spin" /> : <Link2 size={14} />}{creatingUrsLink ? 'Creating…' : 'Client form link'}
-              </button>
-              <SectionToggle open={ordersOpen} onToggle={toggleOrders} label="client orders" />
-            </div>
-          </div>
-          <SectionBody open={ordersOpen}>
-          <div className="border-b border-slate-100 px-5 py-3 sm:px-6">
-            <form onSubmit={emailUrsLink} className="flex flex-wrap items-end gap-2">
-              <div className="min-w-[180px] flex-1">
-                <label className="mb-1 block text-xs font-semibold text-slate-600" htmlFor="urs-email-to">Email the URS form to a client</label>
-                <input id="urs-email-to" name="clientEmail" type="email" required maxLength={254} className={fieldClass} placeholder="client@example.com" />
-              </div>
-              <div className="min-w-[160px]">
-                <label className="mb-1 block text-xs font-semibold text-slate-600" htmlFor="urs-email-name">Client name (optional)</label>
-                <input id="urs-email-name" name="clientName" maxLength={120} className={fieldClass} placeholder="Client name" />
-              </div>
-              <div className="min-w-[170px]">
-                <label className="mb-1 block text-xs font-semibold text-slate-600" htmlFor="urs-email-priority">Fix priority level (optional)</label>
-                <select id="urs-email-priority" name="priority" defaultValue="" className={fieldClass}>
-                  <option value="">Client chooses</option>
-                  {URS_PRIORITIES.map((priority) => <option key={priority.value} value={priority.value}>{priority.label} — {priority.timeline.toLowerCase()}</option>)}
-                </select>
-              </div>
-              <button type="submit" className={secondaryButtonClass} disabled={sendingUrsLink}>
-                {sendingUrsLink ? <Loader2 size={14} className="animate-spin" /> : <Mail size={14} />}{sendingUrsLink ? 'Sending…' : 'Email form link'}
-              </button>
-            </form>
-            {overview && overview.emailNotifications === false && (
-              <p className="mt-2 rounded-lg border border-amber-200 bg-amber-50 px-3 py-2 text-xs text-amber-900">Email is not configured on the server, so form links and new-order alerts cannot be sent. Set BREVO_API_KEY and BREVO_FROM (or the Resend settings) on Render.</p>
-            )}
-            {ursNotice && <div role={ursNotice.kind === 'error' ? 'alert' : 'status'} className={`mt-2 rounded-lg border px-3 py-2 text-xs ${ursNotice.kind === 'error' ? 'border-red-200 bg-red-50 text-red-700' : 'border-teal-200 bg-teal-50 text-teal-900'}`}>{ursNotice.message}</div>}
-          </div>
-          {ursLink && (
-            <div className="border-b border-slate-100 bg-teal-50/60 px-5 py-3 sm:px-6">
-              <div className="flex flex-wrap items-start justify-between gap-2">
-                <div className="min-w-0">
-                  <div className="text-xs font-semibold text-teal-950">Client URS form link (works once)</div>
-                  <a className="block break-all text-xs font-medium text-teal-800 underline underline-offset-2" href={ursLink.url} target="_blank" rel="noreferrer">{ursLink.url}</a>
-                  <div className="mt-0.5 text-[11px] text-teal-700">{ursLink.emailedTo ? `Emailed to ${ursLink.emailedTo}. ` : ''}{ursLink.fixedPriority ? `Priority fixed to ${label(ursLink.fixedPriority)}${ursLink.fixedNeededBy ? ` (needed by ${formatDay(ursLink.fixedNeededBy)})` : ''}. ` : ''}Expires {new Date(ursLink.expiresAt).toLocaleString()}. Copy it now; it cannot be shown again after you leave this page.</div>
+        <main className="mx-auto w-full max-w-[1440px] px-4 py-6 sm:px-6 lg:px-8 lg:py-8">
+          {error && <div role="alert" className="mb-5 flex items-start justify-between gap-3 rounded-xl border border-red-200 bg-red-50 p-3.5 text-sm text-red-800"><span className="flex items-start gap-2"><CircleAlert size={17} className="mt-0.5 shrink-0" />{error}</span><button type="button" onClick={() => setError('')} className="shrink-0 text-xs font-medium underline underline-offset-2">Dismiss</button></div>}
+          {notice && <div role="status" className="mb-5 flex items-start justify-between gap-3 rounded-xl border border-teal-200 bg-teal-50 p-3.5 text-sm text-teal-900"><span className="flex items-start gap-2"><CheckCircle2 size={17} className="mt-0.5 shrink-0 text-teal-700" />{notice}</span><button type="button" onClick={() => setNotice('')} className="shrink-0 text-xs font-medium underline underline-offset-2">Dismiss</button></div>}
+
+          {view === 'overview' && (
+            <div>
+              <div className="mb-6 flex flex-wrap items-end justify-between gap-4">
+                <div>
+                  <p className="text-xs font-semibold uppercase tracking-[0.16em] text-teal-700">Platform overview</p>
+                  <h1 className="mt-1.5 text-2xl font-bold tracking-tight text-slate-950 sm:text-3xl">Overview</h1>
+                  <p className="mt-2 max-w-2xl text-sm leading-6 text-slate-500">Manage pharmacies, owner access, client orders and platform releases from one place.</p>
                 </div>
-                <button type="button" className={secondaryButtonClass} onClick={() => void copyValue(ursLink.url, 'urs-link', 'Client form link copied to clipboard.')}>{copiedKey === 'urs-link' ? <Check size={14} className="text-teal-600" /> : <Copy size={14} />}{copiedKey === 'urs-link' ? 'Copied' : 'Copy link'}</button>
+                <div className="flex flex-wrap gap-2">
+                  <button type="button" className={secondaryButtonClass} onClick={() => navigate('orders')}><ClipboardList size={14} />Client orders</button>
+                  <button type="button" className={buttonClass} onClick={openTenantForm}><Plus size={16} />Register pharmacy</button>
+                </div>
+              </div>
+
+              <div className="mb-6 flex items-start gap-3 rounded-2xl border border-teal-200/80 bg-teal-50/60 p-4 text-xs leading-5 text-teal-950 sm:text-sm">
+                <ShieldCheck size={18} className="mt-0.5 shrink-0 text-teal-700" />
+                <p><strong>Control plane.</strong> This dashboard manages tenant metadata, package labels, invitations and subscription tokens. Owners can already open their business workspace at <code className="rounded bg-teal-100/80 px-1 py-0.5 font-mono text-[12px]">/tenant</code> to view their inventory and manage categories; stock-moving workflows and billing enforcement are not enabled here yet.</p>
+              </div>
+
+              <section className="mb-6 grid gap-4 sm:grid-cols-2 xl:grid-cols-4" aria-label="Platform summary">
+                {summaryCards.map(({ title, value, hint, Icon, tone, onClick }) => (
+                  <button key={title} type="button" onClick={onClick} className="group rounded-2xl border border-slate-200/80 bg-white p-5 text-left shadow-sm transition hover:border-teal-300 hover:shadow-md">
+                    <div className="flex items-start justify-between gap-3">
+                      <div className="min-w-0">
+                        <div className="text-xs font-semibold uppercase tracking-wide text-slate-500">{title}</div>
+                        <div className="mt-2 text-2xl font-bold tracking-tight text-slate-950">{value}</div>
+                      </div>
+                      <span className={`flex h-10 w-10 shrink-0 items-center justify-center rounded-xl ${tone}`}><Icon size={19} /></span>
+                    </div>
+                    <div className="mt-3 flex items-center justify-between gap-2 text-xs text-slate-500">
+                      <span>{hint}</span>
+                      <ArrowRight size={14} className="shrink-0 text-slate-300 transition group-hover:translate-x-0.5 group-hover:text-teal-600" />
+                    </div>
+                  </button>
+                ))}
+              </section>
+              <div className="grid gap-6 xl:grid-cols-[minmax(0,1.15fr)_minmax(0,0.85fr)]">
+                <div className="space-y-6">
+                  <section className="rounded-2xl border border-slate-200/80 bg-white p-5 shadow-sm sm:p-6">
+                    <div className="mb-4 flex items-start justify-between gap-3">
+                      <div>
+                        <h2 className="text-base font-bold tracking-tight text-slate-950">Needs attention</h2>
+                        <p className="mt-0.5 text-xs text-slate-500">Items that may need a quick follow-up.</p>
+                      </div>
+                      <span className="rounded-full bg-slate-100 px-2.5 py-1 text-[11px] font-semibold text-slate-600">{attentionItems.filter((item) => item.count > 0).length} open</span>
+                    </div>
+                    <div className="space-y-2">
+                      {attentionItems.map((item) => (
+                        <button key={item.key} type="button" onClick={item.onClick} disabled={item.count === 0} className="flex w-full items-center justify-between gap-3 rounded-xl border border-slate-200 px-4 py-3 text-left transition enabled:hover:border-teal-300 enabled:hover:bg-teal-50/30 disabled:cursor-default disabled:border-slate-100 disabled:bg-slate-50/50">
+                          <span className="flex min-w-0 items-center gap-3">
+                            <span className={`flex h-9 w-9 shrink-0 items-center justify-center rounded-lg text-sm font-bold ${item.count > 0 ? item.tone : 'bg-slate-100 text-slate-400'}`}>{item.count}</span>
+                            <span className="min-w-0">
+                              <span className="block text-sm font-semibold text-slate-900">{item.label}</span>
+                              <span className="block text-xs text-slate-500">{item.detail}</span>
+                            </span>
+                          </span>
+                          <ArrowRight size={15} className={`shrink-0 ${item.count > 0 ? 'text-slate-400' : 'text-slate-200'}`} />
+                        </button>
+                      ))}
+                      {attentionItems.every((item) => item.count === 0) && <p className="rounded-xl border border-dashed border-slate-200 p-4 text-center text-sm text-slate-500">Everything looks clear. No suspended pharmacies, pending owner invitations or open client orders.</p>}
+                    </div>
+                  </section>
+
+                  <section className="rounded-2xl border border-slate-200/80 bg-white p-5 shadow-sm sm:p-6">
+                    <div className="mb-3 flex items-start justify-between gap-3">
+                      <div>
+                        <h2 className="flex items-center gap-2 text-base font-bold tracking-tight text-slate-950"><Activity size={17} className="text-teal-700" />Recent control activity</h2>
+                        <p className="mt-0.5 text-xs text-slate-500">Latest changes recorded in the control plane.</p>
+                      </div>
+                      <button type="button" onClick={() => navigate('activity')} className="inline-flex shrink-0 items-center gap-1 text-xs font-semibold text-teal-700 hover:text-teal-900">View all<ArrowRight size={13} /></button>
+                    </div>
+                    {recentActivity.length ? (
+                      <ul className="divide-y divide-slate-100">
+                        {recentActivity.slice(0, 6).map((item) => (
+                          <li key={item.id} className="flex flex-wrap items-center justify-between gap-x-4 gap-y-1 py-3 text-sm">
+                            <span className="font-medium text-slate-700">{label(item.action)}</span>
+                            <time className="shrink-0 text-xs text-slate-500">{new Date(item.created_at).toLocaleString()}</time>
+                          </li>
+                        ))}
+                      </ul>
+                    ) : <p className="rounded-xl border border-dashed border-slate-200 p-5 text-center text-sm text-slate-500">No platform activity recorded yet.</p>}
+                  </section>
+                </div>
+
+                <div className="space-y-6">
+                  <section className="rounded-2xl border border-slate-200/80 bg-white p-5 shadow-sm sm:p-6">
+                    <div className="mb-4 flex items-start justify-between gap-3">
+                      <div>
+                        <h2 className="text-base font-bold tracking-tight text-slate-950">Platform status</h2>
+                        <p className="mt-0.5 text-xs text-slate-500">Core services and deployment readiness.</p>
+                      </div>
+                      <span className={`inline-flex items-center gap-1.5 rounded-full px-2.5 py-1 text-[11px] font-semibold ring-1 ring-inset ${overview ? 'bg-emerald-50 text-emerald-700 ring-emerald-200' : 'bg-slate-100 text-slate-600 ring-slate-200'}`}><span className={`h-1.5 w-1.5 rounded-full ${overview ? 'bg-emerald-500' : 'bg-slate-400'}`} />{overview ? 'Operational' : 'Checking'}</span>
+                    </div>
+                    <dl className="divide-y divide-slate-100 text-sm">
+                      <div className="flex items-center justify-between gap-3 py-3">
+                        <dt className="flex items-center gap-2 text-slate-600"><Database size={15} className="text-slate-400" />Control-plane database</dt>
+                        <dd className={`font-semibold ${overview ? 'text-emerald-700' : 'text-slate-500'}`}>{overview ? 'Connected' : 'Checking…'}</dd>
+                      </div>
+                      <div className="flex items-center justify-between gap-3 py-3">
+                        <dt className="flex items-center gap-2 text-slate-600"><Mail size={15} className="text-slate-400" />Email delivery</dt>
+                        <dd className={`font-semibold ${overview?.emailNotifications === false ? 'text-amber-700' : overview ? 'text-emerald-700' : 'text-slate-500'}`}>{overview ? (overview.emailNotifications === false ? 'Not configured' : 'Configured') : 'Checking…'}</dd>
+                      </div>
+                      <div className="flex items-center justify-between gap-3 py-3">
+                        <dt className="flex items-center gap-2 text-slate-600"><Rocket size={15} className="text-slate-400" />Current release</dt>
+                        <dd className="text-right font-mono text-xs font-semibold text-slate-800">{release?.baseVersion || release?.version || 'Checking…'}</dd>
+                      </div>
+                      <div className="flex items-center justify-between gap-3 py-3">
+                        <dt className="flex items-center gap-2 text-slate-600"><Link2 size={15} className="text-slate-400" />Deploy hook</dt>
+                        <dd className={`font-semibold ${release?.deployHookConfigured ? 'text-emerald-700' : 'text-amber-700'}`}>{release ? (release.deployHookConfigured ? 'Connected' : 'Not connected') : 'Checking…'}</dd>
+                      </div>
+                      <div className="flex items-center justify-between gap-3 py-3">
+                        <dt className="flex items-center gap-2 text-slate-600"><Activity size={15} className="text-slate-400" />Usage tracking</dt>
+                        <dd className={`font-semibold ${overview?.usage.tracked ? 'text-emerald-700' : 'text-slate-500'}`}>{overview?.usage.tracked ? 'Tracked' : 'Not tracked yet'}</dd>
+                      </div>
+                    </dl>
+                    <div className="mt-3 flex flex-wrap gap-2">
+                      <button type="button" onClick={() => navigate('releases')} className={secondaryButtonClass}><Rocket size={14} />Manage releases</button>
+                      <button type="button" onClick={() => navigate('activity')} className={secondaryButtonClass}><Activity size={14} />Service health</button>
+                    </div>
+                  </section>
+
+                  <section className="rounded-2xl border border-slate-200/80 bg-white p-5 shadow-sm sm:p-6">
+                    <div className="mb-4 flex items-start justify-between gap-3">
+                      <div>
+                        <h2 className="text-base font-bold tracking-tight text-slate-950">Package mix</h2>
+                        <p className="mt-0.5 text-xs text-slate-500">Pharmacies by assigned package.</p>
+                      </div>
+                      <button type="button" onClick={() => { setPharmacyFilter('all'); navigate('pharmacies'); }} className="inline-flex shrink-0 items-center gap-1 text-xs font-semibold text-teal-700 hover:text-teal-900">View pharmacies<ArrowRight size={13} /></button>
+                    </div>
+                    {tenants.length ? (
+                      <div className="space-y-3">
+                        {planMix.map((plan) => (
+                          <div key={plan.value}>
+                            <div className="mb-1 flex items-center justify-between gap-2 text-xs">
+                              <span className="font-semibold text-slate-700">{plan.label}</span>
+                              <span className="tabular-nums text-slate-500">{plan.count} {plan.count === 1 ? 'pharmacy' : 'pharmacies'}</span>
+                            </div>
+                            <div className="h-1.5 overflow-hidden rounded-full bg-slate-100"><div className="h-full rounded-full bg-teal-500" style={{ width: `${tenants.length ? (plan.count / tenants.length) * 100 : 0}%` }} /></div>
+                          </div>
+                        ))}
+                      </div>
+                    ) : <p className="rounded-xl border border-dashed border-slate-200 p-4 text-center text-sm text-slate-500">Register the first pharmacy to see its package mix here.</p>}
+                    <p className="mt-4 text-[11px] leading-5 text-slate-500">Plan and subscription values are descriptive metadata; no payment processor is connected and package limits are not enforced.</p>
+                  </section>
+                </div>
               </div>
             </div>
           )}
-          <div className="grid gap-5 p-5 sm:p-6 lg:grid-cols-[minmax(0,0.95fr)_minmax(0,1.05fr)]">
-            <form onSubmit={recordClientOrder} className="rounded-2xl border border-slate-200 p-4 sm:p-5">
-              <h3 className="flex items-center gap-2 text-sm font-semibold text-slate-900"><Plus size={16} className="text-teal-700" />New client order</h3>
-              <div className="mt-4 grid gap-3 sm:grid-cols-2">
-                <div><label className="mb-1 block text-xs font-semibold text-slate-600" htmlFor="order-client">Client contact *</label><input id="order-client" name="clientName" required minLength={2} maxLength={120} className={fieldClass} placeholder="e.g. Dr. Sarah Namuli" /></div>
-                <div><label className="mb-1 block text-xs font-semibold text-slate-600" htmlFor="order-org">Organization</label><input id="order-org" name="organization" maxLength={160} className={fieldClass} placeholder="Clinic or company" /></div>
-                <div><label className="mb-1 block text-xs font-semibold text-slate-600" htmlFor="order-email">Email</label><input id="order-email" name="email" type="email" maxLength={254} className={fieldClass} placeholder="client@example.com" /></div>
-                <div><label className="mb-1 block text-xs font-semibold text-slate-600" htmlFor="order-phone">Phone</label><input id="order-phone" name="phone" type="tel" maxLength={30} className={fieldClass} placeholder="+256 ..." /></div>
-                <div className="sm:col-span-2"><label className="mb-1 block text-xs font-semibold text-slate-600" htmlFor="order-service">Product or service requested *</label><input id="order-service" name="service" required minLength={2} maxLength={200} className={fieldClass} placeholder="e.g. Pharmacy Manager installation and setup" /></div>
-                <div><label className="mb-1 block text-xs font-semibold text-slate-600" htmlFor="order-quantity">Quantity</label><input id="order-quantity" name="quantity" type="number" min={1} max={100000} defaultValue={1} className={fieldClass} /></div>
-                <div><label className="mb-1 block text-xs font-semibold text-slate-600" htmlFor="order-priority">Priority</label><select id="order-priority" name="priority" value={orderPriority} onChange={(event) => { setOrderPriority(event.target.value); setOrderNeededBy(ursNeededByDate(event.target.value)); }} className={fieldClass}>{URS_PRIORITIES.map((priority) => <option key={priority.value} value={priority.value}>{priority.label} — {priority.timeline.toLowerCase()}</option>)}</select></div>
-                <div className="sm:col-span-2"><label className="mb-1 block text-xs font-semibold text-slate-600" htmlFor="order-needed">Needed by *</label><input id="order-needed" name="neededBy" type="date" required value={orderNeededBy} onChange={(event) => setOrderNeededBy(event.target.value)} className={fieldClass} /><p className="mt-1 text-[11px] text-slate-500">Suggested from the priority; you can change it.</p></div>
-                <div className="sm:col-span-2"><label className="mb-1 block text-xs font-semibold text-slate-600" htmlFor="order-notes">Requirements / notes</label><textarea id="order-notes" name="notes" rows={3} maxLength={2000} className={fieldClass} placeholder="Anything else the client asked for..." /></div>
-              </div>
-              <button className={`${buttonClass} mt-4 w-full`} disabled={savingOrder}>{savingOrder ? <Loader2 size={16} className="animate-spin" /> : <Plus size={16} />}{savingOrder ? 'Recording...' : 'Record order'}</button>
-            </form>
-
+          {view === 'pharmacies' && (
             <div>
+              <div className="mb-6 flex flex-wrap items-end justify-between gap-4">
+                <div>
+                  <p className="text-xs font-semibold uppercase tracking-[0.16em] text-teal-700">Tenant management</p>
+                  <h1 className="mt-1.5 text-2xl font-bold tracking-tight text-slate-950 sm:text-3xl">Pharmacies</h1>
+                  <p className="mt-2 max-w-2xl text-sm leading-6 text-slate-500">Register pharmacies, review package coverage, invite owners and manage subscription access.</p>
+                </div>
+                <button type="button" className={buttonClass} onClick={openTenantForm}><Plus size={16} />Register pharmacy</button>
+              </div>
+
+              <section className="mb-5 rounded-2xl border border-slate-200/80 bg-white p-4 shadow-sm">
+                <div className="flex flex-wrap items-center gap-3">
+                  <SearchInput value={pharmacyQuery} onChange={setPharmacyQuery} placeholder="Search pharmacies, IDs, packages or owners" className="min-w-[220px] flex-1" />
+                  <div className="flex flex-wrap items-center gap-1.5" role="group" aria-label="Filter pharmacies by status">
+                    {pharmacyStatusOptions.map((option) => (
+                      <button key={option.id} type="button" aria-pressed={pharmacyFilter === option.id} onClick={() => setPharmacyFilter(option.id)} className={`inline-flex items-center gap-1.5 rounded-lg px-2.5 py-1.5 text-xs font-semibold transition ${pharmacyFilter === option.id ? 'bg-teal-700 text-white shadow-sm' : 'bg-slate-100 text-slate-600 hover:bg-slate-200 hover:text-slate-900'}`}>
+                        {option.label}
+                        <span className={`rounded-full px-1.5 py-0.5 text-[10px] tabular-nums ${pharmacyFilter === option.id ? 'bg-white/20 text-white' : 'bg-white text-slate-500'}`}>{option.count}</span>
+                      </button>
+                    ))}
+                  </div>
+                </div>
+              </section>
+
+              <details className="group mb-6 rounded-2xl border border-slate-200/80 bg-white shadow-sm">
+                <summary className="flex cursor-pointer list-none flex-wrap items-center justify-between gap-3 px-5 py-4 [&::-webkit-details-marker]:hidden sm:px-6">
+                  <div className="flex items-start gap-3">
+                    <span className="flex h-9 w-9 shrink-0 items-center justify-center rounded-lg bg-teal-50 text-teal-700"><Layers size={17} /></span>
+                    <div>
+                      <h2 className="text-sm font-bold text-slate-950">What each package covers</h2>
+                      <p className="mt-0.5 text-xs text-slate-500">Package coverage guide — compare the features included at each level.</p>
+                    </div>
+                  </div>
+                  <div className="flex items-center gap-2">
+                    <span className="hidden rounded-full border border-slate-200 bg-slate-50 px-2.5 py-1 text-[11px] font-medium text-slate-500 md:inline">Coverage guide only — billing and limits are not enforced yet</span>
+                    <span className="inline-flex items-center gap-1 text-xs font-semibold text-teal-700">View guide<ChevronDown size={15} className="transition-transform group-open:rotate-180" /></span>
+                  </div>
+                </summary>
+                <div className="border-t border-slate-100 p-5 sm:p-6">
+                  <p className="mb-4 text-xs text-slate-500 md:hidden">Coverage guide only — billing and limits are not enforced yet</p>
+                  <div className="grid gap-3 md:grid-cols-2 xl:grid-cols-5">
+                    {PLAN_OPTIONS.map((plan) => {
+                      const inUse = planCounts[plan.value] || 0;
+                      return (
+                        <article key={plan.value} className={`flex flex-col rounded-xl border border-slate-200 border-t-4 bg-white p-3.5 shadow-sm ${plan.accent} ${inUse ? 'ring-2 ring-teal-200 ring-offset-1' : ''}`}>
+                          <div className="flex items-start justify-between gap-2">
+                            <h3 className="text-sm font-bold text-slate-900">{plan.label}</h3>
+                            <div className="flex flex-col items-end gap-1">
+                              <span className={`rounded-full px-2 py-0.5 text-[10px] font-semibold uppercase tracking-wide ${plan.badge}`}>Plan</span>
+                              {inUse > 0 && <span className="text-[10px] font-semibold text-teal-700">{inUse} {inUse === 1 ? 'pharmacy' : 'pharmacies'}</span>}
+                            </div>
+                          </div>
+                          <p className="mt-1.5 min-h-[2.5rem] text-xs leading-5 text-slate-500">{plan.tagline}</p>
+                          <ul className="mt-3 space-y-1.5">
+                            {plan.covers.map((item) => (
+                              <li key={item} className={`${planCoverageClass} text-xs leading-4 text-slate-700`}>
+                                <Check size={13} className="mt-0.5 shrink-0 text-teal-600" />
+                                <span>{item}</span>
+                              </li>
+                            ))}
+                          </ul>
+                        </article>
+                      );
+                    })}
+                  </div>
+                </div>
+              </details>
+
+              {!tenants.length ? (
+                <div className="rounded-2xl border border-dashed border-slate-300 bg-white/70 p-10 text-center">
+                  <Building2 size={24} className="mx-auto text-slate-300" />
+                  <h3 className="mt-3 text-sm font-semibold text-slate-900">{loading ? 'Loading pharmacies…' : 'No pharmacies registered yet'}</h3>
+                  {!loading && <p className="mt-1 text-sm text-slate-500">Register the first pharmacy to configure its package and invite its owner.</p>}
+                  {!loading && <button type="button" className={`${buttonClass} mt-4`} onClick={openTenantForm}><Plus size={16} />Register pharmacy</button>}
+                </div>
+              ) : !visibleTenants.length ? (
+                <div className="rounded-2xl border border-dashed border-slate-300 bg-white/70 p-10 text-center">
+                  <h3 className="text-sm font-semibold text-slate-900">No pharmacies match these filters</h3>
+                  <p className="mt-1 text-sm text-slate-500">Try a different search term or reset the status filter.</p>
+                  <button type="button" className={`${secondaryButtonClass} mt-4`} onClick={() => { setPharmacyQuery(''); setPharmacyFilter('all'); }}>Clear filters</button>
+                </div>
+              ) : (
+                <>
+                  <p className="mb-3 text-xs text-slate-500">Showing {visibleTenants.length} of {tenants.length} {tenants.length === 1 ? 'pharmacy' : 'pharmacies'}{pharmacySearch || pharmacyFilter !== 'all' ? ' matching your filters' : ''}.</p>
+                  <div className="space-y-5">
+                    {visibleTenants.map((tenant) => {
+                      const plan = planFor(tenant.plan_code);
+                      const statusClass = tenant.status === 'active'
+                        ? 'bg-emerald-50 text-emerald-700 ring-emerald-200'
+                        : tenant.status === 'suspended'
+                          ? 'bg-red-50 text-red-700 ring-red-200'
+                          : 'bg-amber-50 text-amber-800 ring-amber-200';
+                      const ownerStatusClass = tenant.owner_status === 'active'
+                        ? 'bg-emerald-50 text-emerald-700 ring-emerald-200'
+                        : tenant.owner_status === 'suspended'
+                          ? 'bg-red-50 text-red-700 ring-red-200'
+                          : 'bg-amber-50 text-amber-800 ring-amber-200';
+                      const invited = tenant.owner_status === 'invited';
+                      const ownerNeedsInvite = tenant.owner_status !== 'active';
+                      return (
+                        <article key={tenant.id} className="overflow-hidden rounded-2xl border border-slate-200/80 bg-white shadow-sm transition hover:border-slate-300 hover:shadow-md">
+                          <div className="flex flex-wrap items-start justify-between gap-4 p-5 sm:p-6">
+                            <div className="flex min-w-0 items-start gap-3.5">
+                              <span className={`flex h-11 w-11 shrink-0 items-center justify-center rounded-xl ${tenant.status === 'active' ? 'bg-teal-50 text-teal-700' : tenant.status === 'suspended' ? 'bg-red-50 text-red-700' : 'bg-amber-50 text-amber-700'}`}><Building2 size={20} /></span>
+                              <div className="min-w-0">
+                                <div className="flex flex-wrap items-center gap-2">
+                                  <h3 className="text-lg font-bold tracking-tight text-slate-950">{tenant.name}</h3>
+                                  <span className={`rounded-full px-2.5 py-0.5 text-[11px] font-semibold ring-1 ring-inset ${statusClass}`}>{label(tenant.status)}</span>
+                                </div>
+                                <div className="mt-2 flex flex-wrap items-center gap-2 text-xs text-slate-500">
+                                  <button type="button" title="Copy pharmacy ID" onClick={() => void copyValue(tenant.pharmacy_id, `id:${tenant.id}`, 'Pharmacy ID copied to clipboard.')} className="inline-flex items-center gap-1.5 rounded-md border border-slate-200 bg-white px-2 py-1 font-mono font-medium text-slate-700 shadow-sm transition hover:bg-slate-50">
+                                    {tenant.pharmacy_id}
+                                    {copiedKey === `id:${tenant.id}` ? <Check size={12} className="text-teal-600" /> : <Copy size={12} className="text-slate-400" />}
+                                  </button>
+                                  <span className="rounded-md bg-slate-100 px-2 py-1 font-medium text-slate-600">{tenant.slug}</span>
+                                  <span>Created {formatDate(tenant.created_at)}</span>
+                                </div>
+                              </div>
+                            </div>
+                            <div className="flex flex-wrap items-center gap-2">
+                              {ownerNeedsInvite && (
+                                <button className="inline-flex items-center justify-center gap-1.5 rounded-lg bg-teal-700 px-3 py-2 text-xs font-semibold text-white shadow-sm transition hover:bg-teal-800" onClick={() => openInvite(tenant)}>
+                                  {invited ? <RefreshCw size={14} /> : <Mail size={14} />}
+                                  {invited ? 'Reinvite owner' : 'Email owner invite'}
+                                </button>
+                              )}
+                              <button className={secondaryButtonClass} onClick={() => { setTokenError(''); setIssuedToken(null); setTokenTenant(tenant); }}><KeyRound size={14} />New token</button>
+                              <button
+                                className={`${secondaryButtonClass} ${tenant.status === 'active' ? 'border-red-200 text-red-700 hover:border-red-300 hover:bg-red-50' : 'border-teal-200 text-teal-800 hover:border-teal-300 hover:bg-teal-50'}`}
+                                onClick={() => void setStatus(tenant)}
+                              >
+                                {tenant.status === 'active' ? <Ban size={14} /> : <PlayCircle size={14} />}
+                                {tenant.status === 'active' ? 'Suspend' : 'Activate'}
+                              </button>
+                            </div>
+                          </div>
+                          <div className="grid gap-4 border-t border-slate-100 bg-slate-50/50 p-5 sm:p-6 lg:grid-cols-2">
+                            <div className="rounded-xl border border-slate-200 bg-white p-4">
+                              <div className="flex items-center justify-between gap-2">
+                                <h4 className="flex items-center gap-2 text-xs font-bold uppercase tracking-wide text-slate-500"><UserRound size={14} />Owner account</h4>
+                                {tenant.owner_status && <span className={`rounded-full px-2 py-0.5 text-[11px] font-semibold ring-1 ring-inset ${ownerStatusClass}`}>{label(tenant.owner_status)}</span>}
+                              </div>
+                              {tenant.owner_email ? (
+                                <div className="mt-3 space-y-2">
+                                  <div>
+                                    <div className="text-sm font-semibold text-slate-900">{tenant.owner_display_name || 'Pharmacy owner'}</div>
+                                    <div className="break-all text-sm text-slate-600">{tenant.owner_email}</div>
+                                  </div>
+                                  <div className="flex flex-wrap gap-x-4 gap-y-1 text-xs text-slate-500">
+                                    {tenant.owner_username && <span>Username <span className="font-mono font-medium text-slate-700">@{tenant.owner_username}</span></span>}
+                                    {invited && <span>Invite expires <strong className="font-medium text-slate-700">{formatDate(tenant.owner_invite_expires_at)}</strong></span>}
+                                    {tenant.owner_status === 'active' && <span className="text-emerald-700">Owner has activated this account.</span>}
+                                  </div>
+                                </div>
+                              ) : (
+                                <p className="mt-3 text-sm leading-6 text-slate-500">No owner has been invited yet. Use <strong className="font-medium text-slate-700">Email owner invite</strong> above to send the pharmacy ID and activation link.</p>
+                              )}
+                            </div>
+
+                            <div className="rounded-xl border border-slate-200 bg-white p-4">
+                              <div className="flex items-center justify-between gap-2">
+                                <h4 className="flex items-center gap-2 text-xs font-bold uppercase tracking-wide text-slate-500"><Layers size={14} />Package &amp; subscription</h4>
+                                <span className={`rounded-full px-2.5 py-0.5 text-[11px] font-semibold ring-1 ring-inset ${plan.badge}`}>{plan.label}</span>
+                              </div>
+                              <div className="mt-3 flex flex-wrap items-center gap-x-4 gap-y-1 text-xs text-slate-600">
+                                <span>Subscription <strong className="font-semibold text-slate-800">{label(tenant.subscription_status)}</strong></span>
+                                <span>Expires <strong className="font-semibold text-slate-800">{formatDate(tenant.subscription_expires_at)}</strong></span>
+                              </div>
+                              <p className="mt-2 text-xs leading-5 text-slate-500">{plan.tagline}</p>
+                              <div className="mt-3 flex flex-wrap gap-1.5">
+                                {plan.covers.map((item) => <span key={item} className="rounded-md bg-slate-50 px-2 py-0.5 text-[11px] text-slate-600 ring-1 ring-inset ring-slate-200">{item}</span>)}
+                              </div>
+                            </div>
+                          </div>
+
+                          {(inviteNotice?.tenantId === tenant.id || planNotice?.tenantId === tenant.id) && (
+                            <div className="space-y-3 border-t border-slate-100 px-5 py-4 sm:px-6">
+                              {inviteNotice?.tenantId === tenant.id && (
+                                <div role="status" className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-teal-200 bg-teal-50 p-3.5 text-sm text-teal-950">
+                                  <span className="flex items-start gap-2">
+                                    <CheckCircle2 size={17} className="mt-0.5 shrink-0 text-teal-700" />
+                                    <span><strong>{inviteNotice.reinvited ? 'New invitation sent' : 'Invitation sent'}</strong> to {inviteNotice.email}. It includes the pharmacy ID and a new one-time activation link valid for {inviteNotice.expiresInDays} days.</span>
+                                  </span>
+                                  <button type="button" className="shrink-0 text-xs font-semibold underline underline-offset-2" onClick={() => setInviteNotice(null)}>Dismiss</button>
+                                </div>
+                              )}
+                              {planNotice?.tenantId === tenant.id && (
+                                <div role="status" className={`rounded-xl border p-3 text-sm ${planNotice.kind === 'success' ? 'border-teal-200 bg-teal-50 text-teal-900' : 'border-red-200 bg-red-50 text-red-800'}`}>{planNotice.message}</div>
+                              )}
+                            </div>
+                          )}
+
+                          <div className="border-t border-slate-100 p-5 sm:p-6">
+                            <details className="group rounded-xl border border-slate-200 bg-white shadow-sm">
+                              <summary className="flex cursor-pointer list-none flex-wrap items-center justify-between gap-3 px-4 py-3 [&::-webkit-details-marker]:hidden">
+                                <div>
+                                  <h4 className="flex items-center gap-2 text-sm font-semibold text-slate-900"><Layers size={15} className="text-teal-700" />Package &amp; subscription settings</h4>
+                                  <p className="mt-0.5 text-xs text-slate-500">Current: {plan.label} · {label(tenant.subscription_status)} · Expires {formatDate(tenant.subscription_expires_at)}</p>
+                                </div>
+                                <span className="inline-flex items-center gap-1 rounded-lg border border-slate-200 bg-slate-50 px-2.5 py-1.5 text-xs font-semibold text-slate-600 group-open:bg-teal-50 group-open:text-teal-800">Edit<ChevronDown size={14} className="transition-transform group-open:rotate-180" /></span>
+                              </summary>
+                              <form key={`${tenant.id}-${tenant.plan_code}-${tenant.subscription_status}-${tenant.subscription_expires_at || ''}`} onSubmit={(event) => void savePlan(event, tenant)} className="border-t border-slate-100 p-4">
+                                <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-[minmax(0,1.1fr)_minmax(0,1fr)_minmax(0,1fr)_auto] lg:items-end">
+                                  <label className="block text-xs font-medium text-slate-600">Package
+                                    <select aria-label={`${tenant.name} plan`} name="plan" defaultValue={tenant.plan_code} className={`${fieldClass} mt-1`}>
+                                      {!PLAN_OPTIONS.some((option) => option.value === tenant.plan_code) && <option value={tenant.plan_code}>{label(tenant.plan_code)}</option>}
+                                      {PLAN_OPTIONS.map((option) => <option key={option.value} value={option.value}>{option.label}</option>)}
+                                    </select>
+                                  </label>
+                                  <label className="block text-xs font-medium text-slate-600">Subscription status
+                                    <input aria-label={`${tenant.name} subscription`} name="subscription" list="platform-subscription-statuses" defaultValue={tenant.subscription_status} className={`${fieldClass} mt-1`} placeholder="trial, active, expired" />
+                                  </label>
+                                  <label className="block text-xs font-medium text-slate-600">Expiry date
+                                    <input aria-label={`${tenant.name} subscription expiry`} name="subscriptionExpiresAt" type="date" defaultValue={tenant.subscription_expires_at ? new Date(tenant.subscription_expires_at).toISOString().slice(0, 10) : ''} className={`${fieldClass} mt-1`} />
+                                  </label>
+                                  <button className={buttonClass} disabled={savingPlanTenantId === tenant.id}>
+                                    {savingPlanTenantId === tenant.id && <Loader2 size={14} className="animate-spin" />}
+                                    {savingPlanTenantId === tenant.id ? 'Saving…' : 'Save plan'}
+                                  </button>
+                                </div>
+                              </form>
+                            </details>
+                          </div>
+                        </article>
+                      );
+                    })}
+                  </div>
+                  <p className="mt-5 text-xs leading-5 text-slate-500">Reinviting replaces the previous activation link immediately. New subscription tokens are shown once after creation. Suspending a tenant signs out its owner sessions.</p>
+                </>
+              )}
+              <datalist id="platform-subscription-statuses">
+                <option value="trial" />
+                <option value="active" />
+                <option value="past_due" />
+                <option value="expired" />
+                <option value="cancelled" />
+              </datalist>
+            </div>
+          )}
+          {view === 'orders' && (
+            <div>
+              <div className="mb-6 flex flex-wrap items-end justify-between gap-4">
+                <div>
+                  <p className="text-xs font-semibold uppercase tracking-[0.16em] text-teal-700">Nayotec Solutions · URS intake</p>
+                  <h1 className="mt-1.5 text-2xl font-bold tracking-tight text-slate-950 sm:text-3xl">Client orders</h1>
+                  <p className="mt-2 max-w-2xl text-sm leading-6 text-slate-500">Record what a client needs from Nayotec Solutions, then follow each order from new to completed.</p>
+                </div>
+                <div className="flex flex-wrap items-center gap-2">
+                  <span className="rounded-full bg-white px-2.5 py-1 text-[11px] font-semibold text-slate-600 ring-1 ring-inset ring-slate-200">{clientOrders.length} order{clientOrders.length === 1 ? '' : 's'} · {openOrders} open</span>
+                  <button type="button" className={secondaryButtonClass} onClick={() => void createUrsLink()} disabled={creatingUrsLink}>
+                    {creatingUrsLink ? <Loader2 size={14} className="animate-spin" /> : <Link2 size={14} />}{creatingUrsLink ? 'Creating…' : 'Client form link'}
+                  </button>
+                </div>
+              </div>
+
+              <section className="mb-6 rounded-2xl border border-slate-200/80 bg-white p-5 shadow-sm sm:p-6">
+                <div className="flex items-start gap-3">
+                  <span className="flex h-9 w-9 shrink-0 items-center justify-center rounded-lg bg-teal-50 text-teal-700"><Mail size={17} /></span>
+                  <div>
+                    <h2 className="text-base font-bold tracking-tight text-slate-950">Share the client intake form</h2>
+                    <p className="mt-0.5 max-w-2xl text-sm leading-6 text-slate-500">Create a one-time form link or email it to a client. You can optionally fix the priority and needed-by date for them.</p>
+                  </div>
+                </div>
+                <form onSubmit={emailUrsLink} className="mt-4 grid gap-3 lg:grid-cols-[minmax(0,1.25fr)_minmax(0,0.9fr)_minmax(0,1fr)_auto] lg:items-end">
+                  <div className="min-w-0">
+                    <label className="mb-1 block text-xs font-semibold text-slate-600" htmlFor="urs-email-to">Email the URS form to a client</label>
+                    <input id="urs-email-to" name="clientEmail" type="email" required maxLength={254} className={fieldClass} placeholder="client@example.com" />
+                  </div>
+                  <div className="min-w-0">
+                    <label className="mb-1 block text-xs font-semibold text-slate-600" htmlFor="urs-email-name">Client name (optional)</label>
+                    <input id="urs-email-name" name="clientName" maxLength={120} className={fieldClass} placeholder="Client name" />
+                  </div>
+                  <div className="min-w-0">
+                    <label className="mb-1 block text-xs font-semibold text-slate-600" htmlFor="urs-email-priority">Fix priority level (optional)</label>
+                    <select id="urs-email-priority" name="priority" defaultValue="" className={fieldClass}>
+                      <option value="">Client chooses</option>
+                      {URS_PRIORITIES.map((priority) => <option key={priority.value} value={priority.value}>{priority.label} — {priority.timeline.toLowerCase()}</option>)}
+                    </select>
+                  </div>
+                  <button type="submit" className={`${secondaryButtonClass} h-[38px] px-4`} disabled={sendingUrsLink}>
+                    {sendingUrsLink ? <Loader2 size={14} className="animate-spin" /> : <Mail size={14} />}{sendingUrsLink ? 'Sending…' : 'Email form link'}
+                  </button>
+                </form>
+                {overview && overview.emailNotifications === false && (
+                  <p className="mt-3 rounded-lg border border-amber-200 bg-amber-50 px-3 py-2 text-xs leading-5 text-amber-900">Email is not configured on the server, so form links and new-order alerts cannot be sent. Set BREVO_API_KEY and BREVO_FROM (or the Resend settings) on Render.</p>
+                )}
+                {ursNotice && <div role={ursNotice.kind === 'error' ? 'alert' : 'status'} className={`mt-3 rounded-lg border px-3 py-2 text-xs ${ursNotice.kind === 'error' ? 'border-red-200 bg-red-50 text-red-700' : 'border-teal-200 bg-teal-50 text-teal-900'}`}>{ursNotice.message}</div>}
+                {ursLink && (
+                  <div className="mt-4 rounded-xl border border-teal-200 bg-teal-50/70 p-4">
+                    <div className="flex flex-wrap items-start justify-between gap-3">
+                      <div className="min-w-0">
+                        <div className="text-xs font-semibold text-teal-950">Client URS form link (works once)</div>
+                        <a className="mt-1 block break-all text-xs font-medium text-teal-800 underline underline-offset-2" href={ursLink.url} target="_blank" rel="noreferrer">{ursLink.url}</a>
+                        <div className="mt-1 text-[11px] leading-5 text-teal-700">{ursLink.emailedTo ? `Emailed to ${ursLink.emailedTo}. ` : ''}{ursLink.fixedPriority ? `Priority fixed to ${label(ursLink.fixedPriority)}${ursLink.fixedNeededBy ? ` (needed by ${formatDay(ursLink.fixedNeededBy)})` : ''}. ` : ''}Expires {new Date(ursLink.expiresAt).toLocaleString()}. Copy it now; it cannot be shown again after you leave this page.</div>
+                      </div>
+                      <button type="button" className={secondaryButtonClass} onClick={() => void copyValue(ursLink.url, 'urs-link', 'Client form link copied to clipboard.')}>{copiedKey === 'urs-link' ? <Check size={14} className="text-teal-600" /> : <Copy size={14} />}{copiedKey === 'urs-link' ? 'Copied' : 'Copy link'}</button>
+                    </div>
+                  </div>
+                )}
+              </section>
+
               {orderNotice && (
-                <div role={orderNotice.kind === 'error' ? 'alert' : 'status'} className={`mb-3 flex items-start gap-2 rounded-xl border p-3.5 text-sm ${orderNotice.kind === 'error' ? 'border-red-200 bg-red-50 text-red-800' : 'border-teal-200 bg-teal-50 text-teal-900'}`}>
+                <div role={orderNotice.kind === 'error' ? 'alert' : 'status'} className={`mb-5 flex items-start gap-2 rounded-xl border p-3.5 text-sm ${orderNotice.kind === 'error' ? 'border-red-200 bg-red-50 text-red-800' : 'border-teal-200 bg-teal-50 text-teal-900'}`}>
                   {orderNotice.kind === 'error' ? <CircleAlert size={16} className="mt-0.5 shrink-0" /> : <CheckCircle2 size={16} className="mt-0.5 shrink-0" />}
                   <span>{orderNotice.message}</span>
                 </div>
               )}
-              <div className="max-h-[560px] space-y-3 overflow-y-auto pr-1">
-                {clientOrders.map((order) => (
-                  <article key={order.id} className="rounded-2xl border border-slate-200 p-4">
-                    <div className="flex flex-wrap items-start justify-between gap-2">
-                      <div>
-                        <div className="font-semibold text-slate-900">{order.clientName}{order.organization && <span className="font-normal text-slate-500"> · {order.organization}</span>}</div>
-                        <div className="mt-0.5 text-xs text-slate-500">{order.service} · Qty {order.quantity}</div>
-                      </div>
-                      <div className="flex flex-wrap items-center gap-1.5">
-                        <select
-                          aria-label={`Priority for ${order.clientName}`}
-                          title={URS_PRIORITIES.find((priority) => priority.value === order.priority)?.timeline}
-                          value={order.priority}
-                          onChange={(event) => void updateOrderPriority(order, event.target.value)}
-                          disabled={updatingOrderId === order.id}
-                          className={`cursor-pointer rounded-full border-0 px-2 py-0.5 text-[11px] font-semibold outline-none ring-1 ring-inset ring-transparent transition focus:ring-teal-300 disabled:opacity-60 ${order.priority === 'urgent' ? 'bg-red-50 text-red-700' : order.priority === 'high' ? 'bg-amber-50 text-amber-800' : 'bg-slate-100 text-slate-600'}`}
-                        >
-                          {URS_PRIORITIES.map((priority) => <option key={priority.value} value={priority.value}>{priority.label}</option>)}
-                        </select>
-                        <span className={`rounded-full px-2 py-0.5 text-[11px] font-semibold ring-1 ring-inset ${order.status === 'completed' ? 'bg-emerald-50 text-emerald-700 ring-emerald-200' : order.status === 'cancelled' ? 'bg-slate-100 text-slate-600 ring-slate-200' : order.status === 'in_progress' ? 'bg-amber-50 text-amber-800 ring-amber-200' : 'bg-sky-50 text-sky-700 ring-sky-200'}`}>{label(order.status)}</span>
-                      </div>
-                    </div>
-                    <div className="mt-2 flex flex-wrap gap-x-4 gap-y-1 text-xs text-slate-500">
-                      {order.email && <a href={`mailto:${order.email}`} className="flex items-center gap-1 hover:text-teal-700"><Mail size={12} />{order.email}</a>}
-                      {order.phone && <a href={`tel:${order.phone}`} className="flex items-center gap-1 hover:text-teal-700"><Phone size={12} />{order.phone}</a>}
-                      {order.neededBy && <span className="flex items-center gap-1"><CalendarDays size={12} />Needed by {formatDay(order.neededBy)}</span>}
-                    </div>
-                    {order.notes && <p className="mt-2 rounded-lg bg-slate-50 p-2.5 text-xs leading-5 text-slate-600">{order.notes}</p>}
-                    <div className="mt-3 flex flex-wrap items-center justify-between gap-2 border-t border-slate-100 pt-3">
-                      <span className="text-[11px] text-slate-400">Updated {new Date(order.updatedAt).toLocaleString()}{order.updatedBy ? ` · ${order.updatedBy}` : ''}</span>
-                      <div className="flex items-center gap-1.5">
-                        {(order.status === 'new' || order.status === 'in_progress') && (
-                          <button type="button" className={secondaryButtonClass} onClick={() => void updateClientOrder(order, order.status === 'new' ? 'in_progress' : 'completed')} disabled={updatingOrderId === order.id}>
-                            {updatingOrderId === order.id ? <Loader2 size={13} className="animate-spin" /> : order.status === 'new' ? <PlayCircle size={13} /> : <CheckCheck size={13} />}
-                            {order.status === 'new' ? 'Start' : 'Complete'}
-                          </button>
-                        )}
-                        {(order.status === 'new' || order.status === 'in_progress') && (
-                          <button type="button" className="inline-flex items-center justify-center gap-1.5 rounded-lg border border-red-200 bg-white px-3 py-2 text-xs font-semibold text-red-700 shadow-sm transition hover:bg-red-50 disabled:cursor-not-allowed disabled:opacity-50" onClick={() => void updateClientOrder(order, 'cancelled')} disabled={updatingOrderId === order.id}><XCircle size={13} />Cancel</button>
-                        )}
-                        {order.status === 'cancelled' && (
-                          <button type="button" className={secondaryButtonClass} onClick={() => void updateClientOrder(order, 'new')} disabled={updatingOrderId === order.id}><RefreshCw size={13} />Reopen</button>
-                        )}
-                      </div>
-                    </div>
-                  </article>
-                ))}
-                {!clientOrders.length && <p className="rounded-2xl border border-dashed border-slate-200 p-6 text-center text-sm text-slate-500">No client orders yet. Use the form to record the first one.</p>}
-              </div>
-            </div>
-          </div>
-          </SectionBody>
-        </section>
 
-        <section className="mb-8 overflow-hidden rounded-2xl border border-slate-200/80 bg-white shadow-sm">
-          <div className="flex flex-wrap items-start justify-between gap-4 border-b border-slate-100 bg-gradient-to-r from-slate-50 via-white to-teal-50/40 p-5 sm:p-6">
-            <div className="flex items-start gap-3">
-              <span className="flex h-11 w-11 shrink-0 items-center justify-center rounded-2xl bg-gradient-to-br from-teal-600 to-emerald-700 text-white shadow-sm"><Rocket size={20} /></span>
-              <div>
-                <h2 className="text-lg font-bold tracking-tight text-slate-950">Update publishing</h2>
-                <p className="mt-1 max-w-2xl text-sm leading-6 text-slate-500">Send the latest hosted version to every Pharmacy Manager user. Hosted users are updated by deploying the code on GitHub <code>main</code>; there is no separate zip upload for the hosted platform.</p>
+              <div className="grid gap-6 xl:grid-cols-[minmax(0,0.9fr)_minmax(0,1.1fr)]">
+                <form onSubmit={recordClientOrder} className="rounded-2xl border border-slate-200/80 bg-white p-5 shadow-sm sm:p-6">
+                  <div className="mb-4">
+                    <h2 className="flex items-center gap-2 text-base font-bold tracking-tight text-slate-950"><Plus size={17} className="text-teal-700" />New client order</h2>
+                    <p className="mt-0.5 text-xs text-slate-500">Capture the request now; you can refine priority and status later.</p>
+                  </div>
+                  <div className="grid gap-3 sm:grid-cols-2">
+                    <div><label className="mb-1 block text-xs font-semibold text-slate-600" htmlFor="order-client">Client contact *</label><input id="order-client" name="clientName" required minLength={2} maxLength={120} className={fieldClass} placeholder="e.g. Dr. Sarah Namuli" /></div>
+                    <div><label className="mb-1 block text-xs font-semibold text-slate-600" htmlFor="order-org">Organization</label><input id="order-org" name="organization" maxLength={160} className={fieldClass} placeholder="Clinic or company" /></div>
+                    <div><label className="mb-1 block text-xs font-semibold text-slate-600" htmlFor="order-email">Email</label><input id="order-email" name="email" type="email" maxLength={254} className={fieldClass} placeholder="client@example.com" /></div>
+                    <div><label className="mb-1 block text-xs font-semibold text-slate-600" htmlFor="order-phone">Phone</label><input id="order-phone" name="phone" type="tel" maxLength={30} className={fieldClass} placeholder="+256 ..." /></div>
+                    <div className="sm:col-span-2"><label className="mb-1 block text-xs font-semibold text-slate-600" htmlFor="order-service">Product or service requested *</label><input id="order-service" name="service" required minLength={2} maxLength={200} className={fieldClass} placeholder="e.g. Pharmacy Manager installation and setup" /></div>
+                    <div><label className="mb-1 block text-xs font-semibold text-slate-600" htmlFor="order-quantity">Quantity</label><input id="order-quantity" name="quantity" type="number" min={1} max={100000} defaultValue={1} className={fieldClass} /></div>
+                    <div><label className="mb-1 block text-xs font-semibold text-slate-600" htmlFor="order-priority">Priority</label><select id="order-priority" name="priority" value={orderPriority} onChange={(event) => { setOrderPriority(event.target.value); setOrderNeededBy(ursNeededByDate(event.target.value)); }} className={fieldClass}>{URS_PRIORITIES.map((priority) => <option key={priority.value} value={priority.value}>{priority.label} — {priority.timeline.toLowerCase()}</option>)}</select></div>
+                    <div className="sm:col-span-2"><label className="mb-1 block text-xs font-semibold text-slate-600" htmlFor="order-needed">Needed by *</label><input id="order-needed" name="neededBy" type="date" required value={orderNeededBy} onChange={(event) => setOrderNeededBy(event.target.value)} className={fieldClass} /><p className="mt-1 text-[11px] text-slate-500">Suggested from the priority; you can change it.</p></div>
+                    <div className="sm:col-span-2"><label className="mb-1 block text-xs font-semibold text-slate-600" htmlFor="order-notes">Requirements / notes</label><textarea id="order-notes" name="notes" rows={3} maxLength={2000} className={fieldClass} placeholder="Anything else the client asked for..." /></div>
+                  </div>
+                  <button className={`${buttonClass} mt-4 w-full`} disabled={savingOrder}>{savingOrder ? <Loader2 size={16} className="animate-spin" /> : <Plus size={16} />}{savingOrder ? 'Recording...' : 'Record order'}</button>
+                </form>
+                <section className="rounded-2xl border border-slate-200/80 bg-white p-5 shadow-sm sm:p-6">
+                  <div className="flex flex-wrap items-start justify-between gap-3">
+                    <div>
+                      <h2 className="text-base font-bold tracking-tight text-slate-950">Order pipeline</h2>
+                      <p className="mt-0.5 text-xs text-slate-500">Track each request from intake to completion.</p>
+                    </div>
+                  </div>
+                  <div className="mt-3 flex flex-wrap gap-1.5" role="group" aria-label="Filter client orders by status">
+                    {orderFilterOptions.map((option) => (
+                      <button key={option.id} type="button" aria-pressed={orderFilter === option.id} onClick={() => setOrderFilter(option.id)} className={`inline-flex items-center gap-1.5 rounded-lg px-2.5 py-1.5 text-xs font-semibold transition ${orderFilter === option.id ? 'bg-teal-700 text-white shadow-sm' : 'bg-slate-100 text-slate-600 hover:bg-slate-200 hover:text-slate-900'}`}>
+                        {option.label}
+                        <span className={`rounded-full px-1.5 py-0.5 text-[10px] tabular-nums ${orderFilter === option.id ? 'bg-white/20 text-white' : 'bg-white text-slate-500'}`}>{orderCounts[option.id]}</span>
+                      </button>
+                    ))}
+                  </div>
+                  <div className="mt-4 space-y-3">
+                    {visibleOrders.map((order) => (
+                      <article key={order.id} className="rounded-xl border border-slate-200 bg-white p-4 shadow-sm">
+                        <div className="flex flex-wrap items-start justify-between gap-2">
+                          <div>
+                            <div className="font-semibold text-slate-900">{order.clientName}{order.organization && <span className="font-normal text-slate-500"> · {order.organization}</span>}</div>
+                            <div className="mt-0.5 text-xs text-slate-500">{order.service} · Qty {order.quantity}</div>
+                          </div>
+                          <div className="flex flex-wrap items-center gap-1.5">
+                            <select
+                              aria-label={`Priority for ${order.clientName}`}
+                              title={URS_PRIORITIES.find((priority) => priority.value === order.priority)?.timeline}
+                              value={order.priority}
+                              onChange={(event) => void updateOrderPriority(order, event.target.value)}
+                              disabled={updatingOrderId === order.id}
+                              className={`cursor-pointer rounded-full border-0 px-2 py-0.5 text-[11px] font-semibold outline-none ring-1 ring-inset ring-transparent transition focus:ring-teal-300 disabled:opacity-60 ${order.priority === 'urgent' ? 'bg-red-50 text-red-700' : order.priority === 'high' ? 'bg-amber-50 text-amber-800' : 'bg-slate-100 text-slate-600'}`}
+                            >
+                              {URS_PRIORITIES.map((priority) => <option key={priority.value} value={priority.value}>{priority.label}</option>)}
+                            </select>
+                            <span className={`rounded-full px-2 py-0.5 text-[11px] font-semibold ring-1 ring-inset ${order.status === 'completed' ? 'bg-emerald-50 text-emerald-700 ring-emerald-200' : order.status === 'cancelled' ? 'bg-slate-100 text-slate-600 ring-slate-200' : order.status === 'in_progress' ? 'bg-amber-50 text-amber-800 ring-amber-200' : 'bg-sky-50 text-sky-700 ring-sky-200'}`}>{label(order.status)}</span>
+                          </div>
+                        </div>
+                        <div className="mt-2 flex flex-wrap gap-x-4 gap-y-1 text-xs text-slate-500">
+                          {order.email && <a href={`mailto:${order.email}`} className="flex items-center gap-1 hover:text-teal-700"><Mail size={12} />{order.email}</a>}
+                          {order.phone && <a href={`tel:${order.phone}`} className="flex items-center gap-1 hover:text-teal-700"><Phone size={12} />{order.phone}</a>}
+                          {order.neededBy && <span className="flex items-center gap-1"><CalendarDays size={12} />Needed by {formatDay(order.neededBy)}</span>}
+                        </div>
+                        {order.notes && <p className="mt-2 rounded-lg bg-slate-50 p-2.5 text-xs leading-5 text-slate-600">{order.notes}</p>}
+                        <div className="mt-3 flex flex-wrap items-center justify-between gap-2 border-t border-slate-100 pt-3">
+                          <span className="text-[11px] text-slate-400">Updated {new Date(order.updatedAt).toLocaleString()}{order.updatedBy ? ` · ${order.updatedBy}` : ''}</span>
+                          <div className="flex items-center gap-1.5">
+                            {(order.status === 'new' || order.status === 'in_progress') && (
+                              <button type="button" className={secondaryButtonClass} onClick={() => void updateClientOrder(order, order.status === 'new' ? 'in_progress' : 'completed')} disabled={updatingOrderId === order.id}>
+                                {updatingOrderId === order.id ? <Loader2 size={13} className="animate-spin" /> : order.status === 'new' ? <PlayCircle size={13} /> : <CheckCheck size={13} />}
+                                {order.status === 'new' ? 'Start' : 'Complete'}
+                              </button>
+                            )}
+                            {(order.status === 'new' || order.status === 'in_progress') && (
+                              <button type="button" className="inline-flex items-center justify-center gap-1.5 rounded-lg border border-red-200 bg-white px-3 py-2 text-xs font-semibold text-red-700 shadow-sm transition hover:bg-red-50 disabled:cursor-not-allowed disabled:opacity-50" onClick={() => void updateClientOrder(order, 'cancelled')} disabled={updatingOrderId === order.id}><XCircle size={13} />Cancel</button>
+                            )}
+                            {order.status === 'cancelled' && (
+                              <button type="button" className={secondaryButtonClass} onClick={() => void updateClientOrder(order, 'new')} disabled={updatingOrderId === order.id}><RefreshCw size={13} />Reopen</button>
+                            )}
+                          </div>
+                        </div>
+                      </article>
+                    ))}
+                    {!visibleOrders.length && <p className="rounded-xl border border-dashed border-slate-200 p-6 text-center text-sm text-slate-500">{clientOrders.length ? 'No orders match this status filter.' : 'No client orders yet. Use the form to record the first one.'}</p>}
+                  </div>
+                </section>
               </div>
             </div>
-            <div className="flex flex-wrap items-center gap-2">
-              <span className={`rounded-full px-2.5 py-1 text-[11px] font-semibold ring-1 ring-inset ${release?.deployHookConfigured ? 'bg-emerald-50 text-emerald-700 ring-emerald-200' : 'bg-amber-50 text-amber-800 ring-amber-200'}`}>{release?.deployHookConfigured ? 'Publish button connected' : 'Deploy hook not connected'}</span>
-              <SectionToggle open={publishingOpen} onToggle={togglePublishing} label="update publishing" />
-            </div>
-          </div>
-          <SectionBody open={publishingOpen}>
-          <div className="grid gap-5 p-5 sm:p-6 lg:grid-cols-[minmax(0,1.05fr)_minmax(0,0.95fr)]">
-            <div className="space-y-4">
-              <div className="grid gap-3 sm:grid-cols-2">
-                <div className="rounded-xl border border-slate-200 bg-slate-50/70 p-3.5 sm:col-span-2">
+          )}
+          {view === 'releases' && (
+            <div>
+              <div className="mb-6 flex flex-wrap items-end justify-between gap-4">
+                <div>
+                  <p className="text-xs font-semibold uppercase tracking-[0.16em] text-teal-700">Update publishing</p>
+                  <h1 className="mt-1.5 text-2xl font-bold tracking-tight text-slate-950 sm:text-3xl">Releases &amp; publishing</h1>
+                  <p className="mt-2 max-w-3xl text-sm leading-6 text-slate-500">Send the latest hosted version to every Pharmacy Manager user. Hosted users are updated by deploying the code on GitHub <code className="rounded bg-slate-100 px-1 py-0.5 font-mono text-xs">main</code>; there is no separate zip upload for the hosted platform.</p>
+                </div>
+                <span className={`inline-flex items-center gap-1.5 rounded-full px-3 py-1.5 text-xs font-semibold ring-1 ring-inset ${release?.deployHookConfigured ? 'bg-emerald-50 text-emerald-700 ring-emerald-200' : 'bg-amber-50 text-amber-800 ring-amber-200'}`}>
+                  <span className={`h-1.5 w-1.5 rounded-full ${release?.deployHookConfigured ? 'bg-emerald-500' : 'bg-amber-500'}`} />
+                  {release?.deployHookConfigured ? 'Publish button connected' : 'Deploy hook not connected'}
+                </span>
+              </div>
+
+              <section className="mb-6 grid gap-3 sm:grid-cols-3" aria-label="Release information">
+                <div className="rounded-2xl border border-slate-200/80 bg-white p-4 shadow-sm">
                   <div className="text-[11px] font-semibold uppercase tracking-wide text-slate-500">Current version</div>
                   <div className="mt-1 break-all font-mono text-sm font-semibold text-slate-900">{release?.baseVersion || release?.version || 'Checking…'}</div>
                   {release?.version && release.version !== release.baseVersion && <div className="mt-1 text-[11px] text-slate-500">Live build: <span className="break-all font-mono">{release.version}</span></div>}
                 </div>
-                <div className="rounded-xl border border-slate-200 bg-slate-50/70 p-3.5">
+                <div className="rounded-2xl border border-slate-200/80 bg-white p-4 shadow-sm">
                   <div className="text-[11px] font-semibold uppercase tracking-wide text-slate-500">Branch</div>
                   <div className="mt-1 flex items-center gap-1.5 text-sm font-semibold text-slate-900"><GitBranch size={14} className="text-slate-400" />{release?.branch || 'main'}</div>
                 </div>
-                <div className="rounded-xl border border-slate-200 bg-slate-50/70 p-3.5">
+                <div className="rounded-2xl border border-slate-200/80 bg-white p-4 shadow-sm">
                   <div className="text-[11px] font-semibold uppercase tracking-wide text-slate-500">Commit</div>
                   <div className="mt-1 font-mono text-sm font-semibold text-slate-900">{release?.commit ? release.commit.slice(0, 7) : 'Local / self-hosted'}</div>
                 </div>
-              </div>
-              {release?.deployHookError && <div role="alert" className="flex items-start gap-2 rounded-xl border border-red-200 bg-red-50 p-3 text-sm text-red-800"><CircleAlert size={16} className="mt-0.5 shrink-0" />{release.deployHookError}</div>}
-              {!release?.deployHookConfigured && !release?.deployHookError && (
-                <form onSubmit={(event) => void connectDeployHook(event)} className="rounded-xl border border-amber-200 bg-amber-50/70 p-4 text-sm text-amber-950">
-                  <div className="flex items-start gap-2.5">
-                    <Link2 size={17} className="mt-0.5 shrink-0 text-amber-700" />
-                    <div className="min-w-0 flex-1">
-                      <div className="font-semibold">Connect Render to enable Publish latest release</div>
-                      <p className="mt-0.5 text-xs leading-5 text-amber-900">One-time setup — no server environment changes needed:</p>
-                      <ol className="mt-2 list-decimal space-y-1 pl-4 text-xs leading-5 text-amber-900">
-                        <li>Open <a className="font-semibold underline underline-offset-2" href="https://dashboard.render.com/" target="_blank" rel="noreferrer">Render&apos;s dashboard</a> → your <strong>pharmacy-manager</strong> service → <strong>Settings</strong> → <strong>Deploy Hook</strong> → <strong>Create Deploy Hook</strong>.</li>
-                        <li>Copy the URL that starts with <code className="break-all rounded bg-white/80 px-1 py-0.5 font-mono text-[11px]">https://api.render.com/deploy/</code>.</li>
-                        <li>Paste it below and click <strong>Connect deploy hook</strong>.</li>
-                      </ol>
-                      <div className="mt-3 flex flex-col gap-2 sm:flex-row">
-                        <input aria-label="Render deploy hook URL" type="url" value={deployHookInput} onChange={(event) => setDeployHookInput(event.target.value)} className="min-w-0 flex-1 rounded-lg border border-amber-300 bg-white px-3 py-2 font-mono text-xs text-slate-900 outline-none placeholder:text-slate-400 focus:border-teal-500 focus:ring-2 focus:ring-teal-100 disabled:bg-slate-50" placeholder="https://api.render.com/deploy/srv-...?key=..." autoComplete="off" spellCheck={false} disabled={connectingHook} required />
-                        <button type="submit" className={`${buttonClass} shrink-0`} disabled={connectingHook}>{connectingHook ? <Loader2 size={16} className="animate-spin" /> : <Link2 size={16} />}{connectingHook ? 'Connecting…' : 'Connect deploy hook'}</button>
-                      </div>
+              </section>
+
+              <div className="grid gap-6 xl:grid-cols-[minmax(0,1.05fr)_minmax(0,0.95fr)]">
+                <section className="rounded-2xl border border-slate-200/80 bg-white p-5 shadow-sm sm:p-6">
+                  <div className="flex items-start gap-3">
+                    <span className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl bg-gradient-to-br from-teal-600 to-emerald-700 text-white shadow-sm"><Rocket size={18} /></span>
+                    <div>
+                      <h2 className="text-base font-bold tracking-tight text-slate-950">Publish latest release</h2>
+                      <p className="mt-0.5 text-sm leading-6 text-slate-500">Trigger a deployment of the latest code already on GitHub main, or connect the Render deploy hook used by the Publish button.</p>
                     </div>
                   </div>
-                </form>
-              )}
-              {release?.deployHookConfigured && release.deployHookSource === 'platform' && (
-                <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-teal-200 bg-teal-50/70 px-3.5 py-2.5 text-xs leading-5 text-teal-900">
-                  <span className="flex items-start gap-1.5"><Link2 size={14} className="mt-0.5 shrink-0 text-teal-700" /><span>Deploy hook connected from this panel. The URL stays hidden from browsers and is only used to request Render deployments.</span></span>
-                  <button type="button" className="font-semibold underline underline-offset-2 disabled:opacity-50" disabled={removingHook} onClick={() => void disconnectDeployHook()}>{removingHook ? 'Removing…' : 'Disconnect'}</button>
-                </div>
-              )}
-              {release?.deployHookConfigured && release.deployHookSource === 'env' && (
-                <p className="text-xs leading-5 text-slate-500">Deploy hook connected from the server environment (<code className="font-mono">RENDER_DEPLOY_HOOK_URL</code>).</p>
-              )}
-              {hookNotice && (
-                <div role={hookNotice.kind === 'error' ? 'alert' : 'status'} className={`flex items-start gap-2.5 rounded-xl border p-3.5 text-sm leading-6 ${hookNotice.kind === 'error' ? 'border-red-200 bg-red-50 text-red-800' : 'border-teal-200 bg-teal-50 text-teal-950'}`}>
-                  {hookNotice.kind === 'error' ? <CircleAlert size={17} className="mt-0.5 shrink-0" /> : <CheckCircle2 size={17} className="mt-0.5 shrink-0 text-teal-700" />}
-                  <span>{hookNotice.message}</span>
-                </div>
-              )}
-              {releaseNotice && (
-                <div role={releaseNotice.kind === 'error' ? 'alert' : 'status'} className={`flex items-start gap-2.5 rounded-xl border p-3.5 text-sm leading-6 ${releaseNotice.kind === 'error' ? 'border-red-200 bg-red-50 text-red-800' : 'border-teal-200 bg-teal-50 text-teal-950'}`}>
-                  {releaseNotice.kind === 'error' ? <CircleAlert size={17} className="mt-0.5 shrink-0" /> : <CheckCircle2 size={17} className="mt-0.5 shrink-0 text-teal-700" />}
-                  <span>{releaseNotice.message}</span>
-                </div>
-              )}
-              <div className="flex flex-wrap items-center gap-3">
-                <button type="button" className={buttonClass} disabled={!release?.deployHookConfigured || publishingRelease} onClick={() => void publishRelease()}>
-                  {publishingRelease ? <Loader2 size={16} className="animate-spin" /> : <Rocket size={16} />}
-                  {publishingRelease ? 'Requesting deployment…' : 'Publish latest release'}
-                </button>
-                <span className="text-xs text-slate-500">Deploys the latest code already on GitHub main; it does not upload new code.</span>
-              </div>
-              {release?.lastPublish && (
-                <p className="text-xs leading-5 text-slate-500">
-                  Last publish {release.lastPublish.action === 'release_publish_requested' ? 'requested' : 'attempt failed'} {new Date(release.lastPublish.createdAt).toLocaleString()}{release.lastPublish.adminEmail ? ` by ${release.lastPublish.adminEmail}` : ''}.
-                </p>
-              )}
-            </div>
-            <div className="rounded-2xl border border-slate-200 bg-slate-50/70 p-4 sm:p-5">
-              <h3 className="text-sm font-bold text-slate-900">How updates reach users</h3>
-              <ol className="mt-3 space-y-3 text-sm leading-6 text-slate-600">
-                <li className="flex gap-3"><span className="flex h-6 w-6 shrink-0 items-center justify-center rounded-full bg-teal-700 text-xs font-bold text-white">1</span><span><strong className="font-semibold text-slate-900">Release the code.</strong> New code is pushed to the connected GitHub <code className="rounded bg-white px-1.5 py-0.5 font-mono text-xs ring-1 ring-slate-200">main</code> branch.</span></li>
-                <li className="flex gap-3"><span className="flex h-6 w-6 shrink-0 items-center justify-center rounded-full bg-teal-700 text-xs font-bold text-white">2</span><span><strong className="font-semibold text-slate-900">Deploy to all users.</strong> Render builds and deploys automatically, or use <strong className="font-semibold text-slate-900">Publish latest release</strong> above to redeploy the latest main commit.</span></li>
-                <li className="flex gap-3"><span className="flex h-6 w-6 shrink-0 items-center justify-center rounded-full bg-teal-700 text-xs font-bold text-white">3</span><span><strong className="font-semibold text-slate-900">Users get the new version.</strong> Every hosted user loads the new deployment; open tabs reload automatically when a new deployment version is detected (after finishing any sale in progress).</span></li>
-              </ol>
-              <p className="mt-4 border-t border-slate-200 pt-3 text-xs leading-5 text-slate-500"><strong className="font-semibold text-slate-700">Local pharmacy computers:</strong> the update .zip installer in Admin Controls, Updates remains separate and installs only on that main computer; hosted users do not download that zip.</p>
-            </div>
-          </div>
-          </SectionBody>
-        </section>
+                  <div className="mt-5 space-y-4">
+                    {release?.deployHookError && <div role="alert" className="flex items-start gap-2 rounded-xl border border-red-200 bg-red-50 p-3 text-sm text-red-800"><CircleAlert size={16} className="mt-0.5 shrink-0" />{release.deployHookError}</div>}
+                    {!release?.deployHookConfigured && !release?.deployHookError && (
+                      <form onSubmit={(event) => void connectDeployHook(event)} className="rounded-xl border border-amber-200 bg-amber-50/70 p-4 text-sm text-amber-950">
+                        <div className="flex items-start gap-2.5">
+                          <Link2 size={17} className="mt-0.5 shrink-0 text-amber-700" />
+                          <div className="min-w-0 flex-1">
+                            <div className="font-semibold">Connect Render to enable Publish latest release</div>
+                            <p className="mt-0.5 text-xs leading-5 text-amber-900">One-time setup — no server environment changes needed:</p>
+                            <ol className="mt-2 list-decimal space-y-1 pl-4 text-xs leading-5 text-amber-900">
+                              <li>Open <a className="font-semibold underline underline-offset-2" href="https://dashboard.render.com/" target="_blank" rel="noreferrer">Render&apos;s dashboard</a> → your <strong>pharmacy-manager</strong> service → <strong>Settings</strong> → <strong>Deploy Hook</strong> → <strong>Create Deploy Hook</strong>.</li>
+                              <li>Copy the URL that starts with <code className="break-all rounded bg-white/80 px-1 py-0.5 font-mono text-[11px]">https://api.render.com/deploy/</code>.</li>
+                              <li>Paste it below and click <strong>Connect deploy hook</strong>.</li>
+                            </ol>
+                            <div className="mt-3 flex flex-col gap-2 sm:flex-row">
+                              <input aria-label="Render deploy hook URL" type="url" value={deployHookInput} onChange={(event) => setDeployHookInput(event.target.value)} className="min-w-0 flex-1 rounded-lg border border-amber-300 bg-white px-3 py-2 font-mono text-xs text-slate-900 outline-none placeholder:text-slate-400 focus:border-teal-500 focus:ring-2 focus:ring-teal-100 disabled:bg-slate-50" placeholder="https://api.render.com/deploy/srv-...?key=..." autoComplete="off" spellCheck={false} disabled={connectingHook} required />
+                              <button type="submit" className={`${buttonClass} shrink-0`} disabled={connectingHook}>{connectingHook ? <Loader2 size={16} className="animate-spin" /> : <Link2 size={16} />}{connectingHook ? 'Connecting…' : 'Connect deploy hook'}</button>
+                            </div>
+                          </div>
+                        </div>
+                      </form>
+                    )}
+                    {release?.deployHookConfigured && release.deployHookSource === 'platform' && (
+                      <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-teal-200 bg-teal-50/70 px-3.5 py-2.5 text-xs leading-5 text-teal-900">
+                        <span className="flex items-start gap-1.5"><Link2 size={14} className="mt-0.5 shrink-0 text-teal-700" /><span>Deploy hook connected from this panel. The URL stays hidden from browsers and is only used to request Render deployments.</span></span>
+                        <button type="button" className="font-semibold underline underline-offset-2 disabled:opacity-50" disabled={removingHook} onClick={() => void disconnectDeployHook()}>{removingHook ? 'Removing…' : 'Disconnect'}</button>
+                      </div>
+                    )}
+                    {release?.deployHookConfigured && release.deployHookSource === 'env' && (
+                      <p className="text-xs leading-5 text-slate-500">Deploy hook connected from the server environment (<code className="font-mono">RENDER_DEPLOY_HOOK_URL</code>).</p>
+                    )}
+                    {hookNotice && (
+                      <div role={hookNotice.kind === 'error' ? 'alert' : 'status'} className={`flex items-start gap-2.5 rounded-xl border p-3.5 text-sm leading-6 ${hookNotice.kind === 'error' ? 'border-red-200 bg-red-50 text-red-800' : 'border-teal-200 bg-teal-50 text-teal-950'}`}>
+                        {hookNotice.kind === 'error' ? <CircleAlert size={17} className="mt-0.5 shrink-0" /> : <CheckCircle2 size={17} className="mt-0.5 shrink-0 text-teal-700" />}
+                        <span>{hookNotice.message}</span>
+                      </div>
+                    )}
+                    {releaseNotice && (
+                      <div role={releaseNotice.kind === 'error' ? 'alert' : 'status'} className={`flex items-start gap-2.5 rounded-xl border p-3.5 text-sm leading-6 ${releaseNotice.kind === 'error' ? 'border-red-200 bg-red-50 text-red-800' : 'border-teal-200 bg-teal-50 text-teal-950'}`}>
+                        {releaseNotice.kind === 'error' ? <CircleAlert size={17} className="mt-0.5 shrink-0" /> : <CheckCircle2 size={17} className="mt-0.5 shrink-0 text-teal-700" />}
+                        <span>{releaseNotice.message}</span>
+                      </div>
+                    )}
+                    <div className="flex flex-wrap items-center gap-3">
+                      <button type="button" className={buttonClass} disabled={!release?.deployHookConfigured || publishingRelease} onClick={() => void publishRelease()}>
+                        {publishingRelease ? <Loader2 size={16} className="animate-spin" /> : <Rocket size={16} />}
+                        {publishingRelease ? 'Requesting deployment…' : 'Publish latest release'}
+                      </button>
+                      <span className="text-xs text-slate-500">Deploys the latest code already on GitHub main; it does not upload new code.</span>
+                    </div>
+                    {release?.lastPublish && (
+                      <p className="text-xs leading-5 text-slate-500">
+                        Last publish {release.lastPublish.action === 'release_publish_requested' ? 'requested' : 'attempt failed'} {new Date(release.lastPublish.createdAt).toLocaleString()}{release.lastPublish.adminEmail ? ` by ${release.lastPublish.adminEmail}` : ''}.
+                      </p>
+                    )}
+                  </div>
+                </section>
 
-        <section className="mb-8 rounded-2xl border border-slate-200/80 bg-white p-5 shadow-sm sm:p-6">
-          <div className="mb-4 flex flex-wrap items-start justify-between gap-3">
-            <div><h2 className="text-lg font-bold tracking-tight text-slate-950">Subscription tokens</h2><p className="mt-0.5 max-w-2xl text-sm text-slate-500">Issue and revoke per-pharmacy access tokens. Only a token hash is stored; the full token is shown once after creation.</p></div>
-            <SectionToggle open={tokensOpen} onToggle={toggleTokens} label="subscription tokens" />
-          </div>
-          <SectionBody open={tokensOpen}>
-          {issuedToken && <div role="status" className="mb-4 rounded-xl border border-teal-200 bg-teal-50 p-3.5 text-sm text-teal-950"><div className="flex flex-wrap items-center justify-between gap-2"><span className="flex items-center gap-2"><CheckCircle2 size={16} className="text-teal-700" /><strong>{issuedToken.label} — {issuedToken.tenantName}</strong></span><div className="flex items-center gap-2"><button type="button" className="rounded-md border border-teal-300 bg-white px-2.5 py-1 text-xs font-semibold" onClick={() => void copyValue(issuedToken.token, 'issued-token', 'Subscription token copied to clipboard.')}>{copiedKey === 'issued-token' ? 'Copied' : 'Copy token'}</button><button type="button" className="text-xs font-medium underline underline-offset-2" onClick={() => setIssuedToken(null)}>Dismiss</button></div></div><p className="mt-2 text-xs text-teal-800">Copy this token now — it will not be shown again.</p><code className="mt-2 block break-all rounded-lg bg-white px-2.5 py-2 font-mono text-xs ring-1 ring-teal-200">{issuedToken.token}</code></div>}
-          <div className="overflow-x-auto rounded-xl border border-slate-200">
-            <table className="w-full min-w-[900px] text-left text-sm">
-              <thead className="border-b border-slate-200 bg-slate-50 text-xs uppercase tracking-wide text-slate-500"><tr><th className="px-4 py-3">Pharmacy</th><th className="px-4 py-3">Label</th><th className="px-4 py-3">Token</th><th className="px-4 py-3">Status</th><th className="px-4 py-3">Expires</th><th className="px-4 py-3">Created</th><th className="px-4 py-3">Actions</th></tr></thead>
-              <tbody className="divide-y divide-slate-100">
-                {tokens.map((record) => <tr key={record.id} className="hover:bg-slate-50/60"><td className="px-4 py-3"><div className="font-semibold text-slate-900">{record.tenant_name}</div><div className="font-mono text-xs text-slate-500">{record.tenant_pharmacy_id}</div></td><td className="px-4 py-3 text-slate-700">{record.label}</td><td className="px-4 py-3 font-mono text-xs text-slate-600">{record.token_prefix}</td><td className="px-4 py-3"><span className={`rounded-full px-2 py-0.5 text-xs font-medium ${record.status === 'active' ? 'bg-emerald-50 text-emerald-700' : 'bg-slate-100 text-slate-600'}`}>{label(record.status)}</span></td><td className="px-4 py-3 text-xs text-slate-600">{record.expires_at ? new Date(record.expires_at).toLocaleDateString() : 'No expiry'}</td><td className="px-4 py-3 text-xs text-slate-600">{new Date(record.created_at).toLocaleString()}</td><td className="px-4 py-3">{record.status === 'active' ? <button className="rounded-md border border-red-200 bg-white px-2.5 py-1 text-xs font-semibold text-red-700 transition hover:bg-red-50" onClick={() => void revokeToken(record)}>Revoke</button> : <span className="text-xs text-slate-400">Revoked</span>}</td></tr>)}
-                {!tokens.length && <tr><td colSpan={7} className="px-4 py-8 text-center text-slate-500">No subscription tokens have been issued.</td></tr>}
-              </tbody>
-            </table>
-          </div>
-          </SectionBody>
-        </section>
-
-        <div className="mb-8 grid gap-6 lg:grid-cols-2">
-          <section className="rounded-2xl border border-slate-200/80 bg-white p-5 shadow-sm sm:p-6">
-            <div className="mb-4 flex flex-wrap items-start justify-between gap-3">
-              <div><h2 className="text-lg font-bold tracking-tight text-slate-950">Platform administrators</h2><p className="mt-0.5 text-sm text-slate-500">Accounts that can sign in here to manage pharmacies and platform admins.</p></div>
-              <div className="flex items-center gap-2">
-                <button className={buttonClass} onClick={() => { setAdminError(''); setError(''); setNotice(''); setAdminOpen(true); }}><Plus size={16} />Create admin</button>
-                <SectionToggle open={adminsOpen} onToggle={toggleAdmins} label="platform administrators" />
+                <section className="rounded-2xl border border-slate-200/80 bg-white p-5 shadow-sm sm:p-6">
+                  <h2 className="text-base font-bold tracking-tight text-slate-950">How updates reach users</h2>
+                  <ol className="mt-4 space-y-4 text-sm leading-6 text-slate-600">
+                    <li className="flex gap-3"><span className="flex h-6 w-6 shrink-0 items-center justify-center rounded-full bg-teal-700 text-xs font-bold text-white">1</span><span><strong className="font-semibold text-slate-900">Release the code.</strong> New code is pushed to the connected GitHub <code className="rounded bg-slate-50 px-1.5 py-0.5 font-mono text-xs ring-1 ring-slate-200">main</code> branch.</span></li>
+                    <li className="flex gap-3"><span className="flex h-6 w-6 shrink-0 items-center justify-center rounded-full bg-teal-700 text-xs font-bold text-white">2</span><span><strong className="font-semibold text-slate-900">Deploy to all users.</strong> Render builds and deploys automatically, or use <strong className="font-semibold text-slate-900">Publish latest release</strong> to redeploy the latest main commit.</span></li>
+                    <li className="flex gap-3"><span className="flex h-6 w-6 shrink-0 items-center justify-center rounded-full bg-teal-700 text-xs font-bold text-white">3</span><span><strong className="font-semibold text-slate-900">Users get the new version.</strong> Every hosted user loads the new deployment; open tabs reload automatically when a new deployment version is detected (after finishing any sale in progress).</span></li>
+                  </ol>
+                  <p className="mt-5 border-t border-slate-200 pt-4 text-xs leading-5 text-slate-500"><strong className="font-semibold text-slate-700">Local pharmacy computers:</strong> the update .zip installer in Admin Controls, Updates remains separate and installs only on that main computer; hosted users do not download that zip.</p>
+                </section>
               </div>
             </div>
-            <SectionBody open={adminsOpen}>
-            <div className="overflow-x-auto rounded-xl border border-slate-200">
-              <table className="w-full min-w-[520px] text-left text-sm">
-                <thead className="border-b border-slate-200 bg-slate-50 text-xs uppercase tracking-wide text-slate-500"><tr><th className="px-4 py-3">Administrator</th><th className="px-4 py-3">Role</th><th className="px-4 py-3">Status</th><th className="px-4 py-3">Created</th></tr></thead>
-                <tbody className="divide-y divide-slate-100">
-                  {admins.map((account) => <tr key={account.id}><td className="px-4 py-3 font-medium text-slate-900">{account.email}{account.email.toLowerCase() === adminEmail.toLowerCase() && <span className="ml-2 rounded-full bg-teal-50 px-2 py-0.5 text-xs font-medium text-teal-800">You</span>}</td><td className="px-4 py-3 text-xs text-slate-600">Platform admin</td><td className="px-4 py-3"><span className={`rounded-full px-2 py-0.5 text-xs font-medium ${account.active ? 'bg-emerald-50 text-emerald-700' : 'bg-slate-100 text-slate-600'}`}>{account.active ? 'Active' : 'Inactive'}</span></td><td className="px-4 py-3 text-xs text-slate-600">{new Date(account.created_at).toLocaleString()}</td></tr>)}
-                  {!admins.length && <tr><td colSpan={4} className="px-4 py-6 text-center text-slate-500">No platform administrators loaded. Refresh after signing in again.</td></tr>}
-                </tbody>
-              </table>
-            </div>
-            </SectionBody>
-          </section>
-
-          <section className="rounded-2xl border border-slate-200/80 bg-white p-5 shadow-sm sm:p-6">
-            <div className="mb-4 flex flex-wrap items-start justify-between gap-3">
-              <div><h2 className="text-lg font-bold tracking-tight text-slate-950">Account links</h2><p className="mt-0.5 text-sm text-slate-500">Keep administrator access and pharmacy-owner activation links together.</p></div>
-              <SectionToggle open={linksOpen} onToggle={toggleLinks} label="account links" />
-            </div>
-            <SectionBody open={linksOpen}>
-            <div className="grid gap-3">
-              <article className="rounded-xl border border-slate-200 bg-slate-50/60 p-4">
-                <div className="flex flex-wrap items-start justify-between gap-2">
-                  <div><h3 className="text-sm font-semibold text-slate-900">Platform administrator</h3><p className="mt-0.5 text-xs text-slate-500">Sign in here to manage pharmacies and owners.</p></div>
-                  <button type="button" className={secondaryButtonClass} onClick={() => void copyValue(platformDashboardUrl, 'link-admin', 'Admin link copied to clipboard.')}>{copiedKey === 'link-admin' ? <Check size={14} className="text-teal-600" /> : <Copy size={14} />}{copiedKey === 'link-admin' ? 'Copied' : 'Copy link'}</button>
+          )}
+          {view === 'tokens' && (
+            <div>
+              <div className="mb-6 flex flex-wrap items-end justify-between gap-4">
+                <div>
+                  <p className="text-xs font-semibold uppercase tracking-[0.16em] text-teal-700">Access control</p>
+                  <h1 className="mt-1.5 text-2xl font-bold tracking-tight text-slate-950 sm:text-3xl">Subscription tokens</h1>
+                  <p className="mt-2 max-w-2xl text-sm leading-6 text-slate-500">Issue and revoke per-pharmacy access tokens. Only a token hash is stored; the full token is shown once after creation. Open a pharmacy card to issue a new token.</p>
                 </div>
-                <a className="mt-3 block break-all text-xs font-medium text-teal-800 underline underline-offset-2" href={platformDashboardUrl}>{platformDashboardUrl}</a>
-              </article>
-              <article className="rounded-xl border border-slate-200 bg-slate-50/60 p-4">
-                <div className="flex flex-wrap items-start justify-between gap-2">
-                  <div><h3 className="text-sm font-semibold text-slate-900">Pharmacy owner portal</h3><p className="mt-0.5 text-xs text-slate-500">Owners activate their invitation and sign in here.</p></div>
-                  <button type="button" className={secondaryButtonClass} onClick={() => void copyValue(ownerActivationUrl, 'link-owner', 'Owner activation link copied to clipboard.')}>{copiedKey === 'link-owner' ? <Check size={14} className="text-teal-600" /> : <Copy size={14} />}{copiedKey === 'link-owner' ? 'Copied' : 'Copy link'}</button>
-                </div>
-                <a className="mt-3 block break-all text-xs font-medium text-teal-800 underline underline-offset-2" href={ownerActivationUrl} target="_blank" rel="noreferrer">{ownerActivationUrl}</a>
-              </article>
-            </div>
-            <p className="mt-3 rounded-xl bg-slate-50 p-3 text-xs leading-5 text-slate-600"><strong>Workflow:</strong> Register the pharmacy, review its package coverage, then use <strong>Email owner invite</strong> or <strong>Reinvite owner</strong>. The owner receives their pharmacy ID and a one-time activation link by email.</p>
-            </SectionBody>
-          </section>
-        </div>
+                <button type="button" className={secondaryButtonClass} onClick={() => navigate('pharmacies')}><Building2 size={14} />Open pharmacies</button>
+              </div>
 
-        <div className="grid gap-6 lg:grid-cols-2">
-          <section className="rounded-2xl border border-slate-200/80 bg-white p-5 shadow-sm sm:p-6">
-            <div className="mb-3 flex items-center justify-between gap-2">
-              <div className="flex items-center gap-2"><Activity size={18} className="text-teal-700" /><h2 className="font-bold tracking-tight text-slate-950">Recent control activity</h2></div>
-              <SectionToggle open={activityOpen} onToggle={toggleActivity} label="recent control activity" />
+              {issuedToken && (
+                <div role="status" className="mb-5 rounded-2xl border border-teal-200 bg-teal-50 p-4 text-sm text-teal-950 shadow-sm">
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <span className="flex items-center gap-2"><CheckCircle2 size={16} className="text-teal-700" /><strong>{issuedToken.label} — {issuedToken.tenantName}</strong></span>
+                    <div className="flex items-center gap-2">
+                      <button type="button" className="rounded-md border border-teal-300 bg-white px-2.5 py-1 text-xs font-semibold" onClick={() => void copyValue(issuedToken.token, 'issued-token', 'Subscription token copied to clipboard.')}>{copiedKey === 'issued-token' ? 'Copied' : 'Copy token'}</button>
+                      <button type="button" className="text-xs font-medium underline underline-offset-2" onClick={() => setIssuedToken(null)}>Dismiss</button>
+                    </div>
+                  </div>
+                  <p className="mt-2 text-xs text-teal-800">Copy this token now — it will not be shown again.</p>
+                  <code className="mt-2 block break-all rounded-lg bg-white px-2.5 py-2 font-mono text-xs ring-1 ring-teal-200">{issuedToken.token}</code>
+                </div>
+              )}
+
+              <section className="overflow-hidden rounded-2xl border border-slate-200/80 bg-white shadow-sm">
+                <div className="flex flex-wrap items-start justify-between gap-3 p-5 sm:p-6">
+                  <div>
+                    <h2 className="text-base font-bold tracking-tight text-slate-950">Issued tokens</h2>
+                    <p className="mt-0.5 text-xs text-slate-500">{tokens.length} total · {activeTokens} active · {tokens.length - activeTokens} revoked</p>
+                  </div>
+                </div>
+                <div className="overflow-x-auto border-t border-slate-100">
+                  <table className="w-full min-w-[900px] text-left text-sm">
+                    <thead className="border-b border-slate-200 bg-slate-50 text-xs uppercase tracking-wide text-slate-500"><tr><th className="px-4 py-3">Pharmacy</th><th className="px-4 py-3">Label</th><th className="px-4 py-3">Token</th><th className="px-4 py-3">Status</th><th className="px-4 py-3">Expires</th><th className="px-4 py-3">Created</th><th className="px-4 py-3">Actions</th></tr></thead>
+                    <tbody className="divide-y divide-slate-100">
+                      {tokens.map((record) => <tr key={record.id} className="hover:bg-slate-50/60"><td className="px-4 py-3"><div className="font-semibold text-slate-900">{record.tenant_name}</div><div className="font-mono text-xs text-slate-500">{record.tenant_pharmacy_id}</div></td><td className="px-4 py-3 text-slate-700">{record.label}</td><td className="px-4 py-3 font-mono text-xs text-slate-600">{record.token_prefix}</td><td className="px-4 py-3"><span className={`rounded-full px-2 py-0.5 text-xs font-medium ${record.status === 'active' ? 'bg-emerald-50 text-emerald-700' : 'bg-slate-100 text-slate-600'}`}>{label(record.status)}</span></td><td className="px-4 py-3 text-xs text-slate-600">{record.expires_at ? new Date(record.expires_at).toLocaleDateString() : 'No expiry'}</td><td className="px-4 py-3 text-xs text-slate-600">{new Date(record.created_at).toLocaleString()}</td><td className="px-4 py-3">{record.status === 'active' ? <button className="rounded-md border border-red-200 bg-white px-2.5 py-1 text-xs font-semibold text-red-700 transition hover:bg-red-50" onClick={() => void revokeToken(record)}>Revoke</button> : <span className="text-xs text-slate-400">Revoked</span>}</td></tr>)}
+                      {!tokens.length && <tr><td colSpan={7} className="px-4 py-10 text-center text-slate-500">No subscription tokens have been issued. Open a pharmacy card to create the first one.</td></tr>}
+                    </tbody>
+                  </table>
+                </div>
+              </section>
             </div>
-            <SectionBody open={activityOpen}>
-            {overview?.activity.length ? <ul className="divide-y divide-slate-100">{overview.activity.map((item) => <li key={item.id} className="flex justify-between gap-4 py-3 text-sm"><span className="text-slate-700">{label(item.action)}</span><time className="shrink-0 text-xs text-slate-500">{new Date(item.created_at).toLocaleString()}</time></li>)}</ul> : <p className="text-sm text-slate-500">No platform activity recorded yet.</p>}
-            </SectionBody>
-          </section>
-          <section className="rounded-2xl border border-slate-200/80 bg-white p-5 shadow-sm sm:p-6">
-            <div className="flex items-center justify-between gap-2">
-              <h2 className="font-bold tracking-tight text-slate-950">Usage and service health</h2>
-              <SectionToggle open={usageOpen} onToggle={toggleUsage} label="usage and service health" />
+          )}
+          {view === 'access' && (
+            <div>
+              <div className="mb-6">
+                <p className="text-xs font-semibold uppercase tracking-[0.16em] text-teal-700">Administration</p>
+                <h1 className="mt-1.5 text-2xl font-bold tracking-tight text-slate-950 sm:text-3xl">Admins &amp; links</h1>
+                <p className="mt-2 max-w-2xl text-sm leading-6 text-slate-500">Manage who can access the control plane and keep the administrator and pharmacy-owner portal links together.</p>
+              </div>
+
+              <div className="grid gap-6 xl:grid-cols-[minmax(0,1.15fr)_minmax(0,0.85fr)]">
+                <section className="rounded-2xl border border-slate-200/80 bg-white p-5 shadow-sm sm:p-6">
+                  <div className="mb-4 flex flex-wrap items-start justify-between gap-3">
+                    <div>
+                      <h2 className="text-base font-bold tracking-tight text-slate-950">Platform administrators</h2>
+                      <p className="mt-0.5 text-sm text-slate-500">Accounts that can sign in here to manage pharmacies and platform admins.</p>
+                    </div>
+                    <button type="button" className={buttonClass} onClick={() => { setAdminError(''); setError(''); setNotice(''); setAdminOpen(true); }}><Plus size={16} />Create admin</button>
+                  </div>
+                  <div className="overflow-x-auto rounded-xl border border-slate-200">
+                    <table className="w-full min-w-[520px] text-left text-sm">
+                      <thead className="border-b border-slate-200 bg-slate-50 text-xs uppercase tracking-wide text-slate-500"><tr><th className="px-4 py-3">Administrator</th><th className="px-4 py-3">Role</th><th className="px-4 py-3">Status</th><th className="px-4 py-3">Created</th></tr></thead>
+                      <tbody className="divide-y divide-slate-100">
+                        {admins.map((account) => <tr key={account.id}><td className="px-4 py-3 font-medium text-slate-900">{account.email}{account.email.toLowerCase() === adminEmail.toLowerCase() && <span className="ml-2 rounded-full bg-teal-50 px-2 py-0.5 text-xs font-medium text-teal-800">You</span>}</td><td className="px-4 py-3 text-xs text-slate-600">Platform admin</td><td className="px-4 py-3"><span className={`rounded-full px-2 py-0.5 text-xs font-medium ${account.active ? 'bg-emerald-50 text-emerald-700' : 'bg-slate-100 text-slate-600'}`}>{account.active ? 'Active' : 'Inactive'}</span></td><td className="px-4 py-3 text-xs text-slate-600">{new Date(account.created_at).toLocaleString()}</td></tr>)}
+                        {!admins.length && <tr><td colSpan={4} className="px-4 py-8 text-center text-slate-500">No platform administrators loaded. Refresh after signing in again.</td></tr>}
+                      </tbody>
+                    </table>
+                  </div>
+                </section>
+
+                <section className="rounded-2xl border border-slate-200/80 bg-white p-5 shadow-sm sm:p-6">
+                  <div className="mb-4">
+                    <h2 className="text-base font-bold tracking-tight text-slate-950">Account links</h2>
+                    <p className="mt-0.5 text-sm text-slate-500">Copy and share the right portal link for each audience.</p>
+                  </div>
+                  <div className="grid gap-3">
+                    <article className="rounded-xl border border-slate-200 bg-slate-50/60 p-4">
+                      <div className="flex flex-wrap items-start justify-between gap-2">
+                        <div className="flex items-start gap-2.5">
+                          <span className="flex h-8 w-8 shrink-0 items-center justify-center rounded-lg bg-white text-teal-700 ring-1 ring-slate-200"><ShieldCheck size={15} /></span>
+                          <div><h3 className="text-sm font-semibold text-slate-900">Platform administrator</h3><p className="mt-0.5 text-xs text-slate-500">Sign in here to manage pharmacies and owners.</p></div>
+                        </div>
+                        <button type="button" className={secondaryButtonClass} onClick={() => void copyValue(platformDashboardUrl, 'link-admin', 'Admin link copied to clipboard.')}>{copiedKey === 'link-admin' ? <Check size={14} className="text-teal-600" /> : <Copy size={14} />}{copiedKey === 'link-admin' ? 'Copied' : 'Copy link'}</button>
+                      </div>
+                      <a className="mt-3 block break-all text-xs font-medium text-teal-800 underline underline-offset-2" href={platformDashboardUrl}>{platformDashboardUrl}</a>
+                    </article>
+                    <article className="rounded-xl border border-slate-200 bg-slate-50/60 p-4">
+                      <div className="flex flex-wrap items-start justify-between gap-2">
+                        <div className="flex items-start gap-2.5">
+                          <span className="flex h-8 w-8 shrink-0 items-center justify-center rounded-lg bg-white text-teal-700 ring-1 ring-slate-200"><Building2 size={15} /></span>
+                          <div><h3 className="text-sm font-semibold text-slate-900">Pharmacy owner portal</h3><p className="mt-0.5 text-xs text-slate-500">Owners activate their invitation and sign in here.</p></div>
+                        </div>
+                        <button type="button" className={secondaryButtonClass} onClick={() => void copyValue(ownerActivationUrl, 'link-owner', 'Owner activation link copied to clipboard.')}>{copiedKey === 'link-owner' ? <Check size={14} className="text-teal-600" /> : <Copy size={14} />}{copiedKey === 'link-owner' ? 'Copied' : 'Copy link'}</button>
+                      </div>
+                      <a className="mt-3 block break-all text-xs font-medium text-teal-800 underline underline-offset-2" href={ownerActivationUrl} target="_blank" rel="noreferrer">{ownerActivationUrl}</a>
+                    </article>
+                  </div>
+                  <p className="mt-3 rounded-xl bg-slate-50 p-3 text-xs leading-5 text-slate-600"><strong>Workflow:</strong> Register the pharmacy, review its package coverage, then use <strong>Email owner invite</strong> or <strong>Reinvite owner</strong>. The owner receives their pharmacy ID and a one-time activation link by email.</p>
+                </section>
+              </div>
             </div>
-            <SectionBody open={usageOpen}>
-            <div className="mt-3 space-y-3 text-sm">
-              <p className="rounded-xl border border-amber-200 bg-amber-50 p-3 text-amber-900">Tenant business usage is not tracked yet. Usage counts will be meaningful only after pharmacy workflows are migrated to tenant-scoped PostgreSQL.</p>
-              <p className="text-slate-600">Control-plane database: <strong className={overview ? 'text-emerald-700' : 'text-slate-500'}>{overview ? 'Connected' : 'Checking…'}</strong></p>
-              <p className="text-xs leading-5 text-slate-500">Plan and subscription values are descriptive metadata; no payment processor is connected and package limits are not enforced.</p>
+          )}
+
+          {view === 'activity' && (
+            <div>
+              <div className="mb-6">
+                <p className="text-xs font-semibold uppercase tracking-[0.16em] text-teal-700">Monitoring</p>
+                <h1 className="mt-1.5 text-2xl font-bold tracking-tight text-slate-950 sm:text-3xl">Activity &amp; health</h1>
+                <p className="mt-2 max-w-2xl text-sm leading-6 text-slate-500">Review recent control-plane changes and the status of the supporting services.</p>
+              </div>
+
+              <div className="grid gap-6 xl:grid-cols-[minmax(0,1.15fr)_minmax(0,0.85fr)]">
+                <section className="rounded-2xl border border-slate-200/80 bg-white p-5 shadow-sm sm:p-6">
+                  <div className="mb-3 flex items-start justify-between gap-3">
+                    <div>
+                      <h2 className="flex items-center gap-2 text-base font-bold tracking-tight text-slate-950"><Activity size={17} className="text-teal-700" />Recent control activity</h2>
+                      <p className="mt-0.5 text-xs text-slate-500">Changes made by platform administrators.</p>
+                    </div>
+                    <span className="rounded-full bg-slate-100 px-2.5 py-1 text-[11px] font-semibold text-slate-600">{recentActivity.length} event{recentActivity.length === 1 ? '' : 's'}</span>
+                  </div>
+                  {recentActivity.length ? (
+                    <ul className="divide-y divide-slate-100">
+                      {recentActivity.map((item) => (
+                        <li key={item.id} className="flex flex-wrap items-center justify-between gap-x-4 gap-y-1 py-3 text-sm">
+                          <span className="font-medium text-slate-700">{label(item.action)}</span>
+                          <time className="shrink-0 text-xs text-slate-500">{new Date(item.created_at).toLocaleString()}</time>
+                        </li>
+                      ))}
+                    </ul>
+                  ) : <p className="rounded-xl border border-dashed border-slate-200 p-6 text-center text-sm text-slate-500">No platform activity recorded yet.</p>}
+                </section>
+
+                <section className="rounded-2xl border border-slate-200/80 bg-white p-5 shadow-sm sm:p-6">
+                  <div className="mb-4">
+                    <h2 className="text-base font-bold tracking-tight text-slate-950">Usage and service health</h2>
+                    <p className="mt-0.5 text-xs text-slate-500">Connection and feature readiness at a glance.</p>
+                  </div>
+                  <dl className="divide-y divide-slate-100 text-sm">
+                    <div className="flex items-center justify-between gap-3 py-3">
+                      <dt className="flex items-center gap-2 text-slate-600"><Database size={15} className="text-slate-400" />Control-plane database</dt>
+                      <dd className={`font-semibold ${overview ? 'text-emerald-700' : 'text-slate-500'}`}>{overview ? 'Connected' : 'Checking…'}</dd>
+                    </div>
+                    <div className="flex items-center justify-between gap-3 py-3">
+                      <dt className="flex items-center gap-2 text-slate-600"><Mail size={15} className="text-slate-400" />Email notifications</dt>
+                      <dd className={`font-semibold ${overview?.emailNotifications === false ? 'text-amber-700' : overview ? 'text-emerald-700' : 'text-slate-500'}`}>{overview ? (overview.emailNotifications === false ? 'Not configured' : 'Configured') : 'Checking…'}</dd>
+                    </div>
+                    <div className="flex items-center justify-between gap-3 py-3">
+                      <dt className="flex items-center gap-2 text-slate-600"><Activity size={15} className="text-slate-400" />Tenant usage tracking</dt>
+                      <dd className={`font-semibold ${overview?.usage.tracked ? 'text-emerald-700' : 'text-slate-500'}`}>{overview?.usage.tracked ? 'Tracked' : 'Not tracked yet'}</dd>
+                    </div>
+                  </dl>
+                  <div className="mt-4 space-y-3 text-sm">
+                    {overview?.usage.tracked
+                      ? <p className="rounded-xl border border-emerald-200 bg-emerald-50 p-3 text-xs leading-5 text-emerald-900">Tenant business usage is being tracked for this deployment.</p>
+                      : <p className="rounded-xl border border-amber-200 bg-amber-50 p-3 text-xs leading-5 text-amber-900">Tenant business usage is not tracked yet. Usage counts will be meaningful only after pharmacy workflows are migrated to tenant-scoped PostgreSQL.</p>}
+                    <p className="text-xs leading-5 text-slate-500">Plan and subscription values are descriptive metadata; no payment processor is connected and package limits are not enforced.</p>
+                  </div>
+                </section>
+              </div>
             </div>
-            </SectionBody>
-          </section>
-        </div>
+          )}
+        </main>
       </div>
 
       {createOpen && (
@@ -1428,7 +1880,7 @@ export function PlatformDashboard() {
             <p className="mb-4 mt-1 text-sm text-slate-500">Add the pharmacy to the control plane, then configure its package and invite the owner.</p>
             {createError && <div role="alert" className="mb-4 flex items-start gap-2 rounded-xl border border-red-200 bg-red-50 p-3 text-sm text-red-800"><CircleAlert size={16} className="mt-0.5 shrink-0" />{createError}</div>}
             <label className="mb-4 block text-sm font-medium text-slate-700">Pharmacy name<input name="name" className={`${fieldClass} mt-1`} value={tenantName} onChange={(event) => updateTenantName(event.currentTarget.value)} required minLength={2} maxLength={120} /></label>
-            <label className="mb-5 block text-sm font-medium text-slate-700">Pharmacy short ID<input name="slug" className={`${fieldClass} mt-1`} value={tenantSlug} onChange={(event) => updateTenantSlug(event.currentTarget.value)} required maxLength={50} pattern="[a-z0-9](?:[a-z0-9-]{0,48}[a-z0-9])" autoCapitalize="none" /><span className="mt-1 block text-xs leading-5 text-slate-500">Suggested from the pharmacy name. Use lowercase letters, numbers and hyphens; keep it unique. You can edit it.</span></label>
+            <label className="mb-5 block text-sm font-medium text-slate-700">Pharmacy short ID<input name="slug" className={`${fieldClass} mt-1`} value={tenantSlug} onChange={(event) => updateTenantSlug(event.currentTarget.value)} required maxLength={50} pattern={"[a-z0-9](?:[a-z0-9\\-]{0,48}[a-z0-9])"} autoCapitalize="none" /><span className="mt-1 block text-xs leading-5 text-slate-500">Suggested from the pharmacy name. Use lowercase letters, numbers and hyphens; keep it unique. You can edit it.</span></label>
             <div className="flex justify-end gap-2"><button type="button" className="rounded-lg border border-slate-300 bg-white px-4 py-2 text-sm font-medium text-slate-700 hover:bg-slate-50" onClick={closeTenantForm}>Cancel</button><button className={buttonClass}>Register</button></div>
           </form>
         </ModalShell>
@@ -1498,6 +1950,6 @@ export function PlatformDashboard() {
           </form>
         </ModalShell>
       )}
-    </main>
+    </div>
   );
 }
