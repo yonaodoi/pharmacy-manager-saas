@@ -4495,7 +4495,7 @@ function hydrateTenantRecords(rowList) {
 function ensureTenantOwnerIdentity(identity) {
   const id = identity.membershipId;
   const email = identity.ownerEmail || '';
-  const username = String(identity.ownerUsername || '').trim().toLowerCase() || email.split('@')[0] || 'owner';
+  const username = String(identity.ownerUsername || '').trim() || email.split('@')[0] || 'owner';
   const displayName = identity.ownerName || 'Pharmacy Owner';
   let user = byId('local_users', id);
   if (!user) {

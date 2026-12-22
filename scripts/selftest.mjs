@@ -1083,6 +1083,7 @@ async function main() {
     && appSource.includes("window.location.pathname === '/tenant' || window.location.pathname.startsWith('/tenant/')")
     && centralServerSource.includes('ensureTenantOwnerPasswordResetSchema(platformPool)')
     && centralServerSource.includes('createTenantAuth({ pool: platformPool, ownerInviteMailer })'));
+  check('tenant owner username keeps typed capitalization in the form and profile sync while matching case-insensitively', tenantLoginSource.includes('pattern="[A-Za-z0-9][A-Za-z0-9._-]{2,29}"') && centralServerSource.includes("const username = String(identity.ownerUsername || '').trim() || email.split('@')[0] || 'owner'"));
   const authSource = fs.readFileSync(path.join(ROOT, 'src', 'lib', 'auth.tsx'), 'utf8');
   const soundSource = fs.readFileSync(path.join(ROOT, 'src', 'lib', 'sound.ts'), 'utf8');
   const displayPreferencesSource = fs.readFileSync(path.join(ROOT, 'src', 'lib', 'displayPreferences.ts'), 'utf8');

@@ -85,10 +85,11 @@ export function createTenantAuth({ pool, ownerInviteMailer = null }) {
 
   async function redeem(body) {
     const inviteToken = String(body.inviteToken || '').trim();
-    const username = String(body.username || '').trim().toLowerCase();
+    // Store the username exactly as typed. Uniqueness and sign-in stay case-insensitive.
+    const username = String(body.username || '').trim();
     const password = String(body.password || '');
     if (!/^[A-Za-z0-9_-]{40,64}$/.test(inviteToken)) return apiError(400, 'This invitation is invalid or has expired.');
-    if (!/^[a-z0-9][a-z0-9._-]{2,29}$/.test(username)) return apiError(400, 'Choose a username of 3 to 30 letters, numbers, dots, underscores, or hyphens.');
+    if (!/^[A-Za-z0-9][A-Za-z0-9._-]{2,29}$/.test(username)) return apiError(400, 'Choose a username of 3 to 30 letters, numbers, dots, underscores, or hyphens.');
     if (password.length < 12 || password.length > 1024) return apiError(400, 'Choose a password of 12 to 1024 characters.');
 
     const inviteHash = hashToken(inviteToken);
@@ -167,6 +168,7 @@ export function createTenantAuth({ pool, ownerInviteMailer = null }) {
 
   async function signIn(body) {
     const pharmacyId = String(body.pharmacyId || '').trim().toUpperCase();
+    // Usernames match case-insensitively; the stored username keeps the owner's capitalization.
     const username = String(body.username || '').trim().toLowerCase();
     const password = String(body.password || '');
     if (!/^PH-[0-9A-F]{16}$/.test(pharmacyId) || !/^[a-z0-9][a-z0-9._-]{2,29}$/.test(username) || password.length < 12 || password.length > 1024) {

@@ -5,6 +5,7 @@ import { createTenantAuth } from '../backend/tenant-auth.mjs';
 import { ensureTenantOwnerPasswordResetSchema } from '../backend/tenant-owner-password-reset-migration.mjs';
 
 const hash = (value) => crypto.createHash('sha256').update(value).digest('hex');
+const usernameKey = (value) => String(value || '').trim().toLowerCase();
 const flushImmediate = () => new Promise((resolve) => setImmediate(resolve));
 const inviteToken = 'invite-token-'.padEnd(43, 'x');
 const owner = {
@@ -92,7 +93,7 @@ const pool = {
           return { rows: eligible ? [{ ...owner }] : [], rowCount: eligible ? 1 : 0 };
         }
         if (sql.includes('JOIN tenant_owner_credentials c') && sql.includes('FOR UPDATE OF m, t')) {
-          const matching = params[0] === owner.pharmacy_id && params[1] === owner.username
+          const matching = params[0] === owner.pharmacy_id && params[1] === usernameKey(owner.username)
             && membershipStatus === 'active' && tenantStatus === 'active' && credentials;
           return {
             rows: matching ? [{
@@ -150,7 +151,7 @@ const pool = {
           return { rows: [{ attempts: attempts.length }], rowCount: 1 };
         }
         if (sql.includes('FROM tenant_memberships m') && sql.includes('LEFT JOIN tenant_owner_credentials')) {
-          const matching = params[0] === owner.pharmacy_id && params[1] === owner.username
+          const matching = params[0] === owner.pharmacy_id && params[1] === usernameKey(owner.username)
             && membershipStatus === 'active' && tenantStatus === 'active' && credentials;
           return { rows: matching ? [{ ...owner, password_salt: credentials.salt, password_hash: credentials.passwordHash }] : [], rowCount: matching ? 1 : 0 };
         }
@@ -267,7 +268,7 @@ const redeemed = await auth.handle({
 });
 assert.equal(redeemed.status, 201, 'an active tenant owner can redeem a valid invitation');
 assert.equal(redeemed.body.owner.email, owner.email);
-assert.equal(redeemed.body.owner.username, 'ownerone', 'the owner chooses a normalized username during activation');
+assert.equal(redeemed.body.owner.username, 'OwnerOne', 'the owner chooses a username and its capitalization is preserved during activation');
 assert.equal(membershipStatus, 'active');
 assert.equal([...sessions.values()][0].membershipId, owner.membership_id);
 assert.ok(calls.some(({ sql }) => sql === 'COMMIT'));
@@ -295,11 +296,11 @@ const signedIn = await auth.handle({
   method: 'POST',
   route: '/api/tenant-auth/signin',
   headers: {},
-  body: { pharmacyId: owner.pharmacy_id, username: owner.username, password: 'a-secure-owner-password' },
+  body: { pharmacyId: owner.pharmacy_id, username: owner.username.toLowerCase(), password: 'a-secure-owner-password' },
 });
-assert.equal(signedIn.status, 200, 'the owner can sign in to the named tenant workspace');
+assert.equal(signedIn.status, 200, 'the owner can sign in case-insensitively to the named tenant workspace');
 assert.equal(signedIn.body.tenant.pharmacyId, owner.pharmacy_id);
-assert.equal(signedIn.body.owner.username, owner.username);
+assert.equal(signedIn.body.owner.username, 'OwnerOne', 'sign-in returns the username with the capitalization the owner typed');
 
 const wrongPassword = await auth.handle({
   method: 'POST',
@@ -432,8 +433,8 @@ assert.ok(ownerLockIndex > advisoryLockIndices[1], 'advisory locks are taken bef
 assert.deepEqual(
   confirmationCalls.slice(advisoryLockIndices[0], advisoryLockIndices[0] + 2).map(({ params }) => params[0]),
   [
-    hash(`${owner.pharmacy_id}\0${owner.username}`),
-    hash(`tenant-password-reset:${owner.pharmacy_id}\0${owner.username}`),
+    hash(`${owner.pharmacy_id}\0${usernameKey(owner.username)}`),
+    hash(`tenant-password-reset:${owner.pharmacy_id}\0${usernameKey(owner.username)}`),
   ],
   'reset confirmation takes advisory locks in the fixed sign-in then reset order',
 );
