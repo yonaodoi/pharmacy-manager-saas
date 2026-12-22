@@ -4,7 +4,7 @@ import {
   LogOut, Link2, Mail, Phone, Plus, PlayCircle, RefreshCw, Rocket, ShieldCheck, Sparkles, UserRound, Users, XCircle,
 } from 'lucide-react';
 import { SearchInput } from '@/components/ui';
-import { URS_PRIORITIES, ursNeededByDate } from '@/lib/urs';
+import { URS_PRIORITIES } from '@/lib/urs';
 
 type Tenant = {
   id: string;
@@ -353,10 +353,7 @@ export function PlatformDashboard() {
   const [hookNotice, setHookNotice] = useState<{ kind: 'success' | 'error'; message: string } | null>(null);
   const [clientOrders, setClientOrders] = useState<ClientOrder[]>([]);
   const [orderNotice, setOrderNotice] = useState<{ kind: 'success' | 'error'; message: string } | null>(null);
-  const [savingOrder, setSavingOrder] = useState(false);
   const [updatingOrderId, setUpdatingOrderId] = useState<string | null>(null);
-  const [orderPriority, setOrderPriority] = useState('normal');
-  const [orderNeededBy, setOrderNeededBy] = useState(() => ursNeededByDate('normal'));
   const [ursLink, setUrsLink] = useState<{ url: string; expiresAt: string; emailedTo?: string | null; fixedPriority?: string | null; fixedNeededBy?: string | null } | null>(null);
   const [creatingUrsLink, setCreatingUrsLink] = useState(false);
   const [sendingUrsLink, setSendingUrsLink] = useState(false);
@@ -751,37 +748,6 @@ export function PlatformDashboard() {
     }
   };
 
-  const recordClientOrder = async (event: FormEvent<HTMLFormElement>) => {
-    event.preventDefault();
-    if (savingOrder) return;
-    const form = event.currentTarget;
-    const data = new FormData(form);
-    setSavingOrder(true); setOrderNotice(null);
-    try {
-      const result = await request<{ order: ClientOrder }>('/api/platform/client-orders', token, {
-        clientName: data.get('clientName'),
-        organization: data.get('organization'),
-        email: data.get('email'),
-        phone: data.get('phone'),
-        service: data.get('service'),
-        quantity: Number(data.get('quantity') || 1),
-        priority: data.get('priority'),
-        neededBy: data.get('neededBy') || '',
-        notes: data.get('notes'),
-      });
-      setClientOrders((orders) => [result.order, ...orders]);
-      setOrderFilter('all');
-      form.reset();
-      setOrderPriority('normal');
-      setOrderNeededBy(ursNeededByDate('normal'));
-      setOrderNotice({ kind: 'success', message: `Order from ${result.order.clientName} recorded.` });
-    } catch (cause) {
-      setOrderNotice({ kind: 'error', message: cause instanceof Error ? cause.message : String(cause) });
-    } finally {
-      setSavingOrder(false);
-    }
-  };
-
   const updateClientOrder = async (order: ClientOrder, status: ClientOrderStatus) => {
     if (updatingOrderId) return;
     setUpdatingOrderId(order.id); setOrderNotice(null);
@@ -1050,13 +1016,13 @@ export function PlatformDashboard() {
           </nav>
         </header>
 
-        <main className="mx-auto w-full max-w-[1440px] px-4 py-6 sm:px-6 lg:px-8 lg:py-8">
-          {error && <div role="alert" className="mb-5 flex items-start justify-between gap-3 rounded-xl border border-red-200 bg-red-50 p-3.5 text-sm text-red-800"><span className="flex items-start gap-2"><CircleAlert size={17} className="mt-0.5 shrink-0" />{error}</span><button type="button" onClick={() => setError('')} className="shrink-0 text-xs font-medium underline underline-offset-2">Dismiss</button></div>}
-          {notice && <div role="status" className="mb-5 flex items-start justify-between gap-3 rounded-xl border border-teal-200 bg-teal-50 p-3.5 text-sm text-teal-900"><span className="flex items-start gap-2"><CheckCircle2 size={17} className="mt-0.5 shrink-0 text-teal-700" />{notice}</span><button type="button" onClick={() => setNotice('')} className="shrink-0 text-xs font-medium underline underline-offset-2">Dismiss</button></div>}
+        <main className="mx-auto w-full max-w-[1440px] px-4 py-4 sm:px-6 lg:px-8 lg:py-6">
+          {error && <div role="alert" className="mb-4 flex items-start justify-between gap-3 rounded-xl border border-red-200 bg-red-50 p-3.5 text-sm text-red-800"><span className="flex items-start gap-2"><CircleAlert size={17} className="mt-0.5 shrink-0" />{error}</span><button type="button" onClick={() => setError('')} className="shrink-0 text-xs font-medium underline underline-offset-2">Dismiss</button></div>}
+          {notice && <div role="status" className="mb-4 flex items-start justify-between gap-3 rounded-xl border border-teal-200 bg-teal-50 p-3.5 text-sm text-teal-900"><span className="flex items-start gap-2"><CheckCircle2 size={17} className="mt-0.5 shrink-0 text-teal-700" />{notice}</span><button type="button" onClick={() => setNotice('')} className="shrink-0 text-xs font-medium underline underline-offset-2">Dismiss</button></div>}
 
           {view === 'overview' && (
             <div>
-              <div className="mb-6 flex flex-wrap items-end justify-between gap-4">
+              <div className="mb-4 flex flex-wrap items-end justify-between gap-3">
                 <div>
                   <p className="text-xs font-semibold uppercase tracking-[0.16em] text-teal-700">Platform overview</p>
                   <h1 className="mt-1.5 text-2xl font-bold tracking-tight text-slate-950 sm:text-3xl">Overview</h1>
@@ -1068,14 +1034,14 @@ export function PlatformDashboard() {
                 </div>
               </div>
 
-              <div className="mb-6 flex items-start gap-3 rounded-2xl border border-teal-200/80 bg-teal-50/60 p-4 text-xs leading-5 text-teal-950 sm:text-sm">
+              <div className="mb-4 flex items-start gap-2.5 rounded-2xl border border-teal-200/80 bg-teal-50/60 p-3.5 text-xs leading-5 text-teal-950 sm:text-sm">
                 <ShieldCheck size={18} className="mt-0.5 shrink-0 text-teal-700" />
                 <p><strong>Control plane.</strong> This dashboard manages tenant metadata, package labels, invitations and subscription tokens. Owners can already open their business workspace at <code className="rounded bg-teal-100/80 px-1 py-0.5 font-mono text-[12px]">/tenant</code> to view their inventory and manage categories; stock-moving workflows and billing enforcement are not enabled here yet.</p>
               </div>
 
-              <section className="mb-6 grid gap-4 sm:grid-cols-2 xl:grid-cols-4" aria-label="Platform summary">
+              <section className="mb-4 grid gap-3 sm:grid-cols-2 xl:grid-cols-4" aria-label="Platform summary">
                 {summaryCards.map(({ title, value, hint, Icon, tone, onClick }) => (
-                  <button key={title} type="button" onClick={onClick} className="group rounded-2xl border border-slate-200/80 bg-white p-5 text-left shadow-sm transition hover:border-teal-300 hover:shadow-md">
+                  <button key={title} type="button" onClick={onClick} className="group rounded-2xl border border-slate-200/80 bg-white p-4 text-left shadow-sm transition hover:border-teal-300 hover:shadow-md">
                     <div className="flex items-start justify-between gap-3">
                       <div className="min-w-0">
                         <div className="text-xs font-semibold uppercase tracking-wide text-slate-500">{title}</div>
@@ -1090,9 +1056,9 @@ export function PlatformDashboard() {
                   </button>
                 ))}
               </section>
-              <div className="grid gap-6 xl:grid-cols-[minmax(0,1.15fr)_minmax(0,0.85fr)]">
-                <div className="space-y-6">
-                  <section className="rounded-2xl border border-slate-200/80 bg-white p-5 shadow-sm sm:p-6">
+              <div className="grid gap-4 xl:grid-cols-[minmax(0,1.15fr)_minmax(0,0.85fr)]">
+                <div className="space-y-4">
+                  <section className="rounded-2xl border border-slate-200/80 bg-white p-4 shadow-sm sm:p-5">
                     <div className="mb-4 flex items-start justify-between gap-3">
                       <div>
                         <h2 className="text-base font-bold tracking-tight text-slate-950">Needs attention</h2>
@@ -1117,7 +1083,7 @@ export function PlatformDashboard() {
                     </div>
                   </section>
 
-                  <section className="rounded-2xl border border-slate-200/80 bg-white p-5 shadow-sm sm:p-6">
+                  <section className="rounded-2xl border border-slate-200/80 bg-white p-4 shadow-sm sm:p-5">
                     <div className="mb-3 flex items-start justify-between gap-3">
                       <div>
                         <h2 className="flex items-center gap-2 text-base font-bold tracking-tight text-slate-950"><Activity size={17} className="text-teal-700" />Recent control activity</h2>
@@ -1138,8 +1104,8 @@ export function PlatformDashboard() {
                   </section>
                 </div>
 
-                <div className="space-y-6">
-                  <section className="rounded-2xl border border-slate-200/80 bg-white p-5 shadow-sm sm:p-6">
+                <div className="space-y-4">
+                  <section className="rounded-2xl border border-slate-200/80 bg-white p-4 shadow-sm sm:p-5">
                     <div className="mb-4 flex items-start justify-between gap-3">
                       <div>
                         <h2 className="text-base font-bold tracking-tight text-slate-950">Platform status</h2>
@@ -1175,7 +1141,7 @@ export function PlatformDashboard() {
                     </div>
                   </section>
 
-                  <section className="rounded-2xl border border-slate-200/80 bg-white p-5 shadow-sm sm:p-6">
+                  <section className="rounded-2xl border border-slate-200/80 bg-white p-4 shadow-sm sm:p-5">
                     <div className="mb-4 flex items-start justify-between gap-3">
                       <div>
                         <h2 className="text-base font-bold tracking-tight text-slate-950">Package mix</h2>
@@ -1204,7 +1170,7 @@ export function PlatformDashboard() {
           )}
           {view === 'pharmacies' && (
             <div>
-              <div className="mb-6 flex flex-wrap items-end justify-between gap-4">
+              <div className="mb-4 flex flex-wrap items-end justify-between gap-3">
                 <div>
                   <p className="text-xs font-semibold uppercase tracking-[0.16em] text-teal-700">Tenant management</p>
                   <h1 className="mt-1.5 text-2xl font-bold tracking-tight text-slate-950 sm:text-3xl">Pharmacies</h1>
@@ -1227,8 +1193,8 @@ export function PlatformDashboard() {
                 </div>
               </section>
 
-              <details className="group mb-6 rounded-2xl border border-slate-200/80 bg-white shadow-sm">
-                <summary className="flex cursor-pointer list-none flex-wrap items-center justify-between gap-3 px-5 py-4 [&::-webkit-details-marker]:hidden sm:px-6">
+              <details className="group mb-4 rounded-2xl border border-slate-200/80 bg-white shadow-sm">
+                <summary className="flex cursor-pointer list-none flex-wrap items-center justify-between gap-3 px-4 py-3 [&::-webkit-details-marker]:hidden sm:px-5">
                   <div className="flex items-start gap-3">
                     <span className="flex h-9 w-9 shrink-0 items-center justify-center rounded-lg bg-teal-50 text-teal-700"><Layers size={17} /></span>
                     <div>
@@ -1241,7 +1207,7 @@ export function PlatformDashboard() {
                     <span className="inline-flex items-center gap-1 text-xs font-semibold text-teal-700">View guide<ChevronDown size={15} className="transition-transform group-open:rotate-180" /></span>
                   </div>
                 </summary>
-                <div className="border-t border-slate-100 p-5 sm:p-6">
+                <div className="border-t border-slate-100 p-4 sm:p-5">
                   <p className="mb-4 text-xs text-slate-500 md:hidden">Coverage guide only — billing and limits are not enforced yet</p>
                   <div className="grid gap-3 md:grid-cols-2 xl:grid-cols-5">
                     {PLAN_OPTIONS.map((plan) => {
@@ -1287,7 +1253,7 @@ export function PlatformDashboard() {
               ) : (
                 <>
                   <p className="mb-3 text-xs text-slate-500">Showing {visibleTenants.length} of {tenants.length} {tenants.length === 1 ? 'pharmacy' : 'pharmacies'}{pharmacySearch || pharmacyFilter !== 'all' ? ' matching your filters' : ''}.</p>
-                  <div className="space-y-5">
+                  <div className="space-y-4">
                     {visibleTenants.map((tenant) => {
                       const plan = planFor(tenant.plan_code);
                       const statusClass = tenant.status === 'active'
@@ -1304,7 +1270,7 @@ export function PlatformDashboard() {
                       const ownerNeedsInvite = tenant.owner_status !== 'active';
                       return (
                         <article key={tenant.id} className="overflow-hidden rounded-2xl border border-slate-200/80 bg-white shadow-sm transition hover:border-slate-300 hover:shadow-md">
-                          <div className="flex flex-wrap items-start justify-between gap-4 p-5 sm:p-6">
+                          <div className="flex flex-wrap items-start justify-between gap-3 p-4 sm:p-5">
                             <div className="flex min-w-0 items-start gap-3.5">
                               <span className={`flex h-11 w-11 shrink-0 items-center justify-center rounded-xl ${tenant.status === 'active' ? 'bg-teal-50 text-teal-700' : tenant.status === 'suspended' ? 'bg-red-50 text-red-700' : 'bg-amber-50 text-amber-700'}`}><Building2 size={20} /></span>
                               <div className="min-w-0">
@@ -1339,7 +1305,7 @@ export function PlatformDashboard() {
                               </button>
                             </div>
                           </div>
-                          <div className="grid gap-4 border-t border-slate-100 bg-slate-50/50 p-5 sm:p-6 lg:grid-cols-2">
+                          <div className="grid gap-3 border-t border-slate-100 bg-slate-50/50 p-4 sm:p-5 lg:grid-cols-2">
                             <div className="rounded-xl border border-slate-200 bg-white p-4">
                               <div className="flex items-center justify-between gap-2">
                                 <h4 className="flex items-center gap-2 text-xs font-bold uppercase tracking-wide text-slate-500"><UserRound size={14} />Owner account</h4>
@@ -1379,7 +1345,7 @@ export function PlatformDashboard() {
                           </div>
 
                           {(inviteNotice?.tenantId === tenant.id || planNotice?.tenantId === tenant.id) && (
-                            <div className="space-y-3 border-t border-slate-100 px-5 py-4 sm:px-6">
+                            <div className="space-y-3 border-t border-slate-100 px-4 py-3 sm:px-5">
                               {inviteNotice?.tenantId === tenant.id && (
                                 <div role="status" className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-teal-200 bg-teal-50 p-3.5 text-sm text-teal-950">
                                   <span className="flex items-start gap-2">
@@ -1395,7 +1361,7 @@ export function PlatformDashboard() {
                             </div>
                           )}
 
-                          <div className="border-t border-slate-100 p-5 sm:p-6">
+                          <div className="border-t border-slate-100 p-4 sm:p-5">
                             <details className="group rounded-xl border border-slate-200 bg-white shadow-sm">
                               <summary className="flex cursor-pointer list-none flex-wrap items-center justify-between gap-3 px-4 py-3 [&::-webkit-details-marker]:hidden">
                                 <div>
@@ -1444,11 +1410,11 @@ export function PlatformDashboard() {
           )}
           {view === 'orders' && (
             <div>
-              <div className="mb-6 flex flex-wrap items-end justify-between gap-4">
+              <div className="mb-4 flex flex-wrap items-end justify-between gap-3">
                 <div>
                   <p className="text-xs font-semibold uppercase tracking-[0.16em] text-teal-700">Nayotec Solutions · URS intake</p>
                   <h1 className="mt-1.5 text-2xl font-bold tracking-tight text-slate-950 sm:text-3xl">Client orders</h1>
-                  <p className="mt-2 max-w-2xl text-sm leading-6 text-slate-500">Record what a client needs from Nayotec Solutions, then follow each order from new to completed.</p>
+                  <p className="mt-2 max-w-2xl text-sm leading-6 text-slate-500">Orders arrive by email from the client intake form. Follow each order here from new to completed.</p>
                 </div>
                 <div className="flex flex-wrap items-center gap-2">
                   <span className="rounded-full bg-white px-2.5 py-1 text-[11px] font-semibold text-slate-600 ring-1 ring-inset ring-slate-200">{clientOrders.length} order{clientOrders.length === 1 ? '' : 's'} · {openOrders} open</span>
@@ -1458,7 +1424,7 @@ export function PlatformDashboard() {
                 </div>
               </div>
 
-              <section className="mb-6 rounded-2xl border border-slate-200/80 bg-white p-5 shadow-sm sm:p-6">
+              <section className="mb-4 rounded-2xl border border-slate-200/80 bg-white p-4 shadow-sm sm:p-5">
                 <div className="flex items-start gap-3">
                   <span className="flex h-9 w-9 shrink-0 items-center justify-center rounded-lg bg-teal-50 text-teal-700"><Mail size={17} /></span>
                   <div>
@@ -1505,36 +1471,17 @@ export function PlatformDashboard() {
               </section>
 
               {orderNotice && (
-                <div role={orderNotice.kind === 'error' ? 'alert' : 'status'} className={`mb-5 flex items-start gap-2 rounded-xl border p-3.5 text-sm ${orderNotice.kind === 'error' ? 'border-red-200 bg-red-50 text-red-800' : 'border-teal-200 bg-teal-50 text-teal-900'}`}>
+                <div role={orderNotice.kind === 'error' ? 'alert' : 'status'} className={`mb-4 flex items-start gap-2 rounded-xl border p-3.5 text-sm ${orderNotice.kind === 'error' ? 'border-red-200 bg-red-50 text-red-800' : 'border-teal-200 bg-teal-50 text-teal-900'}`}>
                   {orderNotice.kind === 'error' ? <CircleAlert size={16} className="mt-0.5 shrink-0" /> : <CheckCircle2 size={16} className="mt-0.5 shrink-0" />}
                   <span>{orderNotice.message}</span>
                 </div>
               )}
 
-              <div className="grid gap-6 xl:grid-cols-[minmax(0,0.9fr)_minmax(0,1.1fr)]">
-                <form onSubmit={recordClientOrder} className="rounded-2xl border border-slate-200/80 bg-white p-5 shadow-sm sm:p-6">
-                  <div className="mb-4">
-                    <h2 className="flex items-center gap-2 text-base font-bold tracking-tight text-slate-950"><Plus size={17} className="text-teal-700" />New client order</h2>
-                    <p className="mt-0.5 text-xs text-slate-500">Capture the request now; you can refine priority and status later.</p>
-                  </div>
-                  <div className="grid gap-3 sm:grid-cols-2">
-                    <div><label className="mb-1 block text-xs font-semibold text-slate-600" htmlFor="order-client">Client contact *</label><input id="order-client" name="clientName" required minLength={2} maxLength={120} className={fieldClass} placeholder="e.g. Dr. Sarah Namuli" /></div>
-                    <div><label className="mb-1 block text-xs font-semibold text-slate-600" htmlFor="order-org">Organization</label><input id="order-org" name="organization" maxLength={160} className={fieldClass} placeholder="Clinic or company" /></div>
-                    <div><label className="mb-1 block text-xs font-semibold text-slate-600" htmlFor="order-email">Email</label><input id="order-email" name="email" type="email" maxLength={254} className={fieldClass} placeholder="client@example.com" /></div>
-                    <div><label className="mb-1 block text-xs font-semibold text-slate-600" htmlFor="order-phone">Phone</label><input id="order-phone" name="phone" type="tel" maxLength={30} className={fieldClass} placeholder="+256 ..." /></div>
-                    <div className="sm:col-span-2"><label className="mb-1 block text-xs font-semibold text-slate-600" htmlFor="order-service">Product or service requested *</label><input id="order-service" name="service" required minLength={2} maxLength={200} className={fieldClass} placeholder="e.g. Pharmacy Manager installation and setup" /></div>
-                    <div><label className="mb-1 block text-xs font-semibold text-slate-600" htmlFor="order-quantity">Quantity</label><input id="order-quantity" name="quantity" type="number" min={1} max={100000} defaultValue={1} className={fieldClass} /></div>
-                    <div><label className="mb-1 block text-xs font-semibold text-slate-600" htmlFor="order-priority">Priority</label><select id="order-priority" name="priority" value={orderPriority} onChange={(event) => { setOrderPriority(event.target.value); setOrderNeededBy(ursNeededByDate(event.target.value)); }} className={fieldClass}>{URS_PRIORITIES.map((priority) => <option key={priority.value} value={priority.value}>{priority.label} — {priority.timeline.toLowerCase()}</option>)}</select></div>
-                    <div className="sm:col-span-2"><label className="mb-1 block text-xs font-semibold text-slate-600" htmlFor="order-needed">Needed by *</label><input id="order-needed" name="neededBy" type="date" required value={orderNeededBy} onChange={(event) => setOrderNeededBy(event.target.value)} className={fieldClass} /><p className="mt-1 text-[11px] text-slate-500">Suggested from the priority; you can change it.</p></div>
-                    <div className="sm:col-span-2"><label className="mb-1 block text-xs font-semibold text-slate-600" htmlFor="order-notes">Requirements / notes</label><textarea id="order-notes" name="notes" rows={3} maxLength={2000} className={fieldClass} placeholder="Anything else the client asked for..." /></div>
-                  </div>
-                  <button className={`${buttonClass} mt-4 w-full`} disabled={savingOrder}>{savingOrder ? <Loader2 size={16} className="animate-spin" /> : <Plus size={16} />}{savingOrder ? 'Recording...' : 'Record order'}</button>
-                </form>
-                <section className="rounded-2xl border border-slate-200/80 bg-white p-5 shadow-sm sm:p-6">
-                  <div className="flex flex-wrap items-start justify-between gap-3">
-                    <div>
-                      <h2 className="text-base font-bold tracking-tight text-slate-950">Order pipeline</h2>
-                      <p className="mt-0.5 text-xs text-slate-500">Track each request from intake to completion.</p>
+              <section className="rounded-2xl border border-slate-200/80 bg-white p-4 shadow-sm sm:p-5">
+                <div className="flex flex-wrap items-start justify-between gap-3">
+                  <div>
+                    <h2 className="text-base font-bold tracking-tight text-slate-950">Order pipeline</h2>
+                      <p className="mt-0.5 text-xs text-slate-500">Orders arrive by email from the client intake form. Track each request from intake to completion.</p>
                     </div>
                   </div>
                   <div className="mt-3 flex flex-wrap gap-1.5" role="group" aria-label="Filter client orders by status">
@@ -1592,15 +1539,14 @@ export function PlatformDashboard() {
                         </div>
                       </article>
                     ))}
-                    {!visibleOrders.length && <p className="rounded-xl border border-dashed border-slate-200 p-6 text-center text-sm text-slate-500">{clientOrders.length ? 'No orders match this status filter.' : 'No client orders yet. Use the form to record the first one.'}</p>}
+                    {!visibleOrders.length && <p className="rounded-xl border border-dashed border-slate-200 p-6 text-center text-sm text-slate-500">{clientOrders.length ? 'No orders match this status filter.' : 'No client orders yet. Share the client intake form above to receive the first one.'}</p>}
                   </div>
-                </section>
-              </div>
+              </section>
             </div>
           )}
           {view === 'releases' && (
             <div>
-              <div className="mb-6 flex flex-wrap items-end justify-between gap-4">
+              <div className="mb-4 flex flex-wrap items-end justify-between gap-3">
                 <div>
                   <p className="text-xs font-semibold uppercase tracking-[0.16em] text-teal-700">Update publishing</p>
                   <h1 className="mt-1.5 text-2xl font-bold tracking-tight text-slate-950 sm:text-3xl">Releases &amp; publishing</h1>
@@ -1612,7 +1558,7 @@ export function PlatformDashboard() {
                 </span>
               </div>
 
-              <section className="mb-6 grid gap-3 sm:grid-cols-3" aria-label="Release information">
+              <section className="mb-4 grid gap-3 sm:grid-cols-3" aria-label="Release information">
                 <div className="rounded-2xl border border-slate-200/80 bg-white p-4 shadow-sm">
                   <div className="text-[11px] font-semibold uppercase tracking-wide text-slate-500">Current version</div>
                   <div className="mt-1 break-all font-mono text-sm font-semibold text-slate-900">{release?.baseVersion || release?.version || 'Checking…'}</div>
@@ -1628,8 +1574,8 @@ export function PlatformDashboard() {
                 </div>
               </section>
 
-              <div className="grid gap-6 xl:grid-cols-[minmax(0,1.05fr)_minmax(0,0.95fr)]">
-                <section className="rounded-2xl border border-slate-200/80 bg-white p-5 shadow-sm sm:p-6">
+              <div className="grid gap-4 xl:grid-cols-[minmax(0,1.05fr)_minmax(0,0.95fr)]">
+                <section className="rounded-2xl border border-slate-200/80 bg-white p-4 shadow-sm sm:p-5">
                   <div className="flex items-start gap-3">
                     <span className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl bg-gradient-to-br from-teal-600 to-emerald-700 text-white shadow-sm"><Rocket size={18} /></span>
                     <div>
@@ -1695,7 +1641,7 @@ export function PlatformDashboard() {
                   </div>
                 </section>
 
-                <section className="rounded-2xl border border-slate-200/80 bg-white p-5 shadow-sm sm:p-6">
+                <section className="rounded-2xl border border-slate-200/80 bg-white p-4 shadow-sm sm:p-5">
                   <h2 className="text-base font-bold tracking-tight text-slate-950">How updates reach users</h2>
                   <ol className="mt-4 space-y-4 text-sm leading-6 text-slate-600">
                     <li className="flex gap-3"><span className="flex h-6 w-6 shrink-0 items-center justify-center rounded-full bg-teal-700 text-xs font-bold text-white">1</span><span><strong className="font-semibold text-slate-900">Release the code.</strong> New code is pushed to the connected GitHub <code className="rounded bg-slate-50 px-1.5 py-0.5 font-mono text-xs ring-1 ring-slate-200">main</code> branch.</span></li>
@@ -1709,7 +1655,7 @@ export function PlatformDashboard() {
           )}
           {view === 'tokens' && (
             <div>
-              <div className="mb-6 flex flex-wrap items-end justify-between gap-4">
+              <div className="mb-4 flex flex-wrap items-end justify-between gap-3">
                 <div>
                   <p className="text-xs font-semibold uppercase tracking-[0.16em] text-teal-700">Access control</p>
                   <h1 className="mt-1.5 text-2xl font-bold tracking-tight text-slate-950 sm:text-3xl">Subscription tokens</h1>
@@ -1733,7 +1679,7 @@ export function PlatformDashboard() {
               )}
 
               <section className="overflow-hidden rounded-2xl border border-slate-200/80 bg-white shadow-sm">
-                <div className="flex flex-wrap items-start justify-between gap-3 p-5 sm:p-6">
+                <div className="flex flex-wrap items-start justify-between gap-3 p-4 sm:p-5">
                   <div>
                     <h2 className="text-base font-bold tracking-tight text-slate-950">Issued tokens</h2>
                     <p className="mt-0.5 text-xs text-slate-500">{tokens.length} total · {activeTokens} active · {tokens.length - activeTokens} revoked</p>
@@ -1753,14 +1699,14 @@ export function PlatformDashboard() {
           )}
           {view === 'access' && (
             <div>
-              <div className="mb-6">
+              <div className="mb-4">
                 <p className="text-xs font-semibold uppercase tracking-[0.16em] text-teal-700">Administration</p>
                 <h1 className="mt-1.5 text-2xl font-bold tracking-tight text-slate-950 sm:text-3xl">Admins &amp; links</h1>
                 <p className="mt-2 max-w-2xl text-sm leading-6 text-slate-500">Manage who can access the control plane and keep the administrator and pharmacy-owner portal links together.</p>
               </div>
 
-              <div className="grid gap-6 xl:grid-cols-[minmax(0,1.15fr)_minmax(0,0.85fr)]">
-                <section className="rounded-2xl border border-slate-200/80 bg-white p-5 shadow-sm sm:p-6">
+              <div className="grid gap-4 xl:grid-cols-[minmax(0,1.15fr)_minmax(0,0.85fr)]">
+                <section className="rounded-2xl border border-slate-200/80 bg-white p-4 shadow-sm sm:p-5">
                   <div className="mb-4 flex flex-wrap items-start justify-between gap-3">
                     <div>
                       <h2 className="text-base font-bold tracking-tight text-slate-950">Platform administrators</h2>
@@ -1779,7 +1725,7 @@ export function PlatformDashboard() {
                   </div>
                 </section>
 
-                <section className="rounded-2xl border border-slate-200/80 bg-white p-5 shadow-sm sm:p-6">
+                <section className="rounded-2xl border border-slate-200/80 bg-white p-4 shadow-sm sm:p-5">
                   <div className="mb-4">
                     <h2 className="text-base font-bold tracking-tight text-slate-950">Account links</h2>
                     <p className="mt-0.5 text-sm text-slate-500">Copy and share the right portal link for each audience.</p>
@@ -1814,14 +1760,14 @@ export function PlatformDashboard() {
 
           {view === 'activity' && (
             <div>
-              <div className="mb-6">
+              <div className="mb-4">
                 <p className="text-xs font-semibold uppercase tracking-[0.16em] text-teal-700">Monitoring</p>
                 <h1 className="mt-1.5 text-2xl font-bold tracking-tight text-slate-950 sm:text-3xl">Activity &amp; health</h1>
                 <p className="mt-2 max-w-2xl text-sm leading-6 text-slate-500">Review recent control-plane changes and the status of the supporting services.</p>
               </div>
 
-              <div className="grid gap-6 xl:grid-cols-[minmax(0,1.15fr)_minmax(0,0.85fr)]">
-                <section className="rounded-2xl border border-slate-200/80 bg-white p-5 shadow-sm sm:p-6">
+              <div className="grid gap-4 xl:grid-cols-[minmax(0,1.15fr)_minmax(0,0.85fr)]">
+                <section className="rounded-2xl border border-slate-200/80 bg-white p-4 shadow-sm sm:p-5">
                   <div className="mb-3 flex items-start justify-between gap-3">
                     <div>
                       <h2 className="flex items-center gap-2 text-base font-bold tracking-tight text-slate-950"><Activity size={17} className="text-teal-700" />Recent control activity</h2>
@@ -1841,7 +1787,7 @@ export function PlatformDashboard() {
                   ) : <p className="rounded-xl border border-dashed border-slate-200 p-6 text-center text-sm text-slate-500">No platform activity recorded yet.</p>}
                 </section>
 
-                <section className="rounded-2xl border border-slate-200/80 bg-white p-5 shadow-sm sm:p-6">
+                <section className="rounded-2xl border border-slate-200/80 bg-white p-4 shadow-sm sm:p-5">
                   <div className="mb-4">
                     <h2 className="text-base font-bold tracking-tight text-slate-950">Usage and service health</h2>
                     <p className="mt-0.5 text-xs text-slate-500">Connection and feature readiness at a glance.</p>
