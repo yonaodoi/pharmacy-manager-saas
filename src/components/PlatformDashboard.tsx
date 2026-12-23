@@ -1,6 +1,6 @@
 import { FormEvent, ReactNode, useCallback, useEffect, useState } from 'react';
 import {
-  Activity, ArrowRight, Ban, Building2, CalendarDays, Check, CheckCheck, CheckCircle2, ChevronDown, CircleAlert, ClipboardList, Copy, Database, GitBranch, KeyRound, Layers, LayoutDashboard, Loader2,
+  Activity, ArrowDown, ArrowRight, ArrowUp, Ban, Building2, CalendarDays, Check, CheckCheck, CheckCircle2, ChevronDown, CircleAlert, ClipboardList, Copy, Database, GitBranch, KeyRound, Layers, LayoutDashboard, Loader2,
   LogOut, Link2, Mail, Phone, Pencil, Plus, PlayCircle, RefreshCw, Rocket, ShieldCheck, Sparkles, Trash2, UserRound, Users, XCircle,
 } from 'lucide-react';
 import { SearchInput } from '@/components/ui';
@@ -193,6 +193,8 @@ const ModalShell = ({ children, maxWidth = 'max-w-md' }: { children: ReactNode; 
 
 type PlatformView = 'overview' | 'pharmacies' | 'orders' | 'releases' | 'tokens' | 'access' | 'activity';
 type PharmacyFilter = 'all' | Tenant['status'];
+type PharmacySort = 'created_at' | 'name' | 'pharmacy_id' | 'status' | 'plan_code';
+type SortDirection = 'asc' | 'desc';
 type OrderFilter = 'all' | ClientOrderStatus;
 type NavItem = { id: PlatformView; label: string; icon: typeof LayoutDashboard };
 
@@ -739,6 +741,8 @@ export function PlatformDashboard() {
   const [orderFilter, setOrderFilter] = useState<OrderFilter>('all');
   const [accessSections, setAccessSections] = useState<Record<'admins' | 'links', boolean>>({ admins: true, links: true });
   const [expandedPharmacyIds, setExpandedPharmacyIds] = useState<string[]>([]);
+  const [pharmacySort, setPharmacySort] = useState<PharmacySort>('created_at');
+  const [pharmacySortDirection, setPharmacySortDirection] = useState<SortDirection>('desc');
   const togglePharmacyExpanded = (tenantId: string) => setExpandedPharmacyIds((ids) => ids.includes(tenantId) ? ids.filter((id) => id !== tenantId) : [...ids, tenantId]);
   const [expandedOrderIds, setExpandedOrderIds] = useState<string[]>([]);
   const [intakeOpen, setIntakeOpen] = useState(true);
@@ -1324,11 +1328,23 @@ export function PlatformDashboard() {
     { id: 'provisioning', label: 'Provisioning', count: tenants.filter((tenant) => tenant.status === 'provisioning').length },
   ];
   const pharmacySearch = pharmacyQuery.trim().toLowerCase();
+  const pharmacySortValue = (tenant: Tenant) => pharmacySort === 'created_at'
+    ? new Date(tenant.created_at).getTime()
+    : pharmacySort === 'plan_code'
+      ? planFor(tenant.plan_code).label.toLowerCase()
+      : String(tenant[pharmacySort] || '').toLowerCase();
   const visibleTenants = tenants.filter((tenant) => {
     if (pharmacyFilter !== 'all' && tenant.status !== pharmacyFilter) return false;
     if (!pharmacySearch) return true;
     return [tenant.name, tenant.pharmacy_id, tenant.slug, planFor(tenant.plan_code).value, planFor(tenant.plan_code).label, tenant.owner_email, tenant.owner_display_name, tenant.owner_username]
       .some((value) => String(value || '').toLowerCase().includes(pharmacySearch));
+  }).sort((a, b) => {
+    const direction = pharmacySortDirection === 'asc' ? 1 : -1;
+    const left = pharmacySortValue(a);
+    const right = pharmacySortValue(b);
+    if (left < right) return -1 * direction;
+    if (left > right) return 1 * direction;
+    return a.name.localeCompare(b.name);
   });
   const orderCounts: Record<OrderFilter, number> = {
     all: clientOrders.length,
@@ -1656,6 +1672,19 @@ export function PlatformDashboard() {
                       </button>
                     ))}
                   </div>
+                  <div className="flex items-center gap-1.5">
+                    <select aria-label="Sort pharmacies by" value={pharmacySort} onChange={(event) => setPharmacySort(event.currentTarget.value as PharmacySort)} className={`${fieldClass} w-auto`}>
+                      <option value="created_at">Date created</option>
+                      <option value="name">Name</option>
+                      <option value="pharmacy_id">Pharmacy ID</option>
+                      <option value="status">Status</option>
+                      <option value="plan_code">Package</option>
+                    </select>
+                    <button type="button" onClick={() => setPharmacySortDirection((direction) => direction === 'asc' ? 'desc' : 'asc')} className={secondaryButtonClass} aria-label={`Sort ${pharmacySortDirection === 'asc' ? 'descending' : 'ascending'}`}>
+                      {pharmacySortDirection === 'asc' ? <ArrowUp size={13} /> : <ArrowDown size={13} />}
+                      {pharmacySortDirection === 'asc' ? 'Ascending' : 'Descending'}
+                    </button>
+                  </div>
                 </div>
               </section>
 
@@ -1726,7 +1755,7 @@ export function PlatformDashboard() {
                     </div>
                   </div>
                   <div className="space-y-4">
-                    {visibleTenants.map((tenant) => {
+                    {visibleTenants.map((tenant, index) => {
                       const plan = planFor(tenant.plan_code);
                       const statusClass = tenant.status === 'active'
                         ? 'bg-emerald-50 text-emerald-700 ring-emerald-200'
@@ -1743,6 +1772,7 @@ export function PlatformDashboard() {
                       return (
                         <article key={tenant.id} className="overflow-hidden rounded-2xl border border-slate-200/80 bg-white shadow-sm transition hover:border-slate-300 hover:shadow-md">
                           <button type="button" aria-expanded={expandedPharmacyIds.includes(tenant.id)} onClick={() => togglePharmacyExpanded(tenant.id)} className="flex w-full items-center gap-3 px-4 py-3 text-left transition hover:bg-slate-50">
+                            <span className="w-5 shrink-0 text-right text-[11px] font-semibold tabular-nums text-slate-400">{index + 1}</span>
                             <ChevronDown size={15} className={`shrink-0 text-slate-400 transition-transform ${expandedPharmacyIds.includes(tenant.id) ? 'rotate-180' : ''}`} />
                             <span className={`flex h-8 w-8 shrink-0 items-center justify-center rounded-lg ${tenant.status === 'active' ? 'bg-teal-50 text-teal-700' : tenant.status === 'suspended' ? 'bg-red-50 text-red-700' : 'bg-amber-50 text-amber-700'}`}><Building2 size={16} /></span>
                             <span className="min-w-0 flex-1">
