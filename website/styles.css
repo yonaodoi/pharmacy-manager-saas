@@ -190,6 +190,8 @@ h3 { margin: 0; font-size: 18px; font-weight: 700; }
 .section-dark { background: linear-gradient(135deg, #07131f, #12315b 60%, #0b2447); color: #fff; }
 .eyebrow-light { color: #99f6e4; }
 .muted-light { color: rgba(255, 255, 255, 0.72); max-width: 560px; }
+.inline-link { color: #99f6e4; font-weight: 600; text-decoration: underline; text-underline-offset: 3px; }
+.inline-link:hover { color: #fff; }
 .contact-grid { display: grid; grid-template-columns: minmax(0, 1fr) minmax(300px, 0.8fr); gap: 32px; align-items: start; }
 .contact-card { border: 1px solid rgba(255, 255, 255, 0.16); border-radius: 20px; background: rgba(255, 255, 255, 0.06); padding: 22px; }
 .contact-row { display: grid; gap: 2px; padding: 11px 0; border-bottom: 1px solid rgba(255, 255, 255, 0.12); font-size: 14px; }
