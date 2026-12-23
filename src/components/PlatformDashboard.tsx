@@ -1831,21 +1831,18 @@ export function PlatformDashboard() {
                       const expanded = expandedOrderIds.includes(order.id);
                       const priority = URS_PRIORITIES.find((option) => option.value === order.priority);
                       return (
-                      <article key={order.id} className="overflow-hidden rounded-xl border border-slate-200 bg-white shadow-sm">
+                      <article key={order.id} className="max-w-full overflow-hidden rounded-xl border border-slate-200 bg-white shadow-sm">
                         <button
                           type="button"
                           aria-expanded={expanded}
                           aria-controls={`order-details-${order.id}`}
+                          title={`${order.clientName}${order.service ? ` · ${order.service}` : ''} · Qty ${order.quantity}`}
                           onClick={() => toggleOrderExpanded(order.id)}
-                          className="flex w-full flex-nowrap items-center gap-2 overflow-hidden px-4 py-3 text-left transition hover:bg-slate-50"
+                          className="flex w-full max-w-full min-w-0 flex-nowrap items-center gap-2 overflow-hidden px-4 py-3 text-left transition hover:bg-slate-50"
                         >
                           <ChevronDown size={14} className={`shrink-0 text-slate-400 transition-transform ${expanded ? 'rotate-180' : ''}`} />
+                          <span className={`shrink-0 whitespace-nowrap rounded-full px-2 py-0.5 text-[11px] font-semibold ring-1 ring-inset ${order.status === 'completed' ? 'bg-emerald-50 text-emerald-700 ring-emerald-200' : order.status === 'cancelled' ? 'bg-slate-100 text-slate-600 ring-slate-200' : order.status === 'in_progress' ? 'bg-amber-50 text-amber-800 ring-amber-200' : 'bg-sky-50 text-sky-700 ring-sky-200'}`}>{label(order.status)}</span>
                           <span className="min-w-0 flex-1 truncate text-sm font-semibold text-slate-900">{order.clientName}{order.organization && <span className="hidden font-normal text-slate-500 sm:inline"> · {order.organization}</span>}</span>
-                          <span className="hidden shrink-0 text-xs text-slate-500 md:inline">{order.service} · Qty {order.quantity}</span>
-                          <span className="flex shrink-0 items-center gap-1.5">
-                            <span className={`hidden whitespace-nowrap rounded-full px-2 py-0.5 text-[11px] font-semibold ring-1 ring-inset sm:inline ${order.priority === 'urgent' ? 'bg-red-50 text-red-700 ring-red-200' : order.priority === 'high' ? 'bg-amber-50 text-amber-800 ring-amber-200' : 'bg-slate-100 text-slate-600 ring-slate-200'}`}>{priority?.label || label(order.priority)}</span>
-                            <span className={`shrink-0 whitespace-nowrap rounded-full px-2 py-0.5 text-[11px] font-semibold ring-1 ring-inset ${order.status === 'completed' ? 'bg-emerald-50 text-emerald-700 ring-emerald-200' : order.status === 'cancelled' ? 'bg-slate-100 text-slate-600 ring-slate-200' : order.status === 'in_progress' ? 'bg-amber-50 text-amber-800 ring-amber-200' : 'bg-sky-50 text-sky-700 ring-sky-200'}`}>{label(order.status)}</span>
-                          </span>
                         </button>
                         {expanded && (
                         <div id={`order-details-${order.id}`} className="border-t border-slate-100 p-4">
