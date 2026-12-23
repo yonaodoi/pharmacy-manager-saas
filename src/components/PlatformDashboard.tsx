@@ -1785,6 +1785,7 @@ export function PlatformDashboard() {
                                 <span className="font-mono">{tenant.pharmacy_id}</span>
                                 <span className="truncate">{tenant.owner_display_name || tenant.owner_email || 'No owner invited'}</span>
                                 <span>{label(tenant.subscription_status)}{tenant.subscription_expires_at ? ` · expires ${formatDate(tenant.subscription_expires_at)}` : ''}</span>
+                                <span>Created {formatDate(tenant.created_at)}</span>
                               </span>
                             </span>
                           </button>
