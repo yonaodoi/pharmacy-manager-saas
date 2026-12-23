@@ -26,6 +26,7 @@ body {
 }
 a { color: inherit; }
 .wrap { width: min(1160px, calc(100% - 40px)); margin: 0 auto; }
+.narrow { max-width: 780px; }
 
 .site-header {
   position: sticky; top: 0; z-index: 20;
