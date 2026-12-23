@@ -83,6 +83,11 @@ export function startConnectionMonitor() {
   window.addEventListener('online', () => void checkConnection());
   window.addEventListener('focus', () => { if (Date.now() - lastChecked > 10000) void checkConnection(); });
   if (pendingSales('retail').length || pendingSales('wholesale').length) void checkConnection().then((ok) => { if (ok) void syncQueue(); });
+  // Retry waiting records quietly while the connection is up; failures keep their
+  // stored reason and are retried again later without interrupting the user.
+  window.setInterval(() => {
+    if (online && (pendingSales('retail').length || pendingSales('wholesale').length)) void syncQueue();
+  }, 60000);
 }
 
 /* ---------------- catalogue copy ---------------- */

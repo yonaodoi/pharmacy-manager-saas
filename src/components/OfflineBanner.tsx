@@ -12,12 +12,7 @@ export function OfflineBanner({ onOpenPos, isPos }: { onOpenPos: () => void; isP
   const [offlineShellReady, setOfflineShellReady] = useState<boolean | null>(null);
   useEffect(() => {
     const h = () => { setOnline(isServerOnline()); setQueue(pendingSales()); };
-    const synced = (e: Event) => {
-      const r = (e as CustomEvent).detail as { sent: number; warnings: string[] };
-      toast(`${r.sent} offline sale${r.sent === 1 ? '' : 's'} sent to the main computer.${r.warnings.length ? ` Check: ${r.warnings.slice(0, 2).join(' · ')}` : ''}`, r.warnings.length ? 'info' : 'success');
-    };
     window.addEventListener(OFFLINE_EVENT, h);
-    window.addEventListener('pharmacy-offline-synced', synced);
     const appStatus = (event: Event) => setOfflineShellReady((event as CustomEvent<{ ready?: boolean }>).detail?.ready === true);
     const workerMessage = (event: MessageEvent) => { if (event.data?.type === 'pm-offline-app-status') setOfflineShellReady(event.data.ready === true); };
     window.addEventListener('pm-offline-app-status', appStatus);
@@ -31,7 +26,6 @@ export function OfflineBanner({ onOpenPos, isPos }: { onOpenPos: () => void; isP
     void inspectCache();
     return () => {
       window.removeEventListener(OFFLINE_EVENT, h);
-      window.removeEventListener('pharmacy-offline-synced', synced);
       window.removeEventListener('pm-offline-app-status', appStatus);
       if ('serviceWorker' in navigator) navigator.serviceWorker.removeEventListener('message', workerMessage);
     };
