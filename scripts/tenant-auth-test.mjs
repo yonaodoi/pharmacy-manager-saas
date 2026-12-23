@@ -153,9 +153,8 @@ const pool = {
           return { rows: [{ attempts: attempts.length }], rowCount: 1 };
         }
         if (sql.includes('FROM tenant_memberships m') && sql.includes('LEFT JOIN tenant_owner_credentials')) {
-          const matching = params[0] === owner.pharmacy_id && params[1] === usernameKey(owner.username)
-            && membershipStatus === 'active' && tenantStatus === 'active' && credentials;
-          return { rows: matching ? [{ ...owner, password_salt: credentials.salt, password_hash: credentials.passwordHash }] : [], rowCount: matching ? 1 : 0 };
+          const matching = params[0] === owner.pharmacy_id && params[1] === usernameKey(owner.username) && credentials;
+          return { rows: matching ? [{ ...owner, tenant_status: tenantStatus, membership_status: membershipStatus, password_salt: credentials.salt, password_hash: credentials.passwordHash }] : [], rowCount: matching ? 1 : 0 };
         }
         if (sql.startsWith('SELECT id, pharmacy_id, slug, name, status FROM pharmacy_tenants')) {
           const matching = params[0] === owner.pharmacy_id;
@@ -333,6 +332,28 @@ const wrongPassword = await auth.handle({
 });
 assert.equal(wrongPassword.status, 401, 'wrong passwords are rejected');
 assert.equal(attempts.length, 1, 'failed sign-ins are rate-limit tracked');
+
+tenantStatus = 'suspended';
+const suspendedTenantSignIn = await auth.handle({
+  method: 'POST',
+  route: '/api/tenant-auth/signin',
+  headers: {},
+  body: { pharmacyId: owner.pharmacy_id, username: owner.username, password: 'a-secure-owner-password' },
+});
+assert.equal(suspendedTenantSignIn.status, 403, 'a suspended pharmacy is told apart from a wrong password');
+assert.match(suspendedTenantSignIn.body.error, /pharmacy account has been suspended/i);
+assert.equal(attempts.length, 1, 'a valid password on a suspended account is not counted as a failed attempt');
+tenantStatus = 'active';
+membershipStatus = 'suspended';
+const suspendedOwnerSignIn = await auth.handle({
+  method: 'POST',
+  route: '/api/tenant-auth/signin',
+  headers: {},
+  body: { pharmacyId: owner.pharmacy_id, username: owner.username, password: 'a-secure-owner-password' },
+});
+assert.equal(suspendedOwnerSignIn.status, 403, 'a suspended owner account gets its own message');
+assert.match(suspendedOwnerSignIn.body.error, /owner account has been suspended or inactivated/i);
+membershipStatus = 'active';
 
 tenantStatus = 'suspended';
 const suspendedSession = await auth.handle({

@@ -229,12 +229,13 @@ export function createTenantAuth({ pool, ownerInviteMailer = null }) {
       const lookup = await client.query(
         `SELECT m.id AS membership_id, m.username, m.email, m.display_name, m.role,
                 t.id AS tenant_id, t.pharmacy_id, t.slug, t.name,
+                t.status AS tenant_status, m.status AS membership_status,
                 c.password_salt, c.password_hash
          FROM tenant_memberships m
          JOIN pharmacy_tenants t ON t.id = m.tenant_id
          LEFT JOIN tenant_owner_credentials c ON c.membership_id = m.id
          WHERE t.pharmacy_id = $1 AND lower(m.username) = $2
-           AND m.role = 'owner' AND m.status = 'active' AND t.status = 'active'`,
+           AND m.role = 'owner'`,
         [pharmacyId, username],
       );
       const owner = lookup.rows[0];
@@ -243,6 +244,11 @@ export function createTenantAuth({ pool, ownerInviteMailer = null }) {
         owner?.password_salt || dummySalt,
         owner?.password_hash || dummyHash,
       );
+      let suspended = null;
+      if (owner && valid) {
+        if (owner.tenant_status !== 'active') suspended = 'This pharmacy account has been suspended. Contact your platform administrator.';
+        else if (owner.membership_status !== 'active') suspended = 'This owner account has been suspended or inactivated. Contact your platform administrator.';
+      }
       let staff = null;
       if (!owner || !valid) {
         const tenant = await client.query(
@@ -274,9 +280,13 @@ export function createTenantAuth({ pool, ownerInviteMailer = null }) {
             candidate?.password_salt || dummyStaffSalt,
             candidate?.password_hash || dummyStaffHash,
           );
-          if (candidate && candidate.active !== false && staffValid) staff = { ...candidate, tenant: tenantRow };
+          if (candidate && staffValid) {
+            if (candidate.active === false) suspended = 'This staff account is inactive. Contact your administrator.';
+            else staff = { ...candidate, tenant: tenantRow };
+          }
         }
       }
+      if (suspended) return { suspended };
       if ((!owner || !valid) && !staff) {
         await client.query('INSERT INTO tenant_auth_attempts (subject_hash) VALUES ($1)', [subjectHash]);
         return { invalid: true };
@@ -310,6 +320,7 @@ export function createTenantAuth({ pool, ownerInviteMailer = null }) {
       };
     });
     if (result.limited) return apiError(429, 'Too many sign-in attempts. Try again later.');
+    if (result.suspended) return apiError(403, result.suspended);
     if (result.invalid) return apiError(401, 'Pharmacy ID, username, or password is incorrect.');
     if (result.staff) return { status: 200, body: { staff: result.staff, tenant: result.tenant, token } };
     return { status: 200, body: { ...publicIdentity(result.owner), token } };
