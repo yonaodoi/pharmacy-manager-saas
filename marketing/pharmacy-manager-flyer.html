@@ -21,89 +21,77 @@
     html, body { margin: 0; padding: 0; background: #e9eef3; color: var(--ink); }
     body { font-family: Inter, "Segoe UI", system-ui, -apple-system, Arial, sans-serif; -webkit-print-color-adjust: exact; print-color-adjust: exact; }
     .flyer {
-      width: 210mm; min-height: 297mm; margin: 16px auto; padding: 13mm 14mm;
+      width: 210mm; min-height: 297mm; margin: 16px auto; padding: 14mm 15mm;
       background: var(--paper); box-shadow: 0 20px 60px rgba(15, 23, 42, 0.18);
-      display: flex; flex-direction: column; gap: 5mm; position: relative; overflow: hidden;
+      display: flex; flex-direction: column; gap: 7mm; position: relative; overflow: hidden;
     }
     .flyer::before {
-      content: ""; position: absolute; width: 110mm; height: 110mm; border-radius: 50%;
-      right: -38mm; top: -48mm; background: radial-gradient(circle, rgba(242, 138, 31, 0.18), rgba(242, 138, 31, 0));
+      content: ""; position: absolute; width: 118mm; height: 118mm; border-radius: 50%;
+      right: -42mm; top: -54mm; background: radial-gradient(circle, rgba(242, 138, 31, 0.2), rgba(242, 138, 31, 0));
     }
     .flyer::after {
-      content: ""; position: absolute; width: 120mm; height: 120mm; border-radius: 50%;
-      left: -52mm; bottom: -58mm; background: radial-gradient(circle, rgba(18, 49, 91, 0.12), rgba(18, 49, 91, 0));
+      content: ""; position: absolute; width: 130mm; height: 130mm; border-radius: 50%;
+      left: -58mm; bottom: -66mm; background: radial-gradient(circle, rgba(18, 49, 91, 0.12), rgba(18, 49, 91, 0));
     }
     .top { display: flex; align-items: flex-start; justify-content: space-between; gap: 6mm; position: relative; z-index: 1; }
-    .brand { display: flex; align-items: center; gap: 3mm; }
+    .brand { display: flex; align-items: center; gap: 3.5mm; }
     .mark {
-      width: 12mm; height: 12mm; border-radius: 3.5mm; display: grid; place-items: center;
+      width: 14mm; height: 14mm; border-radius: 4mm; display: grid; place-items: center;
       background: linear-gradient(135deg, var(--navy), var(--orange));
-      color: #fff; font-weight: 900; font-size: 20pt; letter-spacing: -0.04em;
+      color: #fff; font-weight: 900; font-size: 24pt; letter-spacing: -0.04em;
     }
-    .brand-name { font-size: 17pt; font-weight: 800; letter-spacing: -0.03em; line-height: 1; }
+    .brand-name { font-size: 20pt; font-weight: 800; letter-spacing: -0.03em; line-height: 1; }
     .brand-name span { color: var(--orange); }
-    .brand-sub { margin-top: 1.2mm; font-size: 7.5pt; color: var(--muted); letter-spacing: 0.04em; }
-    .top-note { text-align: right; font-size: 7.5pt; line-height: 1.5; color: var(--muted); }
-    .top-note strong { display: block; color: var(--navy); font-size: 8pt; text-transform: uppercase; letter-spacing: 0.1em; }
+    .brand-sub { margin-top: 1.4mm; font-size: 8.5pt; color: var(--muted); letter-spacing: 0.03em; }
+    .top-note { text-align: right; font-size: 8.5pt; line-height: 1.5; color: var(--muted); }
+    .top-note strong { display: block; color: var(--navy); font-size: 9.5pt; text-transform: uppercase; letter-spacing: 0.1em; }
 
-    .hero { position: relative; z-index: 1; padding-top: 1mm; }
-    .eyebrow { margin: 0 0 2mm; color: var(--orange); font-size: 8.5pt; font-weight: 800; text-transform: uppercase; letter-spacing: 0.16em; }
-    h1 { margin: 0; font-size: 31pt; line-height: 1.02; letter-spacing: -0.045em; color: var(--navy-deep); }
-    .hero p { margin: 3mm 0 0; max-width: 165mm; color: var(--muted); font-size: 10.5pt; line-height: 1.45; }
-    .tagline { margin-top: 2.5mm; color: var(--orange); font-size: 9pt; font-weight: 800; letter-spacing: 0.04em; }
+    .hero { position: relative; z-index: 1; }
+    .eyebrow { margin: 0 0 3mm; color: var(--orange); font-size: 10pt; font-weight: 800; text-transform: uppercase; letter-spacing: 0.16em; }
+    h1 { margin: 0; font-size: 39pt; line-height: 1.02; letter-spacing: -0.045em; color: var(--navy-deep); }
+    .hero p { margin: 4mm 0 0; max-width: 170mm; color: var(--muted); font-size: 14pt; line-height: 1.35; }
+    .tagline { margin-top: 3mm; color: var(--orange); font-size: 11pt; font-weight: 800; letter-spacing: 0.04em; }
 
-    .modes { display: grid; grid-template-columns: 1fr 1fr; gap: 4mm; position: relative; z-index: 1; }
-    .mode { border: 1px solid var(--line); border-radius: 5mm; padding: 5mm; background: #fff; }
+    .modes { display: grid; grid-template-columns: 1fr 1fr; gap: 5mm; position: relative; z-index: 1; }
+    .mode { border: 1px solid var(--line); border-radius: 6mm; padding: 6mm; background: #fff; }
     .mode.cloud { border-color: #cfe0f0; background: linear-gradient(180deg, #f7fbff, #fff); }
-    .mode-head { display: flex; align-items: center; gap: 2.5mm; }
-    .mode-icon { width: 9mm; height: 9mm; border-radius: 2.5mm; display: grid; place-items: center; font-size: 13pt; }
+    .mode-head { display: flex; align-items: center; gap: 3mm; }
+    .mode-icon { width: 11mm; height: 11mm; border-radius: 3mm; display: grid; place-items: center; font-size: 16pt; }
     .mode.offline .mode-icon { background: var(--mint); color: var(--teal); }
     .mode.cloud .mode-icon { background: #e0f2fe; color: #0369a1; }
-    .mode h2 { margin: 0; font-size: 14pt; letter-spacing: -0.03em; }
-    .mode .kind { margin-left: auto; border-radius: 999px; padding: 1mm 2.5mm; font-size: 6.5pt; font-weight: 800; text-transform: uppercase; letter-spacing: 0.08em; }
+    .mode h2 { margin: 0; font-size: 19pt; letter-spacing: -0.03em; }
+    .mode .kind { margin-left: auto; border-radius: 999px; padding: 1.3mm 3mm; font-size: 7.5pt; font-weight: 800; text-transform: uppercase; letter-spacing: 0.08em; }
     .offline .kind { background: var(--mint); color: var(--teal); }
     .cloud .kind { background: #e0f2fe; color: #0369a1; }
-    .mode ul { margin: 3.5mm 0 0; padding: 0; list-style: none; display: grid; gap: 2mm; }
-    .mode li { position: relative; padding-left: 5mm; color: #334155; font-size: 8.8pt; line-height: 1.35; }
-    .mode li::before { content: "✓"; position: absolute; left: 0; top: -0.3mm; color: var(--teal); font-weight: 900; font-size: 9pt; }
+    .mode ul { margin: 4.5mm 0 0; padding: 0; list-style: none; display: grid; gap: 3mm; }
+    .mode li { position: relative; padding-left: 6mm; color: #334155; font-size: 12pt; line-height: 1.3; }
+    .mode li::before { content: "✓"; position: absolute; left: 0; top: -0.2mm; color: var(--teal); font-weight: 900; font-size: 12pt; }
     .cloud li::before { color: #0369a1; }
-    .mode .best { margin-top: 3.5mm; padding-top: 2.5mm; border-top: 1px dashed var(--line); color: var(--muted); font-size: 7.5pt; }
-    .mode .best strong { color: var(--ink); }
 
     .features { position: relative; z-index: 1; }
-    .features h2 { margin: 0 0 2.5mm; font-size: 10pt; text-transform: uppercase; letter-spacing: 0.12em; color: var(--navy); }
-    .chips { display: flex; flex-wrap: wrap; gap: 1.8mm; }
-    .chip { border: 1px solid var(--line); border-radius: 999px; padding: 1.5mm 3mm; font-size: 7.8pt; font-weight: 650; color: #334155; background: #fbfdfe; }
+    .features h2, .sides h2 { margin: 0 0 3mm; font-size: 11pt; text-transform: uppercase; letter-spacing: 0.12em; color: var(--navy); }
+    .chips { display: flex; flex-wrap: wrap; gap: 2.2mm; }
+    .chip { border: 1px solid var(--line); border-radius: 999px; padding: 2mm 3.8mm; font-size: 9.5pt; font-weight: 650; color: #334155; background: #fbfdfe; }
     .chip.hot { border-color: #f6d3a8; background: #fff7ed; color: #9a3412; }
-
     .sides { position: relative; z-index: 1; }
-    .sides h2 { margin: 0 0 2.5mm; font-size: 10pt; text-transform: uppercase; letter-spacing: 0.12em; color: var(--navy); }
-    .side-grid { display: grid; grid-template-columns: repeat(3, 1fr); gap: 3mm; }
-    .side { border: 1px solid var(--line); border-radius: 4mm; padding: 3.5mm; background: #fbfdfe; }
-    .side strong { display: block; font-size: 10pt; color: var(--navy-deep); }
-    .side span { display: block; margin-top: 1mm; font-size: 7.8pt; color: var(--muted); line-height: 1.35; }
-    .benefits { position: relative; z-index: 1; }
-    .benefits h2 { margin: 0 0 2.5mm; font-size: 10pt; text-transform: uppercase; letter-spacing: 0.12em; color: var(--navy); }
-    .benefit-grid { display: grid; grid-template-columns: repeat(4, 1fr); gap: 3mm; }
-    .benefit { border-left: 3px solid var(--orange); padding: 1mm 0 1mm 3mm; }
-    .benefit strong { display: block; font-size: 9.5pt; color: var(--navy-deep); }
-    .benefit span { display: block; margin-top: 0.8mm; font-size: 7.6pt; color: var(--muted); line-height: 1.35; }
+    .side-line { display: flex; flex-wrap: wrap; gap: 2.5mm; }
+    .side-line span { border-left: 3px solid var(--orange); padding-left: 3mm; font-size: 10pt; font-weight: 650; color: var(--navy-deep); }
 
     .footer {
       margin-top: auto; position: relative; z-index: 1;
-      display: grid; grid-template-columns: 1.25fr 0.75fr; gap: 5mm; align-items: end;
-      border-top: 2px solid var(--navy); padding-top: 4mm;
+      display: grid; grid-template-columns: 1.25fr 0.75fr; gap: 6mm; align-items: end;
+      border-top: 2px solid var(--navy); padding-top: 5mm;
     }
-    .footer h2 { margin: 0; font-size: 15pt; letter-spacing: -0.03em; color: var(--navy-deep); }
-    .footer p { margin: 1.5mm 0 0; color: var(--muted); font-size: 8pt; }
-    .contact { margin-top: 3mm; display: grid; gap: 1.2mm; font-size: 8.5pt; }
+    .footer h2 { margin: 0; font-size: 20pt; letter-spacing: -0.03em; color: var(--navy-deep); }
+    .footer p { margin: 2mm 0 0; color: var(--muted); font-size: 10pt; }
+    .contact { margin-top: 4mm; display: grid; gap: 1.6mm; font-size: 11pt; }
     .contact div { display: flex; gap: 2mm; }
-    .contact span { min-width: 22mm; color: var(--muted); font-size: 7pt; text-transform: uppercase; letter-spacing: 0.08em; font-weight: 800; padding-top: 0.5mm; }
+    .contact span { min-width: 24mm; color: var(--muted); font-size: 8pt; text-transform: uppercase; letter-spacing: 0.08em; font-weight: 800; padding-top: 1mm; }
     .contact a { color: var(--navy); text-decoration: none; font-weight: 650; }
     .qr { justify-self: end; text-align: center; }
-    .qr img { width: 28mm; height: 28mm; display: block; }
-    .qr span { display: block; margin-top: 1.5mm; color: var(--muted); font-size: 6.5pt; letter-spacing: 0.06em; text-transform: uppercase; }
-    .url { margin-top: 2mm; font-size: 8pt; font-weight: 750; color: var(--navy); }
+    .qr img { width: 34mm; height: 34mm; display: block; }
+    .qr span { display: block; margin-top: 2mm; color: var(--muted); font-size: 7.5pt; letter-spacing: 0.06em; text-transform: uppercase; }
+    .url { margin-top: 2mm; font-size: 9.5pt; font-weight: 750; color: var(--navy); }
   </style>
 </head>
 <body>
@@ -123,9 +111,9 @@
     </header>
 
     <section class="hero">
-      <p class="eyebrow">One workspace for your pharmacy</p>
+      <p class="eyebrow">Pharmacy Manager</p>
       <h1>Run your pharmacy from one clear workspace.</h1>
-      <p>Sales, stock, purchases, customers, expenses, accounting and staff access together. Choose the setup that fits your business: offline on your own computer, or cloud-based online.</p>
+      <p>Sales, stock, purchases, accounting and staff access, together.</p>
       <div class="tagline">Smart Inventory. Better Healthcare.</div>
     </section>
 
@@ -137,12 +125,10 @@
           <span class="kind">One-time purchase</span>
         </div>
         <ul>
-          <li>Installed on your own main computer.</li>
-          <li>Shared across your local network.</li>
-          <li>Keeps working without internet.</li>
-          <li>Pay once for the software.</li>
+          <li>On your own computer.</li>
+          <li>Works without internet.</li>
+          <li>Pay once.</li>
         </ul>
-        <div class="best"><strong>Best when</strong> you want to own the setup and control the computer.</div>
       </article>
       <article class="mode cloud">
         <div class="mode-head">
@@ -151,54 +137,45 @@
           <span class="kind">Subscription</span>
         </div>
         <ul>
-          <li>Hosted for you; open it from any browser.</li>
-          <li>Works across devices and locations.</li>
-          <li>Updates, backups and administration included.</li>
-          <li>Monthly or annual subscription.</li>
+          <li>Open from any browser.</li>
+          <li>Any device, any location.</li>
+          <li>Updates and backups included.</li>
         </ul>
-        <div class="best"><strong>Best when</strong> you need remote access or several devices.</div>
       </article>
     </section>
 
     <section class="features">
       <h2>What it covers</h2>
       <div class="chips">
-        <span class="chip">Point of sale &amp; receipts</span>
-        <span class="chip">Batches &amp; expiry alerts</span>
-        <span class="chip">Purchases &amp; suppliers</span>
+        <span class="chip">Point of sale</span>
+        <span class="chip">Stock &amp; expiry</span>
+        <span class="chip">Purchases</span>
         <span class="chip">Customers &amp; credit</span>
-        <span class="chip">Stocktake &amp; adjustments</span>
-        <span class="chip">Accounting &amp; reports</span>
-        <span class="chip">Staff accounts &amp; restrictions</span>
-        <span class="chip">Audit trail &amp; backups</span>
+        <span class="chip">Accounting</span>
+        <span class="chip">Reports</span>
+        <span class="chip">Staff access</span>
+        <span class="chip">Backups</span>
         <span class="chip hot">URA EFRIS</span>
-        <span class="chip hot">Glovo Partner POS</span>
+        <span class="chip hot">Glovo</span>
       </div>
     </section>
 
     <section class="sides">
-      <h2>One system, three ways to work</h2>
-      <div class="side-grid">
-        <div class="side"><strong>Retail</strong><span>Counter sales, receipts, customer credit and daily stock.</span></div>
-        <div class="side"><strong>Wholesale</strong><span>Bulk sales, separate prices and books, one shared stock list.</span></div>
-        <div class="side"><strong>Drug shop</strong><span>A fast, simple setup for smaller outlets.</span></div>
-      </div>
-    </section>
-
-    <section class="benefits">
-      <h2>Why teams choose it</h2>
-      <div class="benefit-grid">
-        <div class="benefit"><strong>One record</strong><span>No re-typing between sales, stock and books.</span></div>
-        <div class="benefit"><strong>Clear stock</strong><span>Batches, expiry and low stock in view.</span></div>
-        <div class="benefit"><strong>Control access</strong><span>Each staff account has its own restrictions.</span></div>
-        <div class="benefit"><strong>Your choice</strong><span>Offline one-time, or cloud subscription.</span></div>
+      <h2>Built for</h2>
+      <div class="side-line">
+        <span>Retail pharmacies</span>
+        <span>Wholesalers</span>
+        <span>Drug shops</span>
+        <span>Clinics</span>
+        <span>Medical centres</span>
+        <span>Hospitals</span>
       </div>
     </section>
 
     <footer class="footer">
       <div>
         <h2>Book a demo.</h2>
-        <p>Tell us your pharmacy, drug shop or wholesale setup and we will show you the right option.</p>
+        <p>Tell us your setup and we will show you the right option.</p>
         <div class="contact">
           <div><span>Email</span><a href="mailto:nayotecsolutions@gmail.com">nayotecsolutions@gmail.com</a></div>
           <div><span>WhatsApp</span><a href="https://wa.me/256778453970">+256 778 453 970</a></div>
