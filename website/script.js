@@ -23,10 +23,17 @@ const sections = sectionLinks
   .map((link) => document.getElementById(link.dataset.sectionLink))
   .filter(Boolean);
 if (sections.length) {
+  const indicator = document.querySelector('.section-nav-indicator');
   const setActive = (id) => {
     document.querySelectorAll('.section-nav a, .nav a').forEach((link) => {
       link.classList.toggle('active', link.getAttribute('href') === `#${id}`);
     });
+    const activeLink = [...document.querySelectorAll('.section-nav a')]
+      .find((link) => link.getAttribute('href') === `#${id}`);
+    if (indicator && activeLink) {
+      indicator.style.width = `${activeLink.offsetWidth}px`;
+      indicator.style.transform = `translateX(${activeLink.offsetLeft}px)`;
+    }
   };
   const updateActiveSection = () => {
     const offset = 130;
@@ -45,5 +52,6 @@ if (sections.length) {
       ticking = false;
     });
   }, { passive: true });
+  window.addEventListener('resize', updateActiveSection);
   updateActiveSection();
 }
