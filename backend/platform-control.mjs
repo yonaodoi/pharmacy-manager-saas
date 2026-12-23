@@ -23,6 +23,7 @@ const normalizeEmail = (email) => String(email || '').trim().toLowerCase();
 const validEmail = (email) => /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email) && email.length <= 254;
 const validSlug = (slug) => /^[a-z0-9](?:[a-z0-9-]{0,48}[a-z0-9])$/.test(slug);
 
+const SUBSCRIPTION_PERIODS = ['weekly', 'monthly', 'bimonthly', 'quarterly', 'biannually', 'annually', 'biennially'];
 const CLIENT_ORDER_STATUSES = ['new', 'in_progress', 'completed', 'cancelled'];
 const CLIENT_ORDER_PRIORITIES = ['normal', 'high', 'urgent'];
 const CLIENT_ORDER_EVENTS = ['client_order_recorded', 'client_order_updated'];
@@ -685,13 +686,21 @@ export function createPlatformControl({ pool, bootstrapSecret, ownerInviteMailer
       if (route === '/api/platform/tenants' && method === 'GET') {
         const tenants = await pool.query(
           `SELECT t.id, t.pharmacy_id, t.slug, t.name, t.status, t.plan_code, t.subscription_status,
-                  t.subscription_expires_at, t.created_at, t.updated_at,
+                  t.subscription_expires_at, latest_plan.subscription_period, t.created_at, t.updated_at,
                   (SELECT m.email FROM tenant_memberships m WHERE m.tenant_id = t.id AND m.role = 'owner' LIMIT 1) AS owner_email,
                   (SELECT m.display_name FROM tenant_memberships m WHERE m.tenant_id = t.id AND m.role = 'owner' LIMIT 1) AS owner_display_name,
                   (SELECT m.status FROM tenant_memberships m WHERE m.tenant_id = t.id AND m.role = 'owner' LIMIT 1) AS owner_status,
                   (SELECT m.invite_expires_at FROM tenant_memberships m WHERE m.tenant_id = t.id AND m.role = 'owner' LIMIT 1) AS owner_invite_expires_at,
                   (SELECT m.username FROM tenant_memberships m WHERE m.tenant_id = t.id AND m.role = 'owner' LIMIT 1) AS owner_username
-           FROM pharmacy_tenants t ORDER BY t.created_at DESC`,
+           FROM pharmacy_tenants t
+           LEFT JOIN LATERAL (
+             SELECT a.details->>'subscriptionPeriod' AS subscription_period
+             FROM platform_activity a
+             WHERE a.tenant_id = t.id AND a.action = 'tenant_plan_updated'
+             ORDER BY a.created_at DESC, a.id DESC
+             LIMIT 1
+           ) latest_plan ON true
+           ORDER BY t.created_at DESC`,
         );
         return { status: 200, body: { tenants: tenants.rows } };
       }
@@ -756,6 +765,11 @@ export function createPlatformControl({ pool, bootstrapSecret, ownerInviteMailer
           const planCode = String(body.planCode || '').trim().slice(0, 40);
           const subscriptionStatus = String(body.subscriptionStatus || '').trim().slice(0, 40);
           if (!planCode || !subscriptionStatus) return apiError(400, 'Plan and subscription status are required.');
+          const hasPeriodField = Object.prototype.hasOwnProperty.call(body, 'subscriptionPeriod');
+          const requestedPeriod = hasPeriodField ? String(body.subscriptionPeriod || '').trim().toLowerCase() : '';
+          if (requestedPeriod && !SUBSCRIPTION_PERIODS.includes(requestedPeriod)) {
+            return apiError(400, 'Choose a valid renewal period.');
+          }
           const hasExpiryField = Object.prototype.hasOwnProperty.call(body, 'subscriptionExpiresAt');
           let expiresAt = null;
           if (hasExpiryField && body.subscriptionExpiresAt) {
@@ -764,6 +778,19 @@ export function createPlatformControl({ pool, bootstrapSecret, ownerInviteMailer
             expiresAt = parsed.toISOString();
           }
           const updated = await transaction(async (client) => {
+            // The renewal period is kept in the latest plan update event, so no schema change is needed.
+            let subscriptionPeriod = hasPeriodField ? requestedPeriod || null : undefined;
+            if (subscriptionPeriod === undefined) {
+              const previous = await client.query(
+                `SELECT details->>'subscriptionPeriod' AS subscription_period
+                 FROM platform_activity
+                 WHERE tenant_id = $1 AND action = 'tenant_plan_updated'
+                 ORDER BY created_at DESC, id DESC
+                 LIMIT 1`,
+                [tenantId],
+              );
+              subscriptionPeriod = previous.rows[0]?.subscription_period || null;
+            }
             const result = await client.query(
               `UPDATE pharmacy_tenants
                SET plan_code = $2,
@@ -775,8 +802,8 @@ export function createPlatformControl({ pool, bootstrapSecret, ownerInviteMailer
               [tenantId, planCode, subscriptionStatus, hasExpiryField, expiresAt],
             );
             if (!result.rowCount) return null;
-            await audit(client, admin.id, 'tenant_plan_updated', tenantId, { planCode, subscriptionStatus, subscriptionExpiresAt: expiresAt });
-            return result.rows[0];
+            await audit(client, admin.id, 'tenant_plan_updated', tenantId, { planCode, subscriptionStatus, subscriptionExpiresAt: expiresAt, subscriptionPeriod });
+            return { ...result.rows[0], subscription_period: subscriptionPeriod };
           });
           if (!updated) return apiError(404, 'Tenant not found.');
           return { status: 200, body: { tenant: updated } };

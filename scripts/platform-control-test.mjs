@@ -550,6 +550,91 @@ assert.match(invalidPrefix.body.error, /3-letter pharmacy ID prefix/);
 assert.equal(createdTenantQueries.length, tenantCreateQueriesBeforeInvalidPrefix,
   'an invalid prefix is rejected before starting a registration transaction');
 
+const planUpdateQueries = [];
+const storedPlanPeriod = 'monthly';
+const planUpdatePool = {
+  query: async (sql) => {
+    if (sql.includes('FROM platform_admin_sessions')) return { rows: [{ id: 'admin-1', email: 'admin@example.com' }] };
+    throw new Error(`Unexpected plan update pool query: ${sql}`);
+  },
+  connect: async () => ({
+    query: async (sql, params = []) => {
+      planUpdateQueries.push({ sql, params });
+      if (['BEGIN', 'COMMIT', 'ROLLBACK'].includes(sql)) return { rows: [], rowCount: 0 };
+      if (sql.startsWith("SELECT details->>'subscriptionPeriod'")) {
+        return { rows: [{ subscription_period: storedPlanPeriod }], rowCount: 1 };
+      }
+      if (sql.startsWith('UPDATE pharmacy_tenants')) {
+        return {
+          rows: [{
+            id: params[0],
+            slug: 'eclat',
+            name: 'Eclat Pharmacy Ltd',
+            status: 'active',
+            plan_code: params[1],
+            subscription_status: params[2],
+            subscription_expires_at: params[4],
+            created_at: '2026-01-01T00:00:00.000Z',
+            updated_at: '2026-01-02T00:00:00.000Z',
+          }],
+          rowCount: 1,
+        };
+      }
+      if (sql.startsWith('INSERT INTO platform_activity')) return { rows: [], rowCount: 1 };
+      throw new Error(`Unexpected plan update transaction query: ${sql}`);
+    },
+    release: () => undefined,
+  }),
+};
+const platformWithPlans = createPlatformControl({ pool: planUpdatePool, bootstrapSecret: '', ownerInviteMailer: null });
+const planTenantId = '44444444-4444-4444-8444-444444444444';
+const savedPlan = await platformWithPlans.handle({
+  method: 'PATCH',
+  route: `/api/platform/tenants/${planTenantId}`,
+  headers: tenantCreateHeaders,
+  body: {
+    planCode: 'standard',
+    subscriptionStatus: 'active',
+    subscriptionPeriod: 'quarterly',
+    subscriptionExpiresAt: '2027-04-01T20:59:59.000Z',
+  },
+});
+assert.equal(savedPlan.status, 200);
+assert.equal(savedPlan.body.tenant.subscription_period, 'quarterly', 'a saved renewal period is returned with the tenant');
+const planAudit = planUpdateQueries.find(({ sql }) => sql.startsWith('INSERT INTO platform_activity'));
+assert.equal(planAudit.params[2], 'tenant_plan_updated');
+assert.equal(JSON.parse(planAudit.params[3]).subscriptionPeriod, 'quarterly');
+assert.equal(planUpdateQueries.some(({ sql }) => sql.startsWith("SELECT details->>'subscriptionPeriod'")), false,
+  'an explicit renewal period does not need to read the previous one');
+const preservedPlan = await platformWithPlans.handle({
+  method: 'PATCH',
+  route: `/api/platform/tenants/${planTenantId}`,
+  headers: tenantCreateHeaders,
+  body: { planCode: 'standard', subscriptionStatus: 'active', subscriptionExpiresAt: '2027-05-01T20:59:59.000Z' },
+});
+assert.equal(preservedPlan.status, 200);
+assert.equal(preservedPlan.body.tenant.subscription_period, 'monthly', 'omitting the renewal period keeps the previous one');
+const preservedAudit = planUpdateQueries.filter(({ sql }) => sql.startsWith('INSERT INTO platform_activity')).at(-1);
+assert.equal(JSON.parse(preservedAudit.params[3]).subscriptionPeriod, 'monthly');
+const planQueriesBeforeInvalid = planUpdateQueries.length;
+const invalidPeriod = await platformWithPlans.handle({
+  method: 'PATCH',
+  route: `/api/platform/tenants/${planTenantId}`,
+  headers: tenantCreateHeaders,
+  body: { planCode: 'standard', subscriptionStatus: 'active', subscriptionPeriod: 'every_decade' },
+});
+assert.equal(invalidPeriod.status, 400);
+assert.match(invalidPeriod.body.error, /valid renewal period/);
+assert.equal(planUpdateQueries.length, planQueriesBeforeInvalid, 'an invalid renewal period is rejected before starting a transaction');
+const clearedPlan = await platformWithPlans.handle({
+  method: 'PATCH',
+  route: `/api/platform/tenants/${planTenantId}`,
+  headers: tenantCreateHeaders,
+  body: { planCode: 'standard', subscriptionStatus: 'active', subscriptionPeriod: null },
+});
+assert.equal(clearedPlan.status, 200);
+assert.equal(clearedPlan.body.tenant.subscription_period, null, 'clearing the renewal period stores no period');
+
 const resetAdminId = '22222222-2222-4222-8222-222222222222';
 const resetRows = new Map();
 const resetQueries = [];

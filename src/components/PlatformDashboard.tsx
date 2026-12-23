@@ -5,6 +5,7 @@ import {
 } from 'lucide-react';
 import { SearchInput } from '@/components/ui';
 import { pharmacyPrefixFromName } from '@/lib/pharmacy-id';
+import { dateInputValue, nextExpiryForPeriod, SUBSCRIPTION_PERIOD_OPTIONS, subscriptionPeriodLabel } from '@/lib/subscription-period';
 import { URS_PRIORITIES } from '@/lib/urs';
 
 type Tenant = {
@@ -15,6 +16,7 @@ type Tenant = {
   status: 'provisioning' | 'active' | 'suspended';
   plan_code: string;
   subscription_status: string;
+  subscription_period?: string | null;
   subscription_expires_at?: string | null;
   owner_email?: string | null;
   owner_display_name?: string | null;
@@ -169,6 +171,8 @@ const PLAN_OPTIONS: PlanOption[] = [
   },
 ];
 
+const SUBSCRIPTION_STATUS_OPTIONS = ['trial', 'active', 'past_due', 'expired', 'cancelled'];
+
 const TOKEN_KEY = 'pharmacy-platform-session';
 class ApiError extends Error {
   status: number;
@@ -300,6 +304,52 @@ const ModalFeedback = ({ feedback }: { feedback: InviteFeedback | null }) => {
         </div>
       </div>
     </div>
+  );
+};
+
+const PlanSettingsForm = ({ tenant, saving, onSubmit }: {
+  tenant: Tenant;
+  saving: boolean;
+  onSubmit: (event: FormEvent<HTMLFormElement>, tenant: Tenant) => void;
+}) => {
+  const [period, setPeriod] = useState(() => (SUBSCRIPTION_PERIOD_OPTIONS.some((option) => option.value === tenant.subscription_period) ? tenant.subscription_period || '' : ''));
+  const [expiryDate, setExpiryDate] = useState(() => (tenant.subscription_expires_at ? dateInputValue(new Date(tenant.subscription_expires_at)) : ''));
+  const updatePeriod = (value: string) => {
+    setPeriod(value);
+    const nextExpiry = nextExpiryForPeriod(value, tenant.subscription_expires_at);
+    if (nextExpiry) setExpiryDate(nextExpiry);
+  };
+  return (
+    <form onSubmit={(event) => void onSubmit(event, tenant)} className="border-t border-slate-100 p-4">
+      <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-[minmax(0,0.95fr)_minmax(0,1fr)_minmax(0,1.25fr)_minmax(0,1.05fr)_auto] lg:items-end">
+        <label className="block min-w-0 text-xs font-medium text-slate-600">Package
+          <select aria-label={`${tenant.name} plan`} name="plan" defaultValue={tenant.plan_code} className={`${fieldClass} mt-1`}>
+            {!PLAN_OPTIONS.some((option) => option.value === tenant.plan_code) && <option value={tenant.plan_code}>{label(tenant.plan_code)}</option>}
+            {PLAN_OPTIONS.map((option) => <option key={option.value} value={option.value}>{option.label}</option>)}
+          </select>
+        </label>
+        <label className="block min-w-0 text-xs font-medium text-slate-600">Subscription status
+          <select aria-label={`${tenant.name} subscription`} name="subscription" defaultValue={tenant.subscription_status} className={`${fieldClass} mt-1`}>
+            {!SUBSCRIPTION_STATUS_OPTIONS.includes(tenant.subscription_status) && <option value={tenant.subscription_status}>{label(tenant.subscription_status)}</option>}
+            {SUBSCRIPTION_STATUS_OPTIONS.map((option) => <option key={option} value={option}>{label(option)}</option>)}
+          </select>
+        </label>
+        <label className="block min-w-0 text-xs font-medium text-slate-600">Renewal period
+          <select aria-label={`${tenant.name} renewal period`} name="subscriptionPeriod" value={period} onChange={(event) => updatePeriod(event.currentTarget.value)} className={`${fieldClass} mt-1`}>
+            <option value="">Custom / not set</option>
+            {SUBSCRIPTION_PERIOD_OPTIONS.map((option) => <option key={option.value} value={option.value}>{option.label}</option>)}
+          </select>
+        </label>
+        <label className="block min-w-0 text-xs font-medium text-slate-600">Expiry date
+          <input aria-label={`${tenant.name} subscription expiry`} name="subscriptionExpiresAt" type="date" value={expiryDate} onChange={(event) => setExpiryDate(event.currentTarget.value)} className={`${fieldClass} mt-1`} />
+        </label>
+        <button className={`${buttonClass} h-[38px]`} disabled={saving}>
+          {saving && <Loader2 size={14} className="animate-spin" />}
+          {saving ? 'Saving…' : 'Save plan'}
+        </button>
+      </div>
+      <p className="mt-2.5 text-[11px] leading-5 text-slate-500">Choosing a renewal period fills the expiry date from today, or extends the current expiry date if it is still in the future. You can still adjust the date before saving.</p>
+    </form>
   );
 };
 
@@ -583,12 +633,14 @@ export function PlatformDashboard() {
     setError('');
     try {
       const expiresValue = String(data.get('subscriptionExpiresAt') || '').trim();
+      const periodValue = String(data.get('subscriptionPeriod') || '').trim();
       await request(`/api/platform/tenants/${tenant.id}`, token, {
         planCode: data.get('plan'),
         subscriptionStatus: data.get('subscription'),
+        subscriptionPeriod: periodValue || null,
         subscriptionExpiresAt: expiresValue ? new Date(`${expiresValue}T23:59:59`).toISOString() : null,
       }, 'PATCH');
-      setPlanNotice({ tenantId: tenant.id, kind: 'success', message: 'Package, subscription status and expiry saved.' });
+      setPlanNotice({ tenantId: tenant.id, kind: 'success', message: 'Package, subscription status, renewal period and expiry saved.' });
       await load(token);
     } catch (cause) {
       setPlanNotice({ tenantId: tenant.id, kind: 'error', message: cause instanceof Error ? cause.message : String(cause) });
@@ -1350,6 +1402,7 @@ export function PlatformDashboard() {
                               </div>
                               <div className="mt-3 flex flex-wrap items-center gap-x-4 gap-y-1 text-xs text-slate-600">
                                 <span>Subscription <strong className="font-semibold text-slate-800">{label(tenant.subscription_status)}</strong></span>
+                                {tenant.subscription_period && <span>Renewal <strong className="font-semibold text-slate-800">{subscriptionPeriodLabel(tenant.subscription_period)}</strong></span>}
                                 <span>Expires <strong className="font-semibold text-slate-800">{formatDate(tenant.subscription_expires_at)}</strong></span>
                               </div>
                               <p className="mt-2 text-xs leading-5 text-slate-500">{plan.tagline}</p>
@@ -1381,30 +1434,16 @@ export function PlatformDashboard() {
                               <summary className="flex cursor-pointer list-none flex-wrap items-center justify-between gap-3 px-4 py-3 [&::-webkit-details-marker]:hidden">
                                 <div>
                                   <h4 className="flex items-center gap-2 text-sm font-semibold text-slate-900"><Layers size={15} className="text-teal-700" />Package &amp; subscription settings</h4>
-                                  <p className="mt-0.5 text-xs text-slate-500">Current: {plan.label} · {label(tenant.subscription_status)} · Expires {formatDate(tenant.subscription_expires_at)}</p>
+                                  <p className="mt-0.5 text-xs text-slate-500">Current: {plan.label} · {label(tenant.subscription_status)}{tenant.subscription_period ? ` · ${subscriptionPeriodLabel(tenant.subscription_period)}` : ''} · Expires {formatDate(tenant.subscription_expires_at)}</p>
                                 </div>
                                 <span className="inline-flex items-center gap-1 rounded-lg border border-slate-200 bg-slate-50 px-2.5 py-1.5 text-xs font-semibold text-slate-600 group-open:bg-teal-50 group-open:text-teal-800">Edit<ChevronDown size={14} className="transition-transform group-open:rotate-180" /></span>
                               </summary>
-                              <form key={`${tenant.id}-${tenant.plan_code}-${tenant.subscription_status}-${tenant.subscription_expires_at || ''}`} onSubmit={(event) => void savePlan(event, tenant)} className="border-t border-slate-100 p-4">
-                                <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-[minmax(0,1.1fr)_minmax(0,1fr)_minmax(0,1fr)_auto] lg:items-end">
-                                  <label className="block text-xs font-medium text-slate-600">Package
-                                    <select aria-label={`${tenant.name} plan`} name="plan" defaultValue={tenant.plan_code} className={`${fieldClass} mt-1`}>
-                                      {!PLAN_OPTIONS.some((option) => option.value === tenant.plan_code) && <option value={tenant.plan_code}>{label(tenant.plan_code)}</option>}
-                                      {PLAN_OPTIONS.map((option) => <option key={option.value} value={option.value}>{option.label}</option>)}
-                                    </select>
-                                  </label>
-                                  <label className="block text-xs font-medium text-slate-600">Subscription status
-                                    <input aria-label={`${tenant.name} subscription`} name="subscription" list="platform-subscription-statuses" defaultValue={tenant.subscription_status} className={`${fieldClass} mt-1`} placeholder="trial, active, expired" />
-                                  </label>
-                                  <label className="block text-xs font-medium text-slate-600">Expiry date
-                                    <input aria-label={`${tenant.name} subscription expiry`} name="subscriptionExpiresAt" type="date" defaultValue={tenant.subscription_expires_at ? new Date(tenant.subscription_expires_at).toISOString().slice(0, 10) : ''} className={`${fieldClass} mt-1`} />
-                                  </label>
-                                  <button className={buttonClass} disabled={savingPlanTenantId === tenant.id}>
-                                    {savingPlanTenantId === tenant.id && <Loader2 size={14} className="animate-spin" />}
-                                    {savingPlanTenantId === tenant.id ? 'Saving…' : 'Save plan'}
-                                  </button>
-                                </div>
-                              </form>
+                              <PlanSettingsForm
+                                key={`${tenant.id}-${tenant.plan_code}-${tenant.subscription_status}-${tenant.subscription_period || ''}-${tenant.subscription_expires_at || ''}`}
+                                tenant={tenant}
+                                saving={savingPlanTenantId === tenant.id}
+                                onSubmit={savePlan}
+                              />
                             </details>
                           </div>
                         </article>
@@ -1414,13 +1453,6 @@ export function PlatformDashboard() {
                   <p className="mt-5 text-xs leading-5 text-slate-500">Reinviting replaces the previous activation link immediately. New subscription tokens are shown once after creation. Suspending a tenant signs out its owner sessions.</p>
                 </>
               )}
-              <datalist id="platform-subscription-statuses">
-                <option value="trial" />
-                <option value="active" />
-                <option value="past_due" />
-                <option value="expired" />
-                <option value="cancelled" />
-              </datalist>
             </div>
           )}
           {view === 'orders' && (
