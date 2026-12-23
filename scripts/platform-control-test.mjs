@@ -189,6 +189,7 @@ assert.equal(brevoRequests[0].options.headers.Authorization, undefined, 'Brevo r
 assert.equal(brevoRequests[0].options.headers['User-Agent'], 'pharmacy-manager');
 assert.deepEqual(brevoRequests[0].body.sender, { name: 'Pharmacy Manager', email: 'no-reply@example.com' });
 assert.deepEqual(brevoRequests[0].body.to, [{ email: 'owner@example.com' }]);
+assert.deepEqual(brevoRequests[0].body.replyTo, { email: 'nayotecsolutions@gmail.com' }, 'replies go to the monitored Gmail address');
 assert.match(brevoRequests[0].body.textContent, /Pharmacy ID: PH123/);
 assert.match(brevoRequests[0].body.textContent, /https:\/\/pharmacy-manager\.example\/tenant\?invite=one_time_test_token/);
 assert.doesNotMatch(brevoRequests[0].body.textContent, /Redeem invite/, 'Brevo invitation text does not ask for manual token redemption');
@@ -288,6 +289,7 @@ assert.equal(resendRequests[0].options.headers.Authorization, 'Bearer test-resen
 assert.equal(resendRequests[0].options.headers['User-Agent'], 'pharmacy-manager');
 assert.equal(resendRequests[0].body.from, 'Pharmacy Manager <no-reply@example.com>');
 assert.equal(resendRequests[0].body.to, 'owner@example.com');
+assert.equal(resendRequests[0].body.reply_to, 'nayotecsolutions@gmail.com', 'Resend emails also reply to the monitored Gmail address');
 assert.match(resendRequests[0].body.text, /Pharmacy ID: PH123/);
 assert.match(resendRequests[0].body.text, /https:\/\/pharmacy-manager\.example\/tenant\?invite=one_time_test_token/);
 assert.doesNotMatch(resendRequests[0].body.text, /Redeem invite/, 'Resend invitation text does not ask for manual token redemption');

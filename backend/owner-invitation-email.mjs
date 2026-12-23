@@ -6,6 +6,7 @@ const VENDOR_SIGNATURE = {
   email: 'nayotecsolutions@gmail.com',
   phones: ['+256 778 453 970', '+256 757 138 745'],
 };
+const REPLY_TO_EMAIL = VENDOR_SIGNATURE.email;
 const PRIORITY_MEANINGS = { normal: 'reply within 2 weeks', high: 'reply within 7 days', urgent: 'reply within 2 days' };
 const prioritySummary = (value) => {
   const key = String(value || '').toLowerCase();
@@ -105,6 +106,7 @@ export function createOwnerInviteMailer(env = process.env, fetchImpl = globalThi
             body: JSON.stringify({
               sender: brevoSender,
               to: [{ email }],
+              replyTo: { email: REPLY_TO_EMAIL },
               subject,
               textContent: `${text}${signatureText()}`,
               ...(html ? { htmlContent: `${html}${signatureHtml()}` } : {}),
@@ -123,6 +125,7 @@ export function createOwnerInviteMailer(env = process.env, fetchImpl = globalThi
             body: JSON.stringify({
               from: String(env.RESEND_FROM).trim(),
               to: email,
+              reply_to: REPLY_TO_EMAIL,
               subject,
               text: `${text}${signatureText()}`,
               ...(html ? { html: `${html}${signatureHtml()}` } : {}),
