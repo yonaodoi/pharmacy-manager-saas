@@ -32,6 +32,7 @@ import { createPlatformControl } from './platform-control.mjs';
 import { ensurePlatformAdminPasswordResetSchema } from './platform-admin-password-reset-migration.mjs';
 import { ensurePlatformSubscriptionSchema } from './platform-subscription-migration.mjs';
 import { ensureTenantOwnerPasswordResetSchema } from './tenant-owner-password-reset-migration.mjs';
+import { ensurePharmacyIdSchema } from './pharmacy-id-migration.mjs';
 import { createOwnerInviteMailer } from './owner-invitation-email.mjs';
 import { createReleasePublisher, deployedVersion } from './release-publisher.mjs';
 import { createTenantAuth } from './tenant-auth.mjs';
@@ -129,6 +130,17 @@ if (platformPool) {
   } catch (error) {
     console.error(
       'Tenant owner password reset schema migration failed; owner password recovery is unavailable until it is applied:',
+      error.code || error.message,
+    );
+  }
+  try {
+    const migrated = await ensurePharmacyIdSchema(platformPool);
+    console.info(migrated
+      ? 'Applied the short pharmacy ID schema migration.'
+      : 'Short pharmacy ID schema is already present.');
+  } catch (error) {
+    console.error(
+      'Short pharmacy ID schema migration failed; registering new pharmacies is unavailable until it is applied:',
       error.code || error.message,
     );
   }

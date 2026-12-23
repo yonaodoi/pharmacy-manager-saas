@@ -1,5 +1,6 @@
 import crypto from 'node:crypto';
 import { promisify } from 'node:util';
+import { isValidPharmacyId, normalizePharmacyId } from './pharmacy-ids.mjs';
 
 const scrypt = promisify(crypto.scrypt);
 const SESSION_TTL_MS = 12 * 60 * 60 * 1000;
@@ -167,11 +168,11 @@ export function createTenantAuth({ pool, ownerInviteMailer = null }) {
   }
 
   async function signIn(body) {
-    const pharmacyId = String(body.pharmacyId || '').trim().toUpperCase();
+    const pharmacyId = normalizePharmacyId(body.pharmacyId);
     // Usernames match case-insensitively; the stored username keeps the owner's capitalization.
     const username = String(body.username || '').trim().toLowerCase();
     const password = String(body.password || '');
-    if (!/^PH-[0-9A-F]{16}$/.test(pharmacyId) || !/^[a-z0-9][a-z0-9._-]{2,29}$/.test(username) || password.length < 12 || password.length > 1024) {
+    if (!isValidPharmacyId(pharmacyId) || !/^[a-z0-9][a-z0-9._-]{2,29}$/.test(username) || password.length < 12 || password.length > 1024) {
       return apiError(400, 'Enter a valid pharmacy ID, username, and password.');
     }
 
@@ -224,9 +225,9 @@ export function createTenantAuth({ pool, ownerInviteMailer = null }) {
 
   async function requestPasswordReset(body) {
     const generic = { status: 200, body: { ok: true, message: PASSWORD_RESET_MESSAGE } };
-    const pharmacyId = String(body.pharmacyId || '').trim().toUpperCase();
+    const pharmacyId = normalizePharmacyId(body.pharmacyId);
     const username = String(body.username || '').trim().toLowerCase();
-    if (!/^PH-[0-9A-F]{16}$/.test(pharmacyId) || !/^[a-z0-9][a-z0-9._-]{2,29}$/.test(username)) return generic;
+    if (!isValidPharmacyId(pharmacyId) || !/^[a-z0-9][a-z0-9._-]{2,29}$/.test(username)) return generic;
 
     const subjectHash = hashToken(`tenant-password-reset:${pharmacyId}\0${username}`);
     const resetToken = crypto.randomBytes(32).toString('base64url');

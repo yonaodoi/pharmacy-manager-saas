@@ -12,7 +12,7 @@ const identityRow = {
   display_name: 'Owner',
   role: 'owner',
   tenant_id: 'tenant-1',
-  pharmacy_id: 'PH-0123456789ABCDEF',
+  pharmacy_id: 'EPL-0001',
   slug: 'northside',
   name: 'Northside Pharmacy',
   tenant_status: 'active',
@@ -29,7 +29,7 @@ const pool = {
 const identity = await resolveTenantRequestIdentity(pool, { authorization: `Bearer ${token}` });
 assert.equal(identity.tenantId, 'tenant-1');
 assert.equal(identity.tenantSlug, 'northside');
-assert.equal(identity.tenantPharmacyId, 'PH-0123456789ABCDEF');
+assert.equal(identity.tenantPharmacyId, 'EPL-0001');
 assert.equal(identity.ownerUsername, 'OwnerOne');
 await assert.rejects(
   resolveTenantRequestIdentity(pool, {}),

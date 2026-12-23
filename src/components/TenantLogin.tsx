@@ -3,6 +3,7 @@ import { AlertCircle, ArrowRight, Building2, CheckCircle2, KeyRound, Loader2, Sh
 import { VendorCredit } from '@/components/Vendor';
 import { tenantRequest as request } from '@/lib/tenant-api';
 import { setTenantSessionToken, tenantSessionToken } from '@/lib/local-db';
+import { PHARMACY_ID_INPUT_PATTERN, PHARMACY_ID_PLACEHOLDER } from '@/lib/pharmacy-id';
 
 const INVITE_REDEEMED_KEY = 'pharmacy-tenant-invite-redeemed';
 const REDEEMED_INVITE_TOKEN_KEY = 'pharmacy-tenant-redeemed-token';
@@ -199,7 +200,7 @@ export function TenantLogin() {
               {notice && <div role="status" className="flex items-start gap-2.5 rounded-xl border border-emerald-200 bg-emerald-50 px-3.5 py-3 text-sm text-emerald-800"><CheckCircle2 size={17} className="mt-0.5 shrink-0" /><span>{notice}</span></div>}
               {mode === 'signin' && (
                 <>
-                  <div><label className="mb-1.5 block text-sm font-medium text-slate-700" htmlFor="tenant-pharmacy-id">Pharmacy ID</label><input id="tenant-pharmacy-id" className={`${fieldClass} font-mono uppercase tracking-wide`} name="pharmacyId" autoComplete="organization" required pattern="PH-[0-9A-Fa-f]{16}" placeholder="PH-XXXXXXXXXXXXXXXX" /></div>
+                  <div><label className="mb-1.5 block text-sm font-medium text-slate-700" htmlFor="tenant-pharmacy-id">Pharmacy ID</label><input id="tenant-pharmacy-id" className={`${fieldClass} font-mono uppercase tracking-wide`} name="pharmacyId" autoComplete="organization" required pattern={PHARMACY_ID_INPUT_PATTERN} placeholder={PHARMACY_ID_PLACEHOLDER} /></div>
                   <div><label className="mb-1.5 block text-sm font-medium text-slate-700" htmlFor="tenant-username">Username</label><input id="tenant-username" className={fieldClass} name="username" autoComplete="off" required minLength={3} maxLength={30} pattern="[A-Za-z0-9][A-Za-z0-9._-]{2,29}" placeholder="Your pharmacy username" /></div>
                   <div><label className="mb-1.5 block text-sm font-medium text-slate-700" htmlFor="tenant-password">Password</label><input id="tenant-password" className={fieldClass} name="password" type="password" autoComplete="current-password" minLength={12} required placeholder="Enter your account password" /></div>
                   <div className="flex justify-end">
@@ -219,7 +220,7 @@ export function TenantLogin() {
               )}
               {mode === 'forgot' && (
                 <>
-                  <div><label className="mb-1.5 block text-sm font-medium text-slate-700" htmlFor="tenant-reset-pharmacy-id">Pharmacy ID</label><input id="tenant-reset-pharmacy-id" className={`${fieldClass} font-mono uppercase tracking-wide`} name="pharmacyId" autoComplete="organization" required pattern="PH-[0-9A-Fa-f]{16}" placeholder="PH-XXXXXXXXXXXXXXXX" /></div>
+                  <div><label className="mb-1.5 block text-sm font-medium text-slate-700" htmlFor="tenant-reset-pharmacy-id">Pharmacy ID</label><input id="tenant-reset-pharmacy-id" className={`${fieldClass} font-mono uppercase tracking-wide`} name="pharmacyId" autoComplete="organization" required pattern={PHARMACY_ID_INPUT_PATTERN} placeholder={PHARMACY_ID_PLACEHOLDER} /></div>
                   <div><label className="mb-1.5 block text-sm font-medium text-slate-700" htmlFor="tenant-reset-username">Username</label><input id="tenant-reset-username" className={fieldClass} name="username" autoComplete="off" required minLength={3} maxLength={30} pattern="[A-Za-z0-9][A-Za-z0-9._-]{2,29}" placeholder="Your pharmacy username" /></div>
                 </>
               )}

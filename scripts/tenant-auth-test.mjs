@@ -15,7 +15,7 @@ const owner = {
   display_name: 'Pharmacy Owner',
   role: 'owner',
   tenant_id: 'tenant-1',
-  pharmacy_id: 'PH-0123ABCDEF456789',
+  pharmacy_id: 'EPL-0001',
   slug: 'northside',
   name: 'Northside Pharmacy',
 };
@@ -302,6 +302,21 @@ assert.equal(signedIn.status, 200, 'the owner can sign in case-insensitively to 
 assert.equal(signedIn.body.tenant.pharmacyId, owner.pharmacy_id);
 assert.equal(signedIn.body.owner.username, 'OwnerOne', 'sign-in returns the username with the capitalization the owner typed');
 
+const sessionsBeforeLegacy = new Set(sessions.keys());
+const shortPharmacyId = owner.pharmacy_id;
+owner.pharmacy_id = 'PH-0123ABCDEF456789';
+const legacySignedIn = await auth.handle({
+  method: 'POST',
+  route: '/api/tenant-auth/signin',
+  headers: {},
+  body: { pharmacyId: owner.pharmacy_id.toLowerCase(), username: owner.username, password: 'a-secure-owner-password' },
+});
+assert.equal(legacySignedIn.status, 200, 'legacy PH-... pharmacy IDs remain accepted during rollout');
+owner.pharmacy_id = shortPharmacyId;
+for (const key of sessions.keys()) {
+  if (!sessionsBeforeLegacy.has(key)) sessions.delete(key);
+}
+
 const wrongPassword = await auth.handle({
   method: 'POST',
   route: '/api/tenant-auth/signin',
@@ -336,6 +351,13 @@ const invalidUsername = await auth.handle({
   body: { pharmacyId: owner.pharmacy_id, username: 'x', password: 'a-secure-owner-password' },
 });
 assert.equal(invalidUsername.status, 400, 'usernames outside the supported format are rejected');
+const invalidPharmacyId = await auth.handle({
+  method: 'POST',
+  route: '/api/tenant-auth/signin',
+  headers: {},
+  body: { pharmacyId: 'AB-0001', username: owner.username, password: 'a-secure-owner-password' },
+});
+assert.equal(invalidPharmacyId.status, 400, 'short pharmacy IDs need three letters and at least four digits');
 
 // Owner-requested password reset: generic response, hash-only token, one-time use, session revocation.
 assert.equal(sessions.size, 2, 'the owner has two active sessions before resetting the password');

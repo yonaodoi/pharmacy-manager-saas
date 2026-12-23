@@ -4,6 +4,7 @@ import {
   LogOut, Link2, Mail, Phone, Plus, PlayCircle, RefreshCw, Rocket, ShieldCheck, Sparkles, UserRound, Users, XCircle,
 } from 'lucide-react';
 import { SearchInput } from '@/components/ui';
+import { pharmacyPrefixFromName } from '@/lib/pharmacy-id';
 import { URS_PRIORITIES } from '@/lib/urs';
 
 type Tenant = {
@@ -340,7 +341,9 @@ export function PlatformDashboard() {
   const [createOpen, setCreateOpen] = useState(false);
   const [tenantName, setTenantName] = useState('');
   const [tenantSlug, setTenantSlug] = useState('');
+  const [tenantPrefix, setTenantPrefix] = useState('');
   const [slugManuallyEdited, setSlugManuallyEdited] = useState(false);
+  const [prefixManuallyEdited, setPrefixManuallyEdited] = useState(false);
   const [createError, setCreateError] = useState('');
   const [adminError, setAdminError] = useState('');
   const [tokenError, setTokenError] = useState('');
@@ -498,12 +501,16 @@ export function PlatformDashboard() {
     const data = new FormData(event.currentTarget);
     setCreateError('');
     try {
-      await request('/api/platform/tenants', token, { name: data.get('name'), slug: data.get('slug') });
+      const result = await request<{ tenant: Tenant }>('/api/platform/tenants', token, {
+        name: data.get('name'),
+        slug: data.get('slug'),
+        prefix: data.get('prefix'),
+      });
       setCreateOpen(false);
       resetTenantForm();
       setPharmacyQuery('');
       setPharmacyFilter('all');
-      setNotice('Pharmacy registered. You can now set its package and invite the owner.');
+      setNotice(`Pharmacy registered as ${result.tenant.pharmacy_id}. You can now set its package and invite the owner.`);
       await load(token);
       navigate('pharmacies');
     } catch (cause) { setCreateError(cause instanceof Error ? cause.message : String(cause)); }
@@ -530,16 +537,24 @@ export function PlatformDashboard() {
   const resetTenantForm = () => {
     setTenantName('');
     setTenantSlug('');
+    setTenantPrefix('');
     setSlugManuallyEdited(false);
+    setPrefixManuallyEdited(false);
     setCreateError('');
   };
   const updateTenantName = (name: string) => {
     setTenantName(name);
     if (!slugManuallyEdited) setTenantSlug(tenantSlugFromName(name));
+    if (!prefixManuallyEdited) setTenantPrefix(pharmacyPrefixFromName(name));
   };
   const updateTenantSlug = (slug: string) => {
     setTenantSlug(slug);
     setSlugManuallyEdited(slug !== tenantSlugFromName(tenantName));
+  };
+  const updateTenantPrefix = (prefix: string) => {
+    const nextPrefix = prefix.replace(/[^a-zA-Z]/g, '').toUpperCase().slice(0, 3);
+    setTenantPrefix(nextPrefix);
+    setPrefixManuallyEdited(nextPrefix !== pharmacyPrefixFromName(tenantName));
   };
   const openTenantForm = () => {
     resetTenantForm();
@@ -1826,7 +1841,8 @@ export function PlatformDashboard() {
             <p className="mb-4 mt-1 text-sm text-slate-500">Add the pharmacy to the control plane, then configure its package and invite the owner.</p>
             {createError && <div role="alert" className="mb-4 flex items-start gap-2 rounded-xl border border-red-200 bg-red-50 p-3 text-sm text-red-800"><CircleAlert size={16} className="mt-0.5 shrink-0" />{createError}</div>}
             <label className="mb-4 block text-sm font-medium text-slate-700">Pharmacy name<input name="name" className={`${fieldClass} mt-1`} value={tenantName} onChange={(event) => updateTenantName(event.currentTarget.value)} required minLength={2} maxLength={120} /></label>
-            <label className="mb-5 block text-sm font-medium text-slate-700">Pharmacy short ID<input name="slug" className={`${fieldClass} mt-1`} value={tenantSlug} onChange={(event) => updateTenantSlug(event.currentTarget.value)} required maxLength={50} pattern={"[a-z0-9](?:[a-z0-9\\-]{0,48}[a-z0-9])"} autoCapitalize="none" /><span className="mt-1 block text-xs leading-5 text-slate-500">Suggested from the pharmacy name. Use lowercase letters, numbers and hyphens; keep it unique. You can edit it.</span></label>
+            <label className="mb-4 block text-sm font-medium text-slate-700">Pharmacy ID prefix<input name="prefix" className={`${fieldClass} mt-1 font-mono uppercase tracking-wide`} value={tenantPrefix} onChange={(event) => updateTenantPrefix(event.currentTarget.value)} required minLength={3} maxLength={3} pattern="[A-Z]{3}" autoCapitalize="characters" autoComplete="off" spellCheck={false} /><span className="mt-1 block text-xs leading-5 text-slate-500">Three letters suggested from the pharmacy name. The number is assigned automatically in ascending order, for example <span className="font-mono font-medium text-slate-700">{tenantPrefix.length === 3 ? tenantPrefix : 'EPL'}-0001</span>.</span></label>
+            <label className="mb-5 block text-sm font-medium text-slate-700">Workspace slug<input name="slug" className={`${fieldClass} mt-1`} value={tenantSlug} onChange={(event) => updateTenantSlug(event.currentTarget.value)} required maxLength={50} pattern={"[a-z0-9](?:[a-z0-9\\-]{0,48}[a-z0-9])"} autoCapitalize="none" /><span className="mt-1 block text-xs leading-5 text-slate-500">Suggested from the pharmacy name. Use lowercase letters, numbers and hyphens; keep it unique. You can edit it.</span></label>
             <div className="flex justify-end gap-2"><button type="button" className="rounded-lg border border-slate-300 bg-white px-4 py-2 text-sm font-medium text-slate-700 hover:bg-slate-50" onClick={closeTenantForm}>Cancel</button><button className={buttonClass}>Register</button></div>
           </form>
         </ModalShell>

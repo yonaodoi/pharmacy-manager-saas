@@ -1,6 +1,7 @@
 import crypto from 'node:crypto';
 import { parseDeployHook } from './release-publisher.mjs';
 import { createUrsAssistant } from './urs-assistant.mjs';
+import { formatPharmacyId, normalizePharmacyPrefix, pharmacyPrefixFromName } from './pharmacy-ids.mjs';
 
 const SESSION_TTL_MS = 12 * 60 * 60 * 1000;
 const PASSWORD_RESET_TTL_MS = 30 * 60 * 1000;
@@ -698,15 +699,22 @@ export function createPlatformControl({ pool, bootstrapSecret, ownerInviteMailer
       if (route === '/api/platform/tenants' && method === 'POST') {
         const name = String(body.name || '').trim().slice(0, 120);
         const slug = String(body.slug || '').trim().toLowerCase();
+        const suppliedPrefix = String(body.prefix || '').trim();
+        const prefix = suppliedPrefix ? normalizePharmacyPrefix(suppliedPrefix) : pharmacyPrefixFromName(name);
         if (name.length < 2 || !validSlug(slug)) return apiError(400, 'Enter a tenant name and a valid URL-safe slug.');
+        if (!prefix) return apiError(400, 'Enter a 3-letter pharmacy ID prefix.');
+        const planCode = String(body.planCode || 'trial').trim().slice(0, 40);
+        const subscriptionStatus = String(body.subscriptionStatus || 'trial').trim().slice(0, 40);
         const created = await transaction(async (client) => {
+          const next = await client.query("SELECT nextval('pharmacy_tenant_number_seq') AS number");
+          const pharmacyId = formatPharmacyId(prefix, next.rows[0]?.number);
           const result = await client.query(
-            `INSERT INTO pharmacy_tenants (name, slug, status, plan_code, subscription_status)
-             VALUES ($1, $2, 'provisioning', $3, $4)
+            `INSERT INTO pharmacy_tenants (pharmacy_id, name, slug, status, plan_code, subscription_status)
+             VALUES ($1, $2, $3, 'provisioning', $4, $5)
              RETURNING id, pharmacy_id, slug, name, status, plan_code, subscription_status, subscription_expires_at, created_at, updated_at`,
-            [name, slug, String(body.planCode || 'trial').trim().slice(0, 40), String(body.subscriptionStatus || 'trial').trim().slice(0, 40)],
+            [pharmacyId, name, slug, planCode, subscriptionStatus],
           );
-          await audit(client, admin.id, 'tenant_created', result.rows[0].id, { name, slug });
+          await audit(client, admin.id, 'tenant_created', result.rows[0].id, { name, slug, pharmacyId });
           return result.rows[0];
         });
         return { status: 201, body: { tenant: created } };
@@ -987,6 +995,10 @@ export function createPlatformControl({ pool, bootstrapSecret, ownerInviteMailer
     } catch (error) {
       if (error?.code === 'owner_invite_email_delivery_failed') return apiError(502, error.message);
       if (error?.code === 'urs_email_delivery_failed') return apiError(502, error.message);
+      if ((error?.code === '42P01' || error?.code === '42883')
+        && /pharmacy_tenant_number_seq|nextval/.test(String(error?.message || ''))) {
+        return apiError(503, 'Pharmacy ID numbering is not configured. Apply migration 009_short_pharmacy_ids.sql.');
+      }
       if (error?.code === '23505') return apiError(409, 'That email, tenant slug, or account already exists.');
       console.error('Platform control request failed:', error.message);
       return apiError(500, 'Platform control request failed.');

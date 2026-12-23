@@ -3,6 +3,8 @@ import crypto from 'node:crypto';
 import { readFile } from 'node:fs/promises';
 import { createPlatformControl, createTenantScope, withTenantTransaction } from '../backend/platform-control.mjs';
 import { ensurePlatformAdminPasswordResetSchema } from '../backend/platform-admin-password-reset-migration.mjs';
+import { ensurePharmacyIdSchema } from '../backend/pharmacy-id-migration.mjs';
+import { formatPharmacyId, isValidPharmacyId, normalizePharmacyPrefix, pharmacyPrefixFromName } from '../backend/pharmacy-ids.mjs';
 import { createOwnerInviteMailer } from '../backend/owner-invitation-email.mjs';
 import { createReleasePublisher, deployedVersion } from '../backend/release-publisher.mjs';
 import { createTenantBusinessStore } from '../backend/tenant-business-store.mjs';
@@ -381,7 +383,7 @@ const invitationPool = {
         inviteQueryLog.push(sql);
         if (['BEGIN', 'COMMIT', 'ROLLBACK'].includes(sql)) return { rows: [], rowCount: 0 };
         if (sql.startsWith('SELECT id, pharmacy_id, name FROM pharmacy_tenants')) {
-          return { rows: [{ id: inviteTenantId, pharmacy_id: 'PH123', name: 'North Pharmacy' }], rowCount: 1 };
+          return { rows: [{ id: inviteTenantId, pharmacy_id: 'EPL-0001', name: 'North Pharmacy' }], rowCount: 1 };
         }
         if (sql.includes('FROM tenant_memberships') && sql.includes('FOR UPDATE')) return { rows: [], rowCount: 0 };
         if (sql.startsWith('INSERT INTO tenant_memberships')) {
@@ -441,6 +443,116 @@ const failedDelivery = await createPlatformControl({
 assert.equal(failedDelivery.status, 502);
 assert.match(failedDelivery.body.error, /No invitation was saved/);
 assert.ok(inviteQueryLog.includes('ROLLBACK'), 'failed email delivery rolls back the invitation');
+
+assert.equal(pharmacyPrefixFromName('Eclat Pharmacy Ltd'), 'EPL', 'pharmacy prefixes come from the first letters of the name');
+assert.equal(pharmacyPrefixFromName('Northside Pharmacy'), 'NPO', 'short names are completed from the name letters');
+assert.equal(pharmacyPrefixFromName('Pharmacy'), 'PHA', 'single-word names use their first three letters');
+assert.equal(pharmacyPrefixFromName('Éclat Santé Pharmacie'), 'ESP', 'accented letters are normalized');
+assert.equal(pharmacyPrefixFromName('  '), 'PHM', 'names without letters get a safe default prefix');
+assert.equal(formatPharmacyId('epl', 1), 'EPL-0001');
+assert.equal(formatPharmacyId('EPL', 12345), 'EPL-12345', 'numbers above 9999 keep ascending with more digits');
+assert.equal(normalizePharmacyPrefix(' epl '), 'EPL');
+assert.equal(normalizePharmacyPrefix('EP'), '', 'prefixes must be exactly three letters');
+assert.equal(normalizePharmacyPrefix('E1P'), '', 'prefixes cannot contain digits');
+assert.equal(isValidPharmacyId('epl-0001'), true, 'short pharmacy IDs are accepted case-insensitively');
+assert.equal(isValidPharmacyId('PH-0123456789ABCDEF'), true, 'legacy PH-... IDs remain valid during rollout');
+assert.equal(isValidPharmacyId('EPL-001'), false, 'short pharmacy IDs need at least four digits');
+assert.equal(isValidPharmacyId('TOOLONG-0001'), false, 'short pharmacy IDs use exactly three letters');
+
+const createdTenantQueries = [];
+let nextTenantNumber = 6;
+let tenantNumberingUnavailable = false;
+const tenantCreatePool = {
+  query: async (sql) => {
+    if (sql.includes('FROM platform_admin_sessions')) return { rows: [{ id: 'admin-1', email: 'admin@example.com' }] };
+    throw new Error(`Unexpected tenant create pool query: ${sql}`);
+  },
+  connect: async () => ({
+    query: async (sql, params = []) => {
+      createdTenantQueries.push({ sql, params });
+      if (['BEGIN', 'COMMIT', 'ROLLBACK'].includes(sql)) return { rows: [], rowCount: 0 };
+      if (sql.includes("nextval('pharmacy_tenant_number_seq')")) {
+        if (tenantNumberingUnavailable) {
+          throw Object.assign(new Error('relation "pharmacy_tenant_number_seq" does not exist'), { code: '42P01' });
+        }
+        const number = nextTenantNumber;
+        nextTenantNumber += 1;
+        return { rows: [{ number: String(number) }], rowCount: 1 };
+      }
+      if (sql.startsWith('INSERT INTO pharmacy_tenants')) {
+        return {
+          rows: [{
+            id: `33333333-3333-4333-8333-33333333333${params[0].at(-1)}`,
+            pharmacy_id: params[0],
+            slug: params[2],
+            name: params[1],
+            status: 'provisioning',
+            plan_code: params[3],
+            subscription_status: params[4],
+          }],
+          rowCount: 1,
+        };
+      }
+      if (sql.startsWith('INSERT INTO platform_activity')) return { rows: [], rowCount: 1 };
+      throw new Error(`Unexpected tenant create transaction query: ${sql}`);
+    },
+    release: () => undefined,
+  }),
+};
+const platformWithTenants = createPlatformControl({
+  pool: tenantCreatePool,
+  bootstrapSecret: '',
+  ownerInviteMailer: null,
+});
+const tenantCreateHeaders = { authorization: 'Bearer test-token' };
+const createdTenant = await platformWithTenants.handle({
+  method: 'POST',
+  route: '/api/platform/tenants',
+  headers: tenantCreateHeaders,
+  body: { name: 'Eclat Pharmacy Ltd', slug: 'eclat', prefix: 'epl' },
+});
+assert.equal(createdTenant.status, 201);
+assert.equal(createdTenant.body.tenant.pharmacy_id, 'EPL-0006', 'registration uses the admin-edited prefix and the global next number');
+const createdTenantAudit = createdTenantQueries.find(({ sql }) => sql.startsWith('INSERT INTO platform_activity'));
+assert.equal(createdTenantAudit.params[2], 'tenant_created');
+assert.equal(JSON.parse(createdTenantAudit.params[3]).pharmacyId, 'EPL-0006');
+const derivedTenant = await platformWithTenants.handle({
+  method: 'POST',
+  route: '/api/platform/tenants',
+  headers: tenantCreateHeaders,
+  body: { name: 'Eclat Pharmacy Ltd', slug: 'eclat-two' },
+});
+assert.equal(derivedTenant.status, 201);
+assert.equal(derivedTenant.body.tenant.pharmacy_id, 'EPL-0007', 'the server derives the prefix when it is omitted and continues the global number');
+const overriddenTenant = await platformWithTenants.handle({
+  method: 'POST',
+  route: '/api/platform/tenants',
+  headers: tenantCreateHeaders,
+  body: { name: 'Eclat Pharmacy Ltd', slug: 'eclat-three', prefix: 'XYZ' },
+});
+assert.equal(overriddenTenant.status, 201);
+assert.equal(overriddenTenant.body.tenant.pharmacy_id, 'XYZ-0008', 'different pharmacies share the global ascending number sequence');
+const nextvalCallsBeforeInvalidPrefix = createdTenantQueries.filter(({ sql }) => sql.includes('nextval')).length;
+const invalidPrefix = await platformWithTenants.handle({
+  method: 'POST',
+  route: '/api/platform/tenants',
+  headers: tenantCreateHeaders,
+  body: { name: 'Eclat Pharmacy Ltd', slug: 'eclat-four', prefix: 'EP' },
+});
+assert.equal(invalidPrefix.status, 400);
+assert.match(invalidPrefix.body.error, /3-letter pharmacy ID prefix/);
+assert.equal(createdTenantQueries.filter(({ sql }) => sql.includes('nextval')).length, nextvalCallsBeforeInvalidPrefix,
+  'an invalid prefix is rejected before consuming a number');
+tenantNumberingUnavailable = true;
+const missingNumbering = await platformWithTenants.handle({
+  method: 'POST',
+  route: '/api/platform/tenants',
+  headers: tenantCreateHeaders,
+  body: { name: 'Eclat Pharmacy Ltd', slug: 'eclat-five', prefix: 'EPL' },
+});
+assert.equal(missingNumbering.status, 503);
+assert.match(missingNumbering.body.error, /migration 009_short_pharmacy_ids\.sql/);
+tenantNumberingUnavailable = false;
 
 const resetAdminId = '22222222-2222-4222-8222-222222222222';
 const resetRows = new Map();
@@ -1085,4 +1197,60 @@ assert.match(businessMigration, /current_setting\('app\.tenant_id', true\)/);
 const categoryMigration = await readFile(new URL('../migrations/004_tenant_category_uniqueness.sql', import.meta.url), 'utf8');
 assert.match(categoryMigration, /tenant_id,[\s\S]*lower\(regexp_replace/);
 assert.match(categoryMigration, /WHERE record_type = 'categories'/);
-console.log('PASS platform control: tenant membership isolation, scoped tenant-record storage contracts, independent platform auth, and RLS migrations.');
+const shortPharmacyIdMigration = await readFile(new URL('../migrations/009_short_pharmacy_ids.sql', import.meta.url), 'utf8');
+assert.match(shortPharmacyIdMigration, /CREATE SEQUENCE IF NOT EXISTS pharmacy_tenant_number_seq/);
+assert.match(shortPharmacyIdMigration, /CREATE OR REPLACE FUNCTION pharmacy_tenant_prefix/);
+assert.match(shortPharmacyIdMigration, /ORDER BY created_at ASC, id ASC/);
+assert.match(shortPharmacyIdMigration, /ALTER COLUMN pharmacy_id DROP DEFAULT/);
+assert.match(shortPharmacyIdMigration, /setval\('pharmacy_tenant_number_seq'/);
+assert.match(shortPharmacyIdMigration, /sequence_last > next_number/);
+const readyPharmacyIdSchema = {
+  table_exists: true,
+  sequence_exists: true,
+  prefix_function_exists: true,
+  default_removed: true,
+  ids_ready: true,
+};
+let pharmacyIdSchemaChecks = 0;
+assert.equal(await ensurePharmacyIdSchema({
+  query: async () => {
+    pharmacyIdSchemaChecks += 1;
+    return { rows: [readyPharmacyIdSchema] };
+  },
+}), false, 'an existing short pharmacy ID schema is not migrated again');
+assert.equal(pharmacyIdSchemaChecks, 1, 'a ready short pharmacy ID schema only needs one check');
+const pharmacyIdMigrationQueries = [];
+let migratedPharmacyIdSchema = false;
+assert.equal(await ensurePharmacyIdSchema({
+  query: async (sql) => {
+    pharmacyIdMigrationQueries.push(sql);
+    if (sql.startsWith('SELECT')) {
+      return {
+        rows: [migratedPharmacyIdSchema ? readyPharmacyIdSchema : {
+          table_exists: true,
+          sequence_exists: false,
+          prefix_function_exists: false,
+          default_removed: false,
+          ids_ready: false,
+        }],
+      };
+    }
+    migratedPharmacyIdSchema = sql.includes('CREATE SEQUENCE IF NOT EXISTS pharmacy_tenant_number_seq')
+      && sql.includes('CREATE OR REPLACE FUNCTION pharmacy_tenant_prefix')
+      && sql.includes('ALTER COLUMN pharmacy_id DROP DEFAULT');
+    return { rows: [] };
+  },
+}), true, 'the missing short pharmacy ID schema is created and verified');
+assert.equal(pharmacyIdMigrationQueries.length, 3, 'short pharmacy ID migration checks before and after the schema change');
+await assert.rejects(ensurePharmacyIdSchema({
+  query: async () => ({
+    rows: [{
+      table_exists: true,
+      sequence_exists: false,
+      prefix_function_exists: false,
+      default_removed: false,
+      ids_ready: false,
+    }],
+  }),
+}), /still missing after migration/, 'a short pharmacy ID migration that does not create its schema is reported as a failure');
+console.log('PASS platform control: tenant membership isolation, scoped tenant-record storage contracts, independent platform auth, short pharmacy IDs, and RLS migrations.');
