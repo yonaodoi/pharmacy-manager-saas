@@ -4,6 +4,7 @@ import { createUrsAssistant } from './urs-assistant.mjs';
 import { formatPharmacyId, normalizePharmacyPrefix, pharmacyPrefixFromName, PHARMACY_ID_NUMBER_LOCK } from './pharmacy-ids.mjs';
 import { normalizeSubscriptionPlan } from './subscription-plans.mjs';
 import { readAutoSuspendSetting, SUBSCRIPTION_AUTO_SUSPEND_SETTING_KEY } from './subscription-reminders.mjs';
+import { readTenantAdminSettings, updateTenantAdminSettings, updateTenantProfileAccess } from './tenant-admin-settings.mjs';
 
 const SESSION_TTL_MS = 12 * 60 * 60 * 1000;
 const PASSWORD_RESET_TTL_MS = 30 * 60 * 1000;
@@ -752,7 +753,7 @@ export function createPlatformControl({ pool, bootstrapSecret, ownerInviteMailer
         return { status: 201, body: { tenant: created } };
       }
 
-      const tenantRoute = /^\/api\/platform\/tenants\/([0-9a-f-]+)(?:\/(status|owner|tokens))?$/.exec(route);
+      const tenantRoute = /^\/api\/platform\/tenants\/([0-9a-f-]+)(?:\/(status|owner|tokens|settings))?$/.exec(route);
       if (tenantRoute) {
         const [, tenantId, action] = tenantRoute;
         if (method === 'PATCH' && action === 'status') {
@@ -915,6 +916,59 @@ export function createPlatformControl({ pool, bootstrapSecret, ownerInviteMailer
           if (outcome.error) return apiError(outcome.conflict ? 409 : 404, outcome.error);
           return { status: 201, body: { owner: outcome.membership, expiresInDays: 7, delivery: 'email', reinvited: outcome.reinvited } };
         }
+        if (action === 'settings' && method === 'GET') {
+          const data = await readTenantAdminSettings(pool, tenantId);
+          const owner = await pool.query(
+            `SELECT email, display_name, username, status
+             FROM tenant_memberships
+             WHERE tenant_id = $1 AND role = 'owner'
+             LIMIT 1`,
+            [tenantId],
+          );
+          return { status: 200, body: { settings: data.settings, profiles: data.profiles, owner: owner.rows[0] || null } };
+        }
+        if (action === 'settings' && method === 'PATCH') {
+          const saved = await updateTenantAdminSettings(pool, tenantId, body);
+          if (!saved) return apiError(400, 'Choose at least one business setting to save.');
+          await transaction(async (client) => audit(client, admin.id, 'tenant_business_settings_updated', tenantId, {
+            keys: Object.keys(saved),
+          }));
+          return { status: 200, body: { settings: saved } };
+        }
+        if (action === 'owner' && method === 'PATCH') {
+          const email = normalizeEmail(body.email);
+          const displayName = String(body.displayName || '').trim().slice(0, 120);
+          const username = String(body.username || '').trim();
+          if (!validEmail(email) || displayName.length < 2) return apiError(400, 'Enter a valid owner email and name.');
+          if (!/^[A-Za-z0-9][A-Za-z0-9._-]{2,29}$/.test(username)) {
+            return apiError(400, 'Owner username must be 3-30 characters and use letters, numbers, dots, underscores or hyphens.');
+          }
+          const updated = await transaction(async (client) => {
+            const result = await client.query(
+              `UPDATE tenant_memberships
+               SET email = $2, display_name = $3, username = $4
+               WHERE tenant_id = $1 AND role = 'owner'
+               RETURNING id, email, display_name, username, status`,
+              [tenantId, email, displayName, username],
+            );
+            if (!result.rowCount) return null;
+            await audit(client, admin.id, 'tenant_owner_account_updated', tenantId, { email, username });
+            return result.rows[0];
+          });
+          if (!updated) return apiError(404, 'Owner account not found.');
+          return { status: 200, body: { owner: updated } };
+        }
+      }
+
+      const tenantProfileRoute = /^\/api\/platform\/tenants\/([0-9a-f-]+)\/profiles\/([^/]+)$/.exec(route);
+      if (tenantProfileRoute && method === 'PATCH') {
+        const [, tenantId, profileId] = tenantProfileRoute;
+        const updated = await updateTenantProfileAccess(pool, tenantId, decodeURIComponent(profileId), body);
+        if (!updated) return apiError(404, 'Staff account not found.');
+        await transaction(async (client) => audit(client, admin.id, 'tenant_integration_access_updated', tenantId, {
+          profileId: updated.id, efrisVisible: updated.efrisVisible, glovoVisible: updated.glovoVisible,
+        }));
+        return { status: 200, body: { profile: updated } };
       }
 
       if (route === '/api/platform/client-orders' && method === 'GET') {

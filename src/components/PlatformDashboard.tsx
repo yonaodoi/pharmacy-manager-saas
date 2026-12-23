@@ -316,6 +316,205 @@ const PlanSettingsForm = ({ tenant, saving, onSubmit }: {
   );
 };
 
+const TENANT_EFRIS_FIELDS: Array<{ key: string; label: string }> = [
+  { key: 'efris_branch_id', label: 'Branch ID' },
+  { key: 'efris_branch_name', label: 'Branch name' },
+  { key: 'efris_device_no', label: 'Device number' },
+  { key: 'efris_device_mac', label: 'Device MAC' },
+  { key: 'efris_taxpayer_id', label: 'Taxpayer ID' },
+  { key: 'efris_user_name', label: 'EFRIS user name' },
+  { key: 'efris_legal_name', label: 'Legal name' },
+  { key: 'efris_business_name', label: 'Business name' },
+  { key: 'efris_buyer_type', label: 'Walk-in buyer type' },
+  { key: 'efris_buyer_citizenship', label: 'Buyer citizenship' },
+  { key: 'efris_buyer_sector', label: 'Buyer sector' },
+  { key: 'efris_invoice_industry_code', label: 'Invoice industry code' },
+  { key: 'efris_walkin_buyer_name', label: 'Walk-in buyer name' },
+  { key: 'efris_payment_cash_code', label: 'Cash payment code' },
+  { key: 'efris_payment_mobile_money_code', label: 'Mobile money code' },
+  { key: 'efris_payment_bank_code', label: 'Bank payment code' },
+  { key: 'efris_payment_card_code', label: 'Card payment code' },
+  { key: 'efris_payment_credit_code', label: 'Credit payment code' },
+];
+
+type TenantAdminData = {
+  settings: Record<string, string | number | boolean | null> | null;
+  profiles: Array<{ id: string; fullName: string; email: string; role: string; active: boolean; efrisVisible: boolean; glovoVisible: boolean }>;
+  owner: { email: string; display_name: string; username: string; status: string } | null;
+};
+
+const TenantAdminDetails = ({ tenant, token }: { tenant: Tenant; token: string }) => {
+  const [open, setOpen] = useState(false);
+  return (
+    <details className="group mt-3 rounded-xl border border-slate-200 bg-white shadow-sm" onToggle={(event) => setOpen(event.currentTarget.open)}>
+      <summary className="flex cursor-pointer list-none flex-wrap items-center justify-between gap-3 px-4 py-3 [&::-webkit-details-marker]:hidden">
+        <div>
+          <h4 className="flex items-center gap-2 text-sm font-semibold text-slate-900"><ShieldCheck size={15} className="text-teal-700" />Business settings</h4>
+          <p className="mt-0.5 text-xs text-slate-500">Owner account, package edition, integrations and staff access for this pharmacy.</p>
+        </div>
+        <span className="inline-flex items-center gap-1 rounded-lg border border-slate-200 bg-slate-50 px-2.5 py-1.5 text-xs font-semibold text-slate-600 group-open:bg-teal-50 group-open:text-teal-800">Manage<ChevronDown size={14} className="transition-transform group-open:rotate-180" /></span>
+      </summary>
+      {open && <TenantAdminSettings tenant={tenant} token={token} />}
+    </details>
+  );
+};
+
+const TenantAdminSettings = ({ tenant, token }: { tenant: Tenant; token: string }) => {
+  const [data, setData] = useState<TenantAdminData | null>(null);
+  const [loading, setLoading] = useState(true);
+  const [error, setError] = useState('');
+  const [notice, setNotice] = useState('');
+  const [saving, setSaving] = useState('');
+  const load = useCallback(async () => {
+    setLoading(true);
+    setError('');
+    try {
+      setData(await request<TenantAdminData>(`/api/platform/tenants/${tenant.id}/settings`, token));
+    } catch (cause) {
+      setError(cause instanceof Error ? cause.message : String(cause));
+    } finally {
+      setLoading(false);
+    }
+  }, [tenant.id, token]);
+  useEffect(() => { void load(); }, [load]);
+  if (loading && !data) {
+    return <div className="flex items-center gap-2 border-t border-slate-100 p-4 text-sm text-slate-500"><Loader2 size={15} className="animate-spin" />Loading business settings…</div>;
+  }
+  if (!data) {
+    return <div role="alert" className="border-t border-slate-100 p-4 text-sm text-red-700">{error || 'Business settings could not be loaded.'}</div>;
+  }
+  const settings = data.settings || {};
+  const saveSettings = async (event: FormEvent<HTMLFormElement>) => {
+    event.preventDefault();
+    const form = new FormData(event.currentTarget);
+    const edition = String(form.get('edition') || 'retail');
+    const patch: Record<string, unknown> = {
+      edition,
+      wholesale_enabled: edition !== 'retail',
+      hide_owner_account: form.get('hide_owner_account') === 'on',
+      hide_glovo_sales_card: form.get('hide_glovo_sales_card') === 'on',
+      session_timeout_minutes: Number(form.get('session_timeout_minutes') || 15),
+      efris_invoice_kind: String(form.get('efris_invoice_kind') || ''),
+    };
+    for (const field of TENANT_EFRIS_FIELDS) patch[field.key] = String(form.get(field.key) || '');
+    setSaving('settings'); setError(''); setNotice('');
+    try {
+      await request(`/api/platform/tenants/${tenant.id}/settings`, token, patch, 'PATCH');
+      setNotice(`${tenant.name}'s business settings were saved.`);
+      await load();
+    } catch (cause) { setError(cause instanceof Error ? cause.message : String(cause)); }
+    finally { setSaving(''); }
+  };
+  const saveOwner = async (event: FormEvent<HTMLFormElement>) => {
+    event.preventDefault();
+    const form = new FormData(event.currentTarget);
+    setSaving('owner'); setError(''); setNotice('');
+    try {
+      const result = await request<{ owner: TenantAdminData['owner'] }>(`/api/platform/tenants/${tenant.id}/owner`, token, {
+        displayName: form.get('displayName'),
+        email: form.get('email'),
+        username: form.get('username'),
+      }, 'PATCH');
+      setData((current) => current ? { ...current, owner: result.owner } : current);
+      setNotice('Owner account updated. The owner keeps their existing password and sessions.');
+    } catch (cause) { setError(cause instanceof Error ? cause.message : String(cause)); }
+    finally { setSaving(''); }
+  };
+  const toggleProfile = async (profile: TenantAdminData['profiles'][number], kind: 'efris' | 'glovo', value: boolean) => {
+    setSaving(`${profile.id}:${kind}`); setError(''); setNotice('');
+    try {
+      const result = await request<{ profile: { efrisVisible: boolean; glovoVisible: boolean } }>(
+        `/api/platform/tenants/${tenant.id}/profiles/${encodeURIComponent(profile.id)}`,
+        token,
+        kind === 'efris' ? { efrisVisible: value } : { glovoVisible: value },
+        'PATCH',
+      );
+      setData((current) => current ? {
+        ...current,
+        profiles: current.profiles.map((person) => person.id === profile.id
+          ? { ...person, efrisVisible: result.profile.efrisVisible, glovoVisible: result.profile.glovoVisible }
+          : person),
+      } : current);
+      setNotice(`${profile.fullName}'s ${kind === 'efris' ? 'EFRIS' : 'Glovo'} access was updated.`);
+    } catch (cause) { setError(cause instanceof Error ? cause.message : String(cause)); }
+    finally { setSaving(''); }
+  };
+  return (
+    <div className="space-y-4 border-t border-slate-100 p-4">
+      {error && <div role="alert" className="rounded-lg border border-red-200 bg-red-50 px-3 py-2 text-sm text-red-800">{error}</div>}
+      {notice && <div role="status" className="rounded-lg border border-teal-200 bg-teal-50 px-3 py-2 text-sm text-teal-900">{notice}</div>}
+
+      <form onSubmit={(event) => void saveSettings(event)} className="rounded-xl border border-slate-200 p-4">
+        <h5 className="text-sm font-bold text-slate-900">Business edition &amp; EFRIS</h5>
+        <p className="mt-0.5 text-xs leading-5 text-slate-500">Saved to this pharmacy's business account. The EFRIS certificate file and Glovo webhook token stay in the protected store on the pharmacy host.</p>
+        <div className="mt-3 grid gap-3 sm:grid-cols-2 lg:grid-cols-3">
+          <label className="block text-xs font-medium text-slate-600">Edition
+            <select name="edition" defaultValue={String(settings.edition || (settings.wholesale_enabled ? 'both' : 'retail'))} className={`${fieldClass} mt-1`}>
+              <option value="retail">Retail only</option>
+              <option value="wholesale">Wholesale only</option>
+              <option value="both">Retail + Wholesale</option>
+            </select>
+          </label>
+          <label className="block text-xs font-medium text-slate-600">Session timeout (minutes)
+            <input name="session_timeout_minutes" type="number" min={1} max={1440} defaultValue={Number(settings.session_timeout_minutes) || 15} className={`${fieldClass} mt-1`} />
+          </label>
+          <label className="block text-xs font-medium text-slate-600">EFRIS invoice kind
+            <select name="efris_invoice_kind" defaultValue={String(settings.efris_invoice_kind || '')} className={`${fieldClass} mt-1`}>
+              <option value="">Not set</option>
+              <option value="1">1</option>
+              <option value="2">2</option>
+            </select>
+          </label>
+          {TENANT_EFRIS_FIELDS.map((field) => (
+            <label key={field.key} className="block text-xs font-medium text-slate-600">{field.label}
+              <input name={field.key} defaultValue={String(settings[field.key] ?? '')} className={`${fieldClass} mt-1`} autoComplete="off" />
+            </label>
+          ))}
+        </div>
+        <div className="mt-3 flex flex-wrap gap-4 text-sm text-slate-700">
+          <label className="inline-flex items-center gap-2"><input name="hide_owner_account" type="checkbox" defaultChecked={settings.hide_owner_account === true} className="h-4 w-4 accent-teal-700" />Hide owner account from staff lists</label>
+          <label className="inline-flex items-center gap-2"><input name="hide_glovo_sales_card" type="checkbox" defaultChecked={settings.hide_glovo_sales_card === true} className="h-4 w-4 accent-teal-700" />Hide Glovo sales card</label>
+        </div>
+        <div className="mt-3 flex justify-end"><button className={buttonClass} disabled={saving === 'settings'}>{saving === 'settings' && <Loader2 size={14} className="animate-spin" />}{saving === 'settings' ? 'Saving…' : 'Save business settings'}</button></div>
+      </form>
+
+      <form onSubmit={(event) => void saveOwner(event)} className="rounded-xl border border-slate-200 p-4">
+        <h5 className="text-sm font-bold text-slate-900">Owner account</h5>
+        <p className="mt-0.5 text-xs leading-5 text-slate-500">The owner signs in at <span className="font-mono">/tenant</span> with this pharmacy ID, username and their password. Changing these details does not change the password.</p>
+        {data.owner ? (
+          <div className="mt-3 grid gap-3 sm:grid-cols-2 lg:grid-cols-[minmax(0,1fr)_minmax(0,1fr)_minmax(0,1fr)_auto] lg:items-end">
+            <label className="block text-xs font-medium text-slate-600">Owner name<input name="displayName" defaultValue={data.owner.display_name || ''} required minLength={2} maxLength={120} className={`${fieldClass} mt-1`} /></label>
+            <label className="block text-xs font-medium text-slate-600">Owner email<input name="email" type="email" defaultValue={data.owner.email || ''} required className={`${fieldClass} mt-1`} /></label>
+            <label className="block text-xs font-medium text-slate-600">Owner username<input name="username" defaultValue={data.owner.username || ''} required minLength={3} maxLength={30} pattern="[A-Za-z0-9][A-Za-z0-9._-]{2,29}" className={`${fieldClass} mt-1`} /></label>
+            <button className={buttonClass} disabled={saving === 'owner'}>{saving === 'owner' && <Loader2 size={14} className="animate-spin" />}{saving === 'owner' ? 'Saving…' : 'Save owner'}</button>
+          </div>
+        ) : <p className="mt-3 text-sm text-slate-500">No owner account has been invited yet.</p>}
+      </form>
+
+      <div className="rounded-xl border border-slate-200 p-4">
+        <h5 className="text-sm font-bold text-slate-900">Integration access</h5>
+        <p className="mt-0.5 text-xs leading-5 text-slate-500">Allow staff and administrators of this pharmacy to use EFRIS submission or Glovo order processing.</p>
+        {data.profiles.length ? (
+          <div className="mt-3 overflow-x-auto">
+            <table className="w-full text-sm">
+              <thead><tr className="border-b border-slate-100 text-left text-xs uppercase tracking-wide text-slate-500"><th className="py-2 pr-3">Person</th><th className="px-3 py-2 text-center">EFRIS</th><th className="px-3 py-2 text-center">Glovo</th></tr></thead>
+              <tbody className="divide-y divide-slate-100">
+                {data.profiles.map((person) => (
+                  <tr key={person.id} className={person.active ? '' : 'opacity-60'}>
+                    <td className="py-2.5 pr-3"><div className="font-medium text-slate-800">{person.fullName}</div><div className="text-xs text-slate-500">{person.role === 'admin' ? 'Administrator' : 'Staff'}{person.email ? ` · ${person.email}` : ''}</div></td>
+                    <td className="px-3 py-2.5 text-center"><input type="checkbox" aria-label={`EFRIS access for ${person.fullName}`} checked={person.efrisVisible} disabled={saving === `${person.id}:efris`} onChange={(event) => void toggleProfile(person, 'efris', event.currentTarget.checked)} className="h-4 w-4 accent-teal-700" /></td>
+                    <td className="px-3 py-2.5 text-center"><input type="checkbox" aria-label={`Glovo access for ${person.fullName}`} checked={person.glovoVisible} disabled={saving === `${person.id}:glovo`} onChange={(event) => void toggleProfile(person, 'glovo', event.currentTarget.checked)} className="h-4 w-4 accent-teal-700" /></td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+        ) : <p className="mt-3 text-sm text-slate-500">No staff profiles are stored for this pharmacy yet.</p>}
+      </div>
+    </div>
+  );
+};
+
 export function PlatformDashboard() {
   const [initialReset] = useState(() => {
     const searchParams = new URLSearchParams(window.location.search);
@@ -1453,6 +1652,7 @@ export function PlatformDashboard() {
                                 onSubmit={savePlan}
                               />
                             </details>
+                            <TenantAdminDetails tenant={tenant} token={token} />
                           </div>
                         </article>
                       );

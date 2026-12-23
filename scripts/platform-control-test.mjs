@@ -6,6 +6,7 @@ import { ensurePlatformAdminPasswordResetSchema } from '../backend/platform-admi
 import { ensurePharmacyIdSchema } from '../backend/pharmacy-id-migration.mjs';
 import { ensureSubscriptionPlanSchema } from '../backend/subscription-plan-migration.mjs';
 import { createSubscriptionReminderService, readAutoSuspendSetting, SUBSCRIPTION_AUTO_SUSPEND_SETTING_KEY } from '../backend/subscription-reminders.mjs';
+import { cleanTenantSettingsPatch } from '../backend/tenant-admin-settings.mjs';
 import { formatPharmacyId, isValidPharmacyId, normalizePharmacyPrefix, pharmacyNumberFromId, pharmacyPrefixFromName, PHARMACY_ID_NUMBER_LOCK } from '../backend/pharmacy-ids.mjs';
 import { createOwnerInviteMailer } from '../backend/owner-invitation-email.mjs';
 import { createReleasePublisher, deployedVersion } from '../backend/release-publisher.mjs';
@@ -1582,4 +1583,21 @@ autoSuspendSetting = false;
 assert.equal(await readAutoSuspendSetting(reminderPool), false);
 autoSuspendSetting = null;
 assert.equal(await readAutoSuspendSetting(reminderPool, true), true, 'the fallback applies when no setting has been saved');
+
+assert.deepEqual(
+  cleanTenantSettingsPatch({
+    edition: 'both',
+    wholesale_enabled: true,
+    hide_owner_account: false,
+    session_timeout_minutes: 99999,
+    efris_branch_id: '  BR-1  ',
+    not_a_setting: 'ignored',
+  }),
+  { edition: 'both', wholesale_enabled: true, hide_owner_account: false, session_timeout_minutes: 1440, efris_branch_id: 'BR-1' },
+  'tenant settings accept only known keys and normalize values',
+);
+assert.deepEqual(cleanTenantSettingsPatch({ edition: 'invalid', session_timeout_minutes: 'abc' }), {},
+  'invalid edition and timeout values are dropped');
+assert.deepEqual(cleanTenantSettingsPatch({ edition: null, efris_branch_id: '' }), { edition: null, efris_branch_id: null },
+  'clearing a setting stores null');
 console.log('PASS platform control: tenant membership isolation, scoped tenant-record storage contracts, independent platform auth, short pharmacy IDs, and RLS migrations.');

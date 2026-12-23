@@ -1,4 +1,3 @@
-﻿ 
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import { apiRequest, localDb, serverVersion, exportLocalBackup, localStorageStatus, listServerBackups, restoreServerBackup, ServerBackupFile, todayKey, formatDate, formatDateTime } from '@/lib/local-db';
 import { downloadExcelBackup, readBackupFile, restoreBackup } from '@/lib/backup';
@@ -9,7 +8,6 @@ import { useAuth } from '@/lib/auth';
 import { formatPhone } from '@/lib/phone';
 import { adminCreateStaff, adminDeleteUser, adminResetPassword } from '@/lib/admin';
 import { InstallAppCard, UpdatesPanel } from '@/components/Updates';
-import { OwnerAccess } from '@/components/MainAdmin';
 import { DeviceAccessCard } from '@/components/Network';
 import { ThemePicker } from '@/components/ThemePicker';
 import { AboutCard } from '@/components/Vendor';
@@ -23,32 +21,25 @@ import { Bell, FolderOpen, Folder, ArrowUp, Clock } from 'lucide-react';
 import { takeAuditTarget } from '@/lib/auditTarget';
 import { DEFAULT_PRINT_ITEMS_PER_PAGE, isValidPrintItemsPerPage, normalizePrintItemsPerPage } from '@/lib/invoiceLayout';
 
-type Tab = 'business' | 'security' | 'reports' | 'staff' | 'backup' | 'network' | 'tracking' | 'access' | 'integrations' | 'business_mode' | 'system' | 'appearance' | 'about';
+type Tab = 'business' | 'security' | 'reports' | 'staff' | 'backup' | 'network' | 'tracking' | 'system' | 'appearance' | 'about';
 export function Settings({ initialTab }: { initialTab?: Tab } = {}) {
-  const { adminCan, isOwner, hosted, canViewEfris, canViewGlovo } = useAuth();
-  const localMainComputer = typeof window !== 'undefined' && ['localhost', '127.0.0.1', '::1'].includes(window.location.hostname.toLowerCase());
-    const allowed = useMemo<Record<Tab, boolean>>(() => ({ business: adminCan('admin_settings'), security: adminCan('admin_settings'), reports: adminCan('admin_letterhead'), staff: adminCan('admin_manage_staff') && !hosted, backup: adminCan('admin_backups') && !hosted, network: adminCan('admin_device_access') && !hosted, tracking: adminCan('admin_settings'), access: isOwner && !hosted, integrations: isOwner && !hosted && (canViewEfris || canViewGlovo), business_mode: isOwner && !hosted, system: isOwner && !hosted, appearance: true, about: true }), [adminCan, isOwner, hosted, canViewEfris, canViewGlovo, localMainComputer]);
+  const { adminCan, hosted } = useAuth();
+  const allowed = useMemo<Record<Tab, boolean>>(() => ({ business: adminCan('admin_settings'), security: adminCan('admin_settings'), reports: adminCan('admin_letterhead'), staff: adminCan('admin_manage_staff') && !hosted, backup: adminCan('admin_backups') && !hosted, network: adminCan('admin_device_access') && !hosted, tracking: adminCan('admin_settings'), system: adminCan('admin_settings') && !hosted, appearance: true, about: true }), [adminCan, hosted]);
   const firstTab = useMemo(() => (Object.keys(allowed) as Tab[]).find((t) => allowed[t]) || 'appearance', [allowed]);
-  // Opens on the tab asked for (Update ready), else the one last used, also after switching Retail / Wholesale.
   const [tab, setTabState] = useState<Tab>(() => {
     if (initialTab && allowed[initialTab]) return initialTab;
     try {
-      const requested = (sessionStorage.getItem('pm-settings-tab') || sessionStorage.getItem('pm-settings-tab-last')) as Tab | 'updates' | null;
+      const requested = (sessionStorage.getItem('pm-settings-tab') || sessionStorage.getItem('pm-settings-tab-last')) as Tab | null;
       sessionStorage.removeItem('pm-settings-tab');
-      if (requested === 'updates') {
-        return allowed.system ? 'system' : firstTab;
-      }
       if (requested && allowed[requested]) return requested;
     } catch { /* ignore */ }
     return firstTab;
   });
   const setTab = useCallback((t: Tab) => { setTabState(t); try { sessionStorage.setItem('pm-settings-tab-last', t); } catch { /* ignore */ } }, []);
   useEffect(() => {
-    const openAdminUpdates = () => {
-      if (allowed.system) setTabState('system');
-    };
-    window.addEventListener('pm-open-admin-updates', openAdminUpdates);
-    return () => window.removeEventListener('pm-open-admin-updates', openAdminUpdates);
+    const openUpdates = () => { if (allowed.system) setTabState('system'); };
+    window.addEventListener('pm-open-admin-updates', openUpdates);
+    return () => window.removeEventListener('pm-open-admin-updates', openUpdates);
   }, [allowed.system]);
   useEffect(() => {
     const target = takeAuditTarget('settings');
@@ -65,8 +56,8 @@ export function Settings({ initialTab }: { initialTab?: Tab } = {}) {
   useEffect(() => { void serverVersion().then(setVersion); }, []);
   return (
     <div>
-      <PageHeader title={getMode() === 'wholesale' ? 'Admin Controls - Wholesale' : 'Admin Controls'} subtitle="One place for authorized business, staff, security, backups and system controls." />
-      <Tabs tabs={[{ id: 'business', label: 'Business', hidden: !allowed.business }, { id: 'tracking', label: 'Product tracking', hidden: !allowed.tracking }, { id: 'security', label: 'Security & sign-out', hidden: !allowed.security }, { id: 'reports', label: 'Reports & letterhead', hidden: !allowed.reports }, { id: 'staff', label: 'Staff & access', hidden: !allowed.staff }, { id: 'backup', label: 'Backups', hidden: !allowed.backup }, { id: 'network', label: 'Device access', hidden: !allowed.network }, { id: 'integrations', label: 'Integrations', hidden: !allowed.integrations }, { id: 'business_mode', label: 'Retail & Wholesale', hidden: !allowed.business_mode }, { id: 'access', label: 'Owner & access', hidden: !allowed.access }, { id: 'system', label: 'System & updates', hidden: !allowed.system }, { id: 'appearance', label: 'Appearance' }, { id: 'about', label: 'About & support' }]} value={show} onChange={setTab} />
+      <PageHeader title={getMode() === 'wholesale' ? 'Admin Controls - Wholesale' : 'Admin Controls'} subtitle="One place for authorized business, staff, security and backups." />
+      <Tabs tabs={[{ id: 'business', label: 'Business', hidden: !allowed.business }, { id: 'tracking', label: 'Product tracking', hidden: !allowed.tracking }, { id: 'security', label: 'Security & sign-out', hidden: !allowed.security }, { id: 'reports', label: 'Reports & letterhead', hidden: !allowed.reports }, { id: 'staff', label: 'Staff & access', hidden: !allowed.staff }, { id: 'backup', label: 'Backups', hidden: !allowed.backup }, { id: 'network', label: 'Device access', hidden: !allowed.network }, { id: 'system', label: 'System & updates', hidden: !allowed.system }, { id: 'appearance', label: 'Appearance' }, { id: 'about', label: 'About & support' }]} value={show} onChange={setTab} />
       {show === 'business' && <BusinessSettings />}
       {show === 'tracking' && <ProductTrackingSettings />}
       {show === 'security' && <SecuritySettings />}
@@ -74,16 +65,12 @@ export function Settings({ initialTab }: { initialTab?: Tab } = {}) {
       {show === 'staff' && <StaffSettings />}
       {show === 'backup' && <BackupSettings />}
       {show === 'network' && <div className="max-w-5xl space-y-4">{adminCan('admin_device_access') && <DeviceAccessCard />}</div>}
-      {show === 'integrations' && <div className="max-w-4xl space-y-6"><EfrisSettings /><GlovoSettings /></div>}
-      {show === 'business_mode' && <WholesaleSettings />}
-      {show === 'access' && <OwnerAccess />}
       {show === 'system' && <div className="max-w-4xl space-y-4"><UpdatesPanel /><div className="max-w-xl"><InstallAppCard /></div><DemoData /></div>}
-      {show === 'appearance' && <div className="grid grid-cols-1 xl:grid-cols-2 gap-4 items-start"><ThemePicker /><div className="space-y-4"><GlobalFeedbackSoundCard /><NotificationsCard /><AppearanceSettings /><InstallAppCard /></div></div>}
+      {show === 'appearance' && <div className="grid grid-cols-1 xl:grid-cols-2 gap-4 items-start"><ThemePicker /><div className="space-y-4"><GlobalFeedbackSoundCard /><NotificationsCard /><AppearanceSettings /></div></div>}
       {show === 'about' && <div className="max-w-xl"><AboutCard version={version} /></div>}
     </div>
   );
 }
-
 type ProductTrackingRow = Pick<Product, 'id' | 'name' | 'item_type' | 'track_batch' | 'track_expiry' | 'track_manufacture_date'> & { product_code?: string | null };
 type ProductTrackingField = 'track_batch' | 'track_expiry' | 'track_manufacture_date';
 
@@ -571,7 +558,7 @@ function BusinessSettings() {
 }
 
 function SecuritySettings() {
-  const { settings, refreshSettings, isOwner, hosted } = useAuth();
+  const { settings, refreshSettings } = useAuth();
   const [minutes, setMinutes] = useState(Number(settings.session_timeout_minutes) || 15);
   const [busy, setBusy] = useState(false);
   useEffect(() => { setMinutes(Number(settings.session_timeout_minutes) || 15); }, [settings.session_timeout_minutes]);
@@ -593,100 +580,7 @@ function SecuritySettings() {
         <Button loading={busy} onClick={() => void save()}><Save size={15} /> Save sign-out setting</Button>
       </div>
     </Card>
-    {isOwner && !hosted && <div className="mt-4 space-y-4"><SecurityMonitoringPanel /></div>}
   </div>;
-}
-
-type SecurityEvent = {
-  eventId: string;
-  detectedAt: string;
-  classification: string;
-  eventType: string;
-  description: string;
-  transmissionStatus: string;
-  attemptCount: number;
-  lastError?: string | null;
-};
-type SecurityMonitorSnapshot = {
-  installationId: string;
-  notificationEndpointConfigured: boolean;
-  notificationCredentialConfigured: boolean;
-  notificationReady: boolean;
-  pendingEvents: number;
-  transmittedEvents: number;
-  failedEvents: number;
-  queueHashChainValid: boolean;
-  integrityBaseline: { signed: boolean; trust: string; createdAt: string | null; fileCount: number };
-  integrityIssues: Array<{ relative: string; issue: string }>;
-  heartbeatEnabled: boolean;
-  lastHeartbeatAt: string | null;
-  heartbeatError: string | null;
-};
-
-function SecurityMonitoringPanel() {
-  const [snapshot, setSnapshot] = useState<SecurityMonitorSnapshot | null>(null);
-  const [events, setEvents] = useState<SecurityEvent[]>([]);
-  const [loading, setLoading] = useState(false);
-  const refresh = useCallback(async () => {
-    setLoading(true);
-    try {
-      const [nextSnapshot, nextEvents] = await Promise.all([
-        apiRequest<SecurityMonitorSnapshot>('/api/security/status'),
-        apiRequest<{ events: SecurityEvent[] }>('/api/security/events'),
-      ]);
-      setSnapshot(nextSnapshot);
-      setEvents(nextEvents.events.slice(-20).reverse());
-    } catch (error) {
-      toast(error instanceof Error ? error.message : 'Could not load security monitoring status.', 'error');
-    } finally {
-      setLoading(false);
-    }
-  }, []);
-  useEffect(() => { void refresh(); }, [refresh]);
-
-  return <Card className="mt-4">
-    <CardHeader title="Security monitoring" subtitle="Local monitoring status and incident notification delivery" />
-    <div className="px-4 pb-4 space-y-4">
-      <div className="flex justify-end">
-        <Button variant="secondary" loading={loading} onClick={() => void refresh()}><RefreshCw size={15} /> Refresh</Button>
-      </div>
-      {!snapshot && loading && <p className="text-sm text-slate-500">Loading security statusΓÇª</p>}
-      {snapshot && <>
-        <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-4">
-          <div className="rounded-lg bg-slate-50 p-3"><p className="text-xs text-slate-500">Queued incidents</p><p className="text-xl font-semibold">{snapshot.pendingEvents}</p></div>
-          <div className="rounded-lg bg-slate-50 p-3"><p className="text-xs text-slate-500">Delivered incidents</p><p className="text-xl font-semibold">{snapshot.transmittedEvents}</p></div>
-          <div className="rounded-lg bg-slate-50 p-3"><p className="text-xs text-slate-500">Queue hash chain</p><p className="text-sm font-semibold">{snapshot.queueHashChainValid ? 'Valid' : 'Integrity failure'}</p></div>
-          <div className="rounded-lg bg-slate-50 p-3"><p className="text-xs text-slate-500">Remote service</p><p className="text-sm font-semibold">{snapshot.notificationReady ? 'Ready' : 'Not configured'}</p></div>
-        </div>
-        <div className="rounded-lg border border-amber-300 bg-amber-50 p-3 text-sm text-amber-950">
-          Local integrity baseline is unsigned and stored with application data; it can detect accidental changes but is not a trusted release signature or protection against a local administrator.
-        </div>
-        {!snapshot.notificationReady && <p className="text-sm text-slate-600">Incidents stay queued locally until an HTTPS notification endpoint and per-installation credential are configured.</p>}
-        {snapshot.integrityIssues.length > 0 && <div role="alert" className="rounded-lg border border-red-300 bg-red-50 p-3 text-sm text-red-900">
-          <p className="font-semibold">Protected-file changes detected</p>
-          <ul className="mt-1 list-disc pl-5">{snapshot.integrityIssues.slice(0, 10).map((item) => <li key={`${item.relative}:${item.issue}`}>{item.relative}: {item.issue}</li>)}</ul>
-        </div>}
-        {snapshot.heartbeatEnabled && <p className="text-sm text-slate-600">
-          Heartbeat: {snapshot.lastHeartbeatAt ? `last sent ${formatDateTime(snapshot.lastHeartbeatAt)}` : 'waiting for first successful delivery'}
-          {snapshot.heartbeatError ? ` ΓÇö ${snapshot.heartbeatError}` : ''}
-        </p>}
-        <p className="text-xs text-slate-500">Installation ID: {snapshot.installationId} ┬╖ {snapshot.failedEvents} failed delivery attempt(s)</p>
-        <div className="border-t pt-3">
-          <p className="mb-2 text-sm font-semibold">Recent incidents</p>
-          {events.length === 0 ? <p className="text-sm text-slate-500">No security events have been recorded.</p> : <ul className="space-y-2">
-            {events.map((event) => <li key={event.eventId} className="rounded-lg bg-slate-50 p-3 text-sm">
-              <div className="flex flex-wrap items-center justify-between gap-2">
-                <span className="font-medium">{event.eventType.replace(/_/g, ' ')}</span>
-                <span className="text-xs text-slate-500">{event.classification} ┬╖ {event.transmissionStatus}</span>
-              </div>
-              <p className="mt-1 text-slate-600">{event.description}</p>
-              <p className="mt-1 text-xs text-slate-500">{formatDateTime(event.detectedAt)} ┬╖ {event.attemptCount} attempt(s){event.lastError ? ` ┬╖ ${event.lastError}` : ''}</p>
-            </li>)}
-          </ul>}
-        </div>
-      </>}
-    </div>
-  </Card>;
 }
 
 const MONTHS = ['January', 'February', 'March', 'April', 'May', 'June', 'July', 'August', 'September', 'October', 'November', 'December'];

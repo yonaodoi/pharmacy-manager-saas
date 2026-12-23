@@ -5,8 +5,7 @@ A short guide for owners (administrators) and dispensers.
 ## Find modules and reports
 
 The module menu follows a practical workflow order: Dashboard and Point of Sale are at the top, with Audit Trail and
-Admin Controls near the bottom. Admin Controls brings system-wide settings together; its **Owner & access**
-tab contains private owner controls. Reports are alphabetized. Open **Keyboard shortcuts** at the bottom of
+Admin Controls near the bottom. Admin Controls brings local settings together; owner, business-edition, integration and staff access settings are managed from the online platform dashboard at **/platform**. Local machine controls stay under **System & updates**. Reports are alphabetized. Open **Keyboard shortcuts** at the bottom of
 the left menu, or **Shortcuts** in the top bar, for the complete keyboard shortcut reference. The Reports search field
 finds reports throughout the list.
 
@@ -72,14 +71,14 @@ This update connects only to the URA sandbox. It stores the certificate password
 Windows account; the certificate file stays where you put it. Configure and test the certificate on the pharmacy host at
 `http://localhost:4174`. Select the exact invoices to send; **Send selected now** submits only those invoices, while
 **Automatically submit selected** queues only those selected invoices. The connector fails closed for missing mappings,
-discounted sales and excise items. Review failed or uncertain statuses in Admin Controls → Integrations → EFRIS and never resend an uncertain
+discounted sales and excise items. Review failed or uncertain statuses in the platform dashboard under **Pharmacies → Business settings → EFRIS** and never resend an uncertain
 submission. The connector has not been validated against URA using this pharmacy's authorized sandbox credentials.
 Production submission is not supported.
 
 ## Glovo Partner POS order setup
 
-The **POS** shows incoming Glovo order notifications for authorized users. Glovo order review, sale matching and ready-for-pickup actions are available from POS only; only the main administrator can open **Admin Controls → Integrations → Glovo** to manage the webhook setup. **Reports → Glovo sales** shows linked completed sales only. The Dashboard Glovo sales card shows the current month's linked sales; an administrator can hide it for everyone under **Admin Controls → Business**.
-The main administrator selects which administrators can process Glovo orders in **Admin Controls → Owner & access**. An
+The **POS** shows incoming Glovo order notifications for authorized users. Glovo order review, sale matching and ready-for-pickup actions are available from POS only; Glovo setup and access are managed from the platform dashboard under **Pharmacies → Business settings**. **Reports → Glovo sales** shows linked completed sales only. The Dashboard Glovo sales card shows the current month's linked sales; an administrator can hide it for everyone under **Admin Controls → Business**.
+The main administrator selects which administrators can process Glovo orders in the platform dashboard under **Pharmacies → Business settings → Integration access**. An
 administrator with staff-management permission can separately allow staff under **Admin Controls → Staff & access →
 Restrictions → Process Glovo orders**. Only the main administrator can configure the Partner webhook token.
 
@@ -324,7 +323,7 @@ on that settings page.
 
 ## Retail and Wholesale
 
-- Choose how the system is used (main administrator only): **Admin Controls → Retail & Wholesale → Use this system as** Retail only, Wholesale only, or Retail + Wholesale.
+- Choose how the system is used (main administrator only): **platform dashboard → Pharmacies → Business settings → Edition** gives Retail only, Wholesale only, or Retail + Wholesale.
 - Switch with **Retail | Wholesale** at the top. Both sides sell from the **same stock** (one list of
   products, batches, categories and suppliers). Each side has its **own selling prices**, customers, sales, purchases,
   expenses, books and reports; only the stock reports are the same.
@@ -335,9 +334,9 @@ on that settings page.
   Wholesale only*). Retail prices are not changed.
 - In Wholesale the POS sells by the whole box or carton. Use the unit list on the line, or **By strip** / **Loose**, for small quantities.
 - Set a **Price per whole box** on the product if the bulk price is not just strips x number.
-- A new Wholesale has all your Retail settings (copy again any time: **Admin Controls → Retail & Wholesale → Copy now**).
+- A new Wholesale has all your Retail settings; the business edition is chosen in the platform dashboard.
   Products and suppliers need no copying - they are shared.
-- **Admin Controls → Retail & Wholesale**, **System & updates → Updates & install** and **System & updates → Test data** are for the main administrator only.
+- **Retail & Wholesale** and integration settings are managed in the platform dashboard; **System & updates → Updates & install** and **System & updates → Test data** are for the main administrator on the pharmacy computer.
 - Let a staff member use Wholesale: **Admin Controls → Staff & access → Restrictions → Use Wholesale**.
 - After a sale, print an **Invoice** or **Delivery note** (A4).
 
@@ -378,15 +377,12 @@ on that settings page.
 - Retail only: Retail list. Wholesale only: Wholesale list. Both: both lists.
 - Tick to block, e.g. *Void sales (Retail)* blocked, *Void sales (Wholesale)* allowed.
 
-## Main admin
+## Platform and local administration
 
-- **Admin Controls → Owner & access** is private to the main administrator; its controls cannot be delegated.
-- **EFRIS** and **Glovo** setup, system-wide sound control, and staff/admin integration permissions are managed there.
+- Owner account, business edition, EFRIS/Glovo settings and staff integration access are managed from the online platform dashboard under **Pharmacies → Business settings**. These controls cannot be delegated.
 - **Access & privacy** controls whether the owner's profile is hidden from other staff/admin lists. Audit entries still
   preserve the actor's name, email and role.
-- **Tamper alerts** controls remote delivery of security incidents to `nayotecsolutions@gmail.com`. Incidents are
-  always recorded locally; email delivery also requires the provider-issued HTTPS endpoint and installation credential
-  to be configured on the host. Until then, incidents stay queued locally.
+- Updates, installation and test data remain on the pharmacy computer under **Admin Controls → System & updates**.
 - During update checks and installation, a progress banner appears on other modules so work can continue. The main
   computer briefly reconnects sessions when the update finishes.
 
@@ -441,7 +437,7 @@ Admin Controls → Business). The bell at the top of the screen opens the list a
 
 In **Admin Controls → Security & sign-out**, set **Sign out after inactivity (minutes)** (15 minutes by default; 1–1,440 minutes).
 
-The main administrator can also review the local security event queue and delivery status in this tab. The integrity baseline is unsigned and stored with local application data, so it can identify changes but cannot prove that installed files came from a trusted release. The Tamper alerts preference is managed in **Admin Controls → Security & sign-out**. Remote alerts and the optional daily heartbeat require a Nayotec HTTPS notification endpoint and per-installation credential; they do not send until those are configured on the server.
+The local security event queue and delivery status are recorded on the pharmacy computer. The integrity baseline is unsigned and stored with local application data, so it can identify changes but cannot prove that installed files came from a trusted release. Remote alerts and the optional daily heartbeat require a Nayotec HTTPS notification endpoint and per-installation credential; they do not send until those are configured on the server.
 The app signs out after that long without activity. Refreshing the page keeps the current sign-in; use **Sign out /
 switch user** when finished.
 
