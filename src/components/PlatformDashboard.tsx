@@ -396,7 +396,7 @@ const PlatformSettingCard = ({
         <span className="min-w-0">
           <span className="block text-sm font-bold text-slate-900">{title}</span>
           <span className="mt-0.5 block text-xs leading-5 text-slate-500">{description}</span>
-          {!open && summary && <span className="mt-1 block truncate text-xs font-medium text-slate-700">{summary}</span>}
+          {!open && summary && <span className="mt-1 block truncate text-[11px] font-normal tracking-wide text-slate-500">{summary}</span>}
         </span>
       </button>
       <div className="flex shrink-0 items-center gap-1.5">
@@ -548,7 +548,7 @@ const TenantAdminSettings = ({ tenant, token }: { tenant: Tenant; token: string 
         summary={editionLabel} open={isOpen('edition')} onToggle={() => toggleCard('edition')}
         editing={editingCard === 'edition'} onEdit={() => setEditingCard('edition')} onCancel={() => setEditingCard(null)}
         onDelete={() => void deleteEdition()} deleting={saving === 'edition'} notice={noticeFor('edition')}
-        view={<p className="text-sm text-slate-700">This pharmacy uses <strong>{editionLabel}</strong>.</p>}
+        view={<p className="text-xs leading-5 text-slate-600">This pharmacy uses <strong className="font-semibold text-slate-800">{editionLabel}</strong>.</p>}
       >
         <form onSubmit={(event) => void saveEdition(event)} className="flex flex-wrap items-end gap-3">
           <label className="block min-w-[220px] flex-1 text-xs font-medium text-slate-600">Edition
@@ -568,7 +568,7 @@ const TenantAdminSettings = ({ tenant, token }: { tenant: Tenant; token: string 
         open={isOpen('sessions')} onToggle={() => toggleCard('sessions')}
         editing={editingCard === 'sessions'} onEdit={() => setEditingCard('sessions')} onCancel={() => setEditingCard(null)}
         notice={noticeFor('sessions')}
-        view={<div className="flex flex-wrap gap-x-6 gap-y-2 text-sm text-slate-700"><span>Sign-out after <strong>{Number(settings.session_timeout_minutes) || 15} minutes</strong></span><span>Owner account is <strong>{settings.hide_owner_account === true ? 'hidden from' : 'visible in'} staff lists</strong></span></div>}
+        view={<div className="flex flex-wrap gap-x-6 gap-y-2 text-xs leading-5 text-slate-600"><span>Sign-out after <strong className="font-semibold text-slate-800">{Number(settings.session_timeout_minutes) || 15} minutes</strong></span><span>Owner account is <strong className="font-semibold text-slate-800">{settings.hide_owner_account === true ? 'hidden from' : 'visible in'} staff lists</strong></span></div>}
       >
         <form onSubmit={(event) => void saveSessions(event)} className="flex flex-wrap items-end gap-3">
           <label className="block min-w-[180px] flex-1 text-xs font-medium text-slate-600">Session timeout (minutes)
@@ -587,15 +587,15 @@ const TenantAdminSettings = ({ tenant, token }: { tenant: Tenant; token: string 
         onDelete={() => void deleteEfris()} deleting={saving === 'efris'} notice={noticeFor('efris')}
         view={(
           <div>
-            <p className="mb-3 text-sm text-slate-700">EFRIS is <strong>{settings.hide_efris === true ? 'hidden from this pharmacy' : 'available to this pharmacy'}</strong>.</p>
+            <p className="mb-3 text-xs leading-5 text-slate-600">EFRIS is <strong className="font-semibold text-slate-800">{settings.hide_efris === true ? 'hidden from this pharmacy' : 'available to this pharmacy'}</strong>.</p>
             {efrisSavedCount ? (
-              <dl className="grid gap-x-6 gap-y-2 text-sm sm:grid-cols-2 lg:grid-cols-3">
+              <dl className="grid gap-x-6 gap-y-2 text-xs leading-5 sm:grid-cols-2 lg:grid-cols-3">
                 <div><dt className="text-xs text-slate-500">Invoice kind</dt><dd className="font-medium text-slate-800">{savedValue(settings.efris_invoice_kind)}</dd></div>
                 {TENANT_EFRIS_FIELDS.filter((field) => String(settings[field.key] ?? '').trim()).map((field) => (
                   <div key={field.key}><dt className="text-xs text-slate-500">{field.label}</dt><dd className="break-words font-medium text-slate-800">{savedValue(settings[field.key])}</dd></div>
                 ))}
               </dl>
-            ) : <p className="text-sm text-slate-500">No EFRIS values have been saved yet.</p>}
+            ) : <p className="text-xs leading-5 text-slate-500">No EFRIS values have been saved yet.</p>}
           </div>
         )}
       >
@@ -628,7 +628,7 @@ const TenantAdminSettings = ({ tenant, token }: { tenant: Tenant; token: string 
         open={isOpen('glovo')} onToggle={() => toggleCard('glovo')}
         editing={editingCard === 'glovo'} onEdit={() => setEditingCard('glovo')} onCancel={() => setEditingCard(null)}
         onDelete={() => void deleteGlovo()} deleting={saving === 'glovo'} notice={noticeFor('glovo')}
-        view={<p className="text-sm text-slate-700">The Glovo sales card is <strong>{settings.hide_glovo_sales_card === true ? 'hidden' : 'shown'}</strong> on the dashboard.</p>}
+        view={<p className="text-xs leading-5 text-slate-600">The Glovo sales card is <strong className="font-semibold text-slate-800">{settings.hide_glovo_sales_card === true ? 'hidden' : 'shown'}</strong> on the dashboard.</p>}
       >
         <form onSubmit={(event) => void saveGlovo(event)} className="flex flex-wrap items-center justify-between gap-3">
           <label className="flex items-center gap-2 text-sm text-slate-700"><input name="hide_glovo_sales_card" type="checkbox" defaultChecked={settings.hide_glovo_sales_card === true} className="h-4 w-4 accent-teal-700" />Hide the Glovo sales card from the dashboard</label>
@@ -643,12 +643,12 @@ const TenantAdminSettings = ({ tenant, token }: { tenant: Tenant; token: string 
         editing={editingCard === 'owner'} onEdit={data.owner ? () => setEditingCard('owner') : undefined} onCancel={() => setEditingCard(null)}
         notice={noticeFor('owner')}
         view={data.owner ? (
-          <dl className="grid gap-x-6 gap-y-2 text-sm sm:grid-cols-3">
+          <dl className="grid gap-x-6 gap-y-2 text-xs leading-5 sm:grid-cols-3">
             <div><dt className="text-xs text-slate-500">Owner name</dt><dd className="font-medium text-slate-800">{savedValue(data.owner.display_name)}</dd></div>
             <div><dt className="text-xs text-slate-500">Owner email</dt><dd className="break-all font-medium text-slate-800">{savedValue(data.owner.email)}</dd></div>
             <div><dt className="text-xs text-slate-500">Owner username</dt><dd className="font-medium text-slate-800">{savedValue(data.owner.username)}</dd></div>
           </dl>
-        ) : <p className="text-sm text-slate-500">No owner account has been invited yet.</p>}
+        ) : <p className="text-xs leading-5 text-slate-500">No owner account has been invited yet.</p>}
       >
         {data.owner ? (
           <form onSubmit={(event) => void saveOwner(event)} className="grid gap-3 sm:grid-cols-2 lg:grid-cols-[minmax(0,1fr)_minmax(0,1fr)_minmax(0,1fr)_auto] lg:items-end">
