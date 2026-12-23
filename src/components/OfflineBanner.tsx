@@ -37,7 +37,9 @@ export function OfflineBanner({ onOpenPos, isPos }: { onOpenPos: () => void; isP
     };
   }, []);
   const failed = queue.filter((q) => q.last_error && !/cannot reach/i.test(q.last_error));
-  if (online && !queue.length) return null;
+  // Keep the screen clear when the host is merely unreachable: the banner is only
+  // needed when there are offline sales/payments waiting (or just synced).
+  if (!queue.length) return null;
   const nSales = queue.filter((q) => q.kind !== 'payment').length; const nPays = queue.length - nSales;
   const waiting = [nSales ? `${nSales} sale${nSales === 1 ? '' : 's'}` : '', nPays ? `${nPays} customer payment${nPays === 1 ? '' : 's'}` : ''].filter(Boolean).join(' and ');
   const sendNow = async () => {
