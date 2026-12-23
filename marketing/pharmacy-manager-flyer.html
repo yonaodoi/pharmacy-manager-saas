@@ -82,6 +82,12 @@
     .side { border: 1px solid var(--line); border-radius: 4mm; padding: 3.5mm; background: #fbfdfe; }
     .side strong { display: block; font-size: 10pt; color: var(--navy-deep); }
     .side span { display: block; margin-top: 1mm; font-size: 7.8pt; color: var(--muted); line-height: 1.35; }
+    .benefits { position: relative; z-index: 1; }
+    .benefits h2 { margin: 0 0 2.5mm; font-size: 10pt; text-transform: uppercase; letter-spacing: 0.12em; color: var(--navy); }
+    .benefit-grid { display: grid; grid-template-columns: repeat(4, 1fr); gap: 3mm; }
+    .benefit { border-left: 3px solid var(--orange); padding: 1mm 0 1mm 3mm; }
+    .benefit strong { display: block; font-size: 9.5pt; color: var(--navy-deep); }
+    .benefit span { display: block; margin-top: 0.8mm; font-size: 7.6pt; color: var(--muted); line-height: 1.35; }
 
     .footer {
       margin-top: auto; position: relative; z-index: 1;
@@ -176,6 +182,16 @@
         <div class="side"><strong>Retail</strong><span>Counter sales, receipts, customer credit and daily stock.</span></div>
         <div class="side"><strong>Wholesale</strong><span>Bulk sales, separate prices and books, one shared stock list.</span></div>
         <div class="side"><strong>Drug shop</strong><span>A fast, simple setup for smaller outlets.</span></div>
+      </div>
+    </section>
+
+    <section class="benefits">
+      <h2>Why teams choose it</h2>
+      <div class="benefit-grid">
+        <div class="benefit"><strong>One record</strong><span>No re-typing between sales, stock and books.</span></div>
+        <div class="benefit"><strong>Clear stock</strong><span>Batches, expiry and low stock in view.</span></div>
+        <div class="benefit"><strong>Control access</strong><span>Each staff account has its own restrictions.</span></div>
+        <div class="benefit"><strong>Your choice</strong><span>Offline one-time, or cloud subscription.</span></div>
       </div>
     </section>
 
