@@ -737,6 +737,8 @@ export function PlatformDashboard() {
   const [pharmacyQuery, setPharmacyQuery] = useState('');
   const [pharmacyFilter, setPharmacyFilter] = useState<PharmacyFilter>('all');
   const [orderFilter, setOrderFilter] = useState<OrderFilter>('all');
+  const [expandedPharmacyIds, setExpandedPharmacyIds] = useState<string[]>([]);
+  const togglePharmacyExpanded = (tenantId: string) => setExpandedPharmacyIds((ids) => ids.includes(tenantId) ? ids.filter((id) => id !== tenantId) : [...ids, tenantId]);
   const [expandedOrderIds, setExpandedOrderIds] = useState<string[]>([]);
   const [intakeOpen, setIntakeOpen] = useState(true);
   const toggleOrderExpanded = (orderId: string) => setExpandedOrderIds((ids) => ids.includes(orderId) ? ids.filter((id) => id !== orderId) : [...ids, orderId]);
@@ -1711,7 +1713,13 @@ export function PlatformDashboard() {
                 </div>
               ) : (
                 <>
-                  <p className="mb-3 text-xs text-slate-500">Showing {visibleTenants.length} of {tenants.length} {tenants.length === 1 ? 'pharmacy' : 'pharmacies'}{pharmacySearch || pharmacyFilter !== 'all' ? ' matching your filters' : ''}.</p>
+                  <div className="mb-3 flex flex-wrap items-center justify-between gap-2">
+                    <p className="text-xs text-slate-500">Showing {visibleTenants.length} of {tenants.length} {tenants.length === 1 ? 'pharmacy' : 'pharmacies'}{pharmacySearch || pharmacyFilter !== 'all' ? ' matching your filters' : ''}.</p>
+                    <div className="flex items-center gap-1.5">
+                      <button type="button" className={secondaryButtonClass} onClick={() => setExpandedPharmacyIds(visibleTenants.map((tenant) => tenant.id))}>Expand all</button>
+                      <button type="button" className={secondaryButtonClass} onClick={() => setExpandedPharmacyIds([])}>Collapse all</button>
+                    </div>
+                  </div>
                   <div className="space-y-4">
                     {visibleTenants.map((tenant) => {
                       const plan = planFor(tenant.plan_code);
@@ -1729,7 +1737,24 @@ export function PlatformDashboard() {
                       const ownerNeedsInvite = tenant.owner_status !== 'active';
                       return (
                         <article key={tenant.id} className="overflow-hidden rounded-2xl border border-slate-200/80 bg-white shadow-sm transition hover:border-slate-300 hover:shadow-md">
-                          <div className="flex flex-wrap items-start justify-between gap-3 p-4 sm:p-5">
+                          <button type="button" aria-expanded={expandedPharmacyIds.includes(tenant.id)} onClick={() => togglePharmacyExpanded(tenant.id)} className="flex w-full items-center gap-3 px-4 py-3 text-left transition hover:bg-slate-50">
+                            <ChevronDown size={15} className={`shrink-0 text-slate-400 transition-transform ${expandedPharmacyIds.includes(tenant.id) ? 'rotate-180' : ''}`} />
+                            <span className={`flex h-8 w-8 shrink-0 items-center justify-center rounded-lg ${tenant.status === 'active' ? 'bg-teal-50 text-teal-700' : tenant.status === 'suspended' ? 'bg-red-50 text-red-700' : 'bg-amber-50 text-amber-700'}`}><Building2 size={16} /></span>
+                            <span className="min-w-0 flex-1">
+                              <span className="flex flex-wrap items-center gap-2">
+                                <span className="truncate text-sm font-bold text-slate-950">{tenant.name}</span>
+                                <span className={`rounded-full px-2 py-0.5 text-[11px] font-semibold ring-1 ring-inset ${statusClass}`}>{label(tenant.status)}</span>
+                                <span className={`rounded-full px-2 py-0.5 text-[11px] font-semibold ring-1 ring-inset ${plan.badge}`}>{plan.label}</span>
+                              </span>
+                              <span className="mt-0.5 flex flex-wrap items-center gap-x-3 gap-y-0.5 text-[11px] text-slate-500">
+                                <span className="font-mono">{tenant.pharmacy_id}</span>
+                                <span className="truncate">{tenant.owner_display_name || tenant.owner_email || 'No owner invited'}</span>
+                                <span>{label(tenant.subscription_status)}{tenant.subscription_expires_at ? ` · expires ${formatDate(tenant.subscription_expires_at)}` : ''}</span>
+                              </span>
+                            </span>
+                          </button>
+                          {expandedPharmacyIds.includes(tenant.id) && (<>
+                          <div className="flex flex-wrap items-start justify-between gap-3 border-t border-slate-100 p-4 sm:p-5">
                             <div className="flex min-w-0 items-start gap-3.5">
                               <span className={`flex h-11 w-11 shrink-0 items-center justify-center rounded-xl ${tenant.status === 'active' ? 'bg-teal-50 text-teal-700' : tenant.status === 'suspended' ? 'bg-red-50 text-red-700' : 'bg-amber-50 text-amber-700'}`}><Building2 size={20} /></span>
                               <div className="min-w-0">
@@ -1839,6 +1864,8 @@ export function PlatformDashboard() {
                             </details>
                             <TenantAdminDetails tenant={tenant} token={token} />
                           </div>
+                          </>
+                          )}
                         </article>
                       );
                     })}
