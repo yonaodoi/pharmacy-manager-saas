@@ -34,9 +34,9 @@
     .mark { width: 12mm; height: 12mm; border-radius: 3.5mm; display: grid; place-items: center; background: linear-gradient(135deg, var(--navy), var(--orange)); color: #fff; font-weight: 900; font-size: 20pt; letter-spacing: -0.04em; }
     .brand-name { font-size: 18pt; font-weight: 800; letter-spacing: -0.03em; line-height: 1; }
     .brand-name span { color: var(--orange); }
-    .brand-sub { margin-top: 1.2mm; font-size: 8pt; color: var(--muted); letter-spacing: 0.03em; }
-    .top-note { text-align: right; font-size: 8pt; line-height: 1.5; color: var(--muted); }
-    .top-note strong { display: block; color: var(--navy); font-size: 9pt; text-transform: uppercase; letter-spacing: 0.1em; }
+    .brand-sub { margin-top: 1.2mm; font-size: 10pt; color: var(--muted); letter-spacing: 0.03em; }
+    .top-note { text-align: right; font-size: 10pt; line-height: 1.5; color: var(--muted); }
+    .top-note strong { display: block; color: var(--navy); font-size: 11pt; text-transform: uppercase; letter-spacing: 0.08em; }
 
     .hero { grid-column: 1; grid-row: 2; position: relative; z-index: 1; }
     .eyebrow { margin: 0 0 3mm; color: var(--orange); font-size: 18pt; font-weight: 900; text-transform: uppercase; letter-spacing: 0.06em; }
@@ -52,35 +52,35 @@
     .mode.offline .mode-icon { background: var(--mint); color: var(--teal); }
     .mode.cloud .mode-icon { background: #e0f2fe; color: #0369a1; }
     .mode h2 { margin: 0; font-size: 18pt; letter-spacing: -0.03em; }
-    .mode .kind { margin-left: auto; border-radius: 999px; padding: 1mm 2.2mm; font-size: 6.5pt; font-weight: 800; text-transform: uppercase; letter-spacing: 0.08em; }
+    .mode .kind { margin-left: auto; border-radius: 999px; padding: 1mm 2.2mm; font-size: 8pt; font-weight: 800; text-transform: uppercase; letter-spacing: 0.06em; }
     .offline .kind { background: var(--mint); color: var(--teal); }
     .cloud .kind { background: #e0f2fe; color: #0369a1; }
     .mode ul { margin: 3.5mm 0 0; padding: 0; list-style: none; display: grid; gap: 2.2mm; }
-    .mode li { position: relative; padding-left: 5mm; color: #334155; font-size: 12pt; line-height: 1.28; }
+    .mode li { position: relative; padding-left: 5mm; color: #334155; font-size: 14pt; line-height: 1.28; }
     .mode li::before { content: "✓"; position: absolute; left: 0; top: -0.3mm; color: var(--teal); font-weight: 900; font-size: 10pt; }
     .cloud li::before { color: #0369a1; }
 
     .features { grid-column: 2; grid-row: 2; position: relative; z-index: 1; }
-    .features h2, .sides h2 { margin: 0 0 2.5mm; font-size: 10.5pt; text-transform: uppercase; letter-spacing: 0.12em; color: var(--navy); }
+    .features h2, .sides h2 { margin: 0 0 2.5mm; font-size: 12pt; text-transform: uppercase; letter-spacing: 0.1em; color: var(--navy); }
     .chips { display: flex; flex-wrap: wrap; gap: 1.8mm; }
-    .chip { border: 1px solid var(--line); border-radius: 999px; padding: 1.8mm 3.6mm; font-size: 9.5pt; font-weight: 650; color: #334155; background: #fbfdfe; }
+    .chip { border: 1px solid var(--line); border-radius: 999px; padding: 1.8mm 3.6mm; font-size: 11pt; font-weight: 650; color: #334155; background: #fbfdfe; }
     .chip.hot { border-color: #f6d3a8; background: #fff7ed; color: #9a3412; }
     .sides { grid-column: 2; grid-row: 3; align-self: start; position: relative; z-index: 1; }
     .side-line { display: flex; flex-wrap: wrap; gap: 2mm; }
-    .side-line span { border-left: 3px solid var(--orange); padding-left: 2.5mm; font-size: 10pt; font-weight: 650; color: var(--navy-deep); }
+    .side-line span { border-left: 3px solid var(--orange); padding-left: 2.5mm; font-size: 11.5pt; font-weight: 650; color: var(--navy-deep); }
 
     .footer { grid-column: 1 / -1; grid-row: 4; margin-top: 0; position: relative; z-index: 1; display: grid; grid-template-columns: 1.3fr 0.7fr; gap: 6mm; align-items: end; border-top: 2px solid var(--navy); padding-top: 4mm; }
     .footer h2 { margin: 0; font-size: 30pt; letter-spacing: -0.03em; color: var(--navy-deep); }
     .footer p { margin: 1.5mm 0 0; color: var(--muted); font-size: 13pt; }
     .contact { margin-top: 4mm; display: grid; gap: 2mm; font-size: 16pt; }
     .contact div { display: flex; gap: 2mm; }
-    .contact span { min-width: 27mm; color: var(--muted); font-size: 8pt; text-transform: uppercase; letter-spacing: 0.08em; font-weight: 800; padding-top: 1.4mm; }
+    .contact span { min-width: 27mm; color: var(--muted); font-size: 9pt; text-transform: uppercase; letter-spacing: 0.08em; font-weight: 800; padding-top: 1.4mm; }
     .contact a { color: var(--navy); text-decoration: none; font-weight: 650; }
     .phone-list { display: flex; flex-wrap: wrap; gap: 1mm 5mm; }
     .qr { justify-self: end; text-align: center; }
     .qr img { width: 28mm; height: 28mm; display: block; }
-    .qr span { display: block; margin-top: 1.5mm; color: var(--muted); font-size: 6.5pt; letter-spacing: 0.06em; text-transform: uppercase; }
-    .url { margin-top: 1.5mm; font-size: 8.5pt; font-weight: 750; color: var(--navy); }
+    .qr span { display: block; margin-top: 1.5mm; color: var(--muted); font-size: 8pt; letter-spacing: 0.06em; text-transform: uppercase; }
+    .url { margin-top: 1.5mm; font-size: 10pt; font-weight: 750; color: var(--navy); }
   </style>
 </head>
 <body>
