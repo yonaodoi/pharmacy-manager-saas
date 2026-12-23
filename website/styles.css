@@ -102,8 +102,6 @@ section[id] { scroll-margin-top: 120px; }
 .orb-one { width: 280px; height: 280px; top: -90px; right: 6%; background: radial-gradient(circle at 30% 30%, rgba(242, 138, 31, 0.28), rgba(242, 138, 31, 0)); animation: drift 14s ease-in-out infinite; }
 .orb-two { width: 360px; height: 360px; bottom: -150px; left: -80px; background: radial-gradient(circle at 60% 40%, rgba(18, 49, 91, 0.18), rgba(18, 49, 91, 0)); animation: drift 18s ease-in-out infinite reverse; }
 .accent { color: var(--orange); }
-.hero-proof { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 16px; }
-.hero-proof span { border: 1px solid #dde7ee; border-radius: 999px; padding: 4px 9px; font-size: 10px; font-weight: 750; letter-spacing: 0.06em; text-transform: uppercase; color: #52627a; background: rgba(255,255,255,0.7); }
 .hero-mini { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 14px; }
 .hero-mini span { border-radius: 8px; background: #f3f7fb; padding: 4px 8px; font-size: 11px; font-weight: 750; color: #12315b; }
 .eyebrow { margin: 0 0 12px; text-transform: uppercase; letter-spacing: 0.16em; font-size: 11px; font-weight: 800; color: var(--teal); }
