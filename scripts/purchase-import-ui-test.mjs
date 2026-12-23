@@ -445,16 +445,16 @@ async function main() {
   await archivePermissionDialog.waitFor({ state: 'detached' });
   const archivePermissionProfile = (await query('profiles')).find((candidate) => candidate.username === 'ui-archive-staff');
   assert.ok(archivePermissionProfile?.archive_permissions?.customers === true && archivePermissionProfile?.archive_permissions?.glovo === true, 'module permissions persist independently for the selected staff account');
-  await page.getByRole('tab', { name: 'Main Administrator Only', exact: true }).click();
-  const mainAdminAccountSection = page.locator('details').filter({ hasText: 'Main administrator account' });
+  await page.getByRole('tab', { name: 'Owner & access', exact: true }).click();
+  const mainAdminAccountSection = page.locator('details').filter({ hasText: 'Owner account' });
   await mainAdminAccountSection.waitFor();
   const mainAdminAccountSummary = mainAdminAccountSection.locator('summary');
-  assert.equal(await mainAdminAccountSection.getAttribute('open'), null, 'main administrator account details start collapsed');
+  assert.equal(await mainAdminAccountSection.getAttribute('open'), null, 'owner account details start collapsed');
   await mainAdminAccountSummary.focus();
   await page.keyboard.press('Enter');
-  assert.notEqual(await mainAdminAccountSection.getAttribute('open'), null, 'native Main admin details can be expanded by keyboard');
+  assert.notEqual(await mainAdminAccountSection.getAttribute('open'), null, 'native owner account details can be expanded by keyboard');
   await page.keyboard.press('Enter');
-  assert.equal(await mainAdminAccountSection.getAttribute('open'), null, 'native Main admin details can be collapsed by keyboard');
+  assert.equal(await mainAdminAccountSection.getAttribute('open'), null, 'native owner account details can be collapsed by keyboard');
   await page.getByRole('button', { name: 'Purchases', exact: true }).click();
   console.log('PASS production UI: keyboard collapse/reopen smoke checks cover Dashboard, Products, Purchases/import setup, Stocktake register/detail, Customers, Suppliers, Expenses/summary, Accounting, Audit Trail, POS stock/history/proformas, Admin Controls panels, Archives, and owner-only controls.');
   await page.getByRole('button', { name: 'Receive stock', exact: true }).click();
@@ -998,7 +998,7 @@ async function main() {
   await adminPage.getByRole('button', { name: 'Sign in' }).click();
   await adminPage.getByRole('button', { name: 'Admin Controls', exact: true }).waitFor();
   await adminPage.getByRole('button', { name: 'Admin Controls', exact: true }).click();
-  assert.equal(await adminPage.getByRole('tab', { name: 'Main Administrator Only', exact: true }).count(), 0, 'non-main administrator cannot see the main-administrator controls tab');
+  assert.equal(await adminPage.getByRole('tab', { name: 'Owner & access', exact: true }).count(), 0, 'non-main administrator cannot see the owner access tab');
   assert.equal(await adminPage.getByRole('tab', { name: 'Business', exact: true }).count(), 0, 'business settings remain hidden when the administrator lacks that permission');
   await adminPage.getByText(/does not sign in, sign out, switch accounts, connect\/disconnect, or change Serve settings/).waitFor();
   for (const label of ['Switch Tailscale account', 'Sign out of Tailscale', 'Connect', 'Sign in to Tailscale']) {
@@ -1006,7 +1006,7 @@ async function main() {
   }
   console.log('PASS production UI: local admins can view diagnostics but cannot initiate Tailscale account or connection changes.');
   await adminPage.getByRole('tab', { name: 'Appearance', exact: true }).click();
-  assert.equal(await adminPage.getByTestId('main-admin-only-controls').count(), 0, 'the private controls component is not rendered for a non-owner');
+  assert.equal(await adminPage.getByTestId('owner-access-controls').count(), 0, 'the owner access component is not rendered for a non-owner');
   assert.equal(await adminPage.getByTestId('global-feedback-sounds').count(), 0, 'administrator without settings permission cannot see the global sound control');
   const blockedSoundUpdate = await api(apiBase, '/api/query', {
     table: 'settings',

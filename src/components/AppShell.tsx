@@ -26,7 +26,7 @@ import { VERSION_EVENT, pendingVersion, reloadToNewVersion } from '@/lib/version
 import { legacyLogoForMigration, logoSettingValue } from '@/lib/logoSync';
 import { LayoutDashboard, ShoppingCart, Package, Truck, Users, Building2, Wallet, BookOpen, BarChart3, ScrollText, Settings as SettingsIcon, LogOut, Menu, X, ClipboardList, ChevronDown, KeyRound, Lock, MonitorDown, Sparkles, Store, Warehouse, Search, Keyboard, PanelLeftClose, PanelLeftOpen, Maximize2, Minimize2, Archive } from 'lucide-react';
 
-export type Page = 'dashboard' | 'pos' | 'products' | 'purchases' | 'customers' | 'suppliers' | 'expenses' | 'accounting' | 'reports' | 'stocktake' | 'audit' | 'settings' | 'mainadmin' | 'archives';
+export type Page = 'dashboard' | 'pos' | 'products' | 'purchases' | 'customers' | 'suppliers' | 'expenses' | 'accounting' | 'reports' | 'stocktake' | 'audit' | 'settings' | 'archives';
 
 interface NavItem { id: Page; label: string; icon: typeof LayoutDashboard; adminOnly?: boolean; adminNeeds?: AdminPermission; anyOf?: DispenserPermission[] }
 const NAV_ITEMS: NavItem[] = [
@@ -46,8 +46,7 @@ const NAV_ITEMS: NavItem[] = [
 ];
 const ROLE_LABEL: Record<Role, string> = { admin: 'Administrator', dispenser: 'Dispenser' };
 
-export function canOpenPage(page: Page, role: Role | undefined, hasPermission: (p: DispenserPermission) => boolean, settings: { hide_settings_from_dispenser?: boolean }, adminCan: (p: AdminPermission) => boolean = () => true, hasMainAdmin = false) {
-  if (page === 'mainadmin') return hasMainAdmin;
+export function canOpenPage(page: Page, role: Role | undefined, hasPermission: (p: DispenserPermission) => boolean, settings: { hide_settings_from_dispenser?: boolean }, adminCan: (p: AdminPermission) => boolean = () => true) {
   const item = NAV_ITEMS.find((i) => i.id === page);
   if (!item) return false;
   if (role === 'admin') return !item.adminNeeds || adminCan(item.adminNeeds);
@@ -57,7 +56,7 @@ export function canOpenPage(page: Page, role: Role | undefined, hasPermission: (
 }
 
 export function AppShell({ page, setPage, children }: { page: Page; setPage: (p: Page) => void; children: React.ReactNode }) {
-  const { profile, signOut, hasPermission, adminCan, isOwner, ownerArea, hasMainAdmin, settings, hosted } = useAuth();
+  const { profile, signOut, hasPermission, adminCan, isOwner, ownerArea, settings, hosted } = useAuth();
   const [mobileOpen, setMobileOpen] = useState(false);
   const [sidebarCollapsed, setSidebarCollapsed] = useState(false);
   const [fullscreen, setFullscreen] = useState(false);
@@ -128,7 +127,7 @@ export function AppShell({ page, setPage, children }: { page: Page; setPage: (p:
     return () => { window.clearInterval(t); window.removeEventListener('pharmacy-updates-changed', check); };
   }, [canUpdate]);
   const openUpdates = () => {
-    try { sessionStorage.setItem('pm-settings-tab', 'admin'); sessionStorage.setItem('pm-mainadmin-tab', 'updates'); } catch { /* ignore */ }
+    try { sessionStorage.setItem('pm-settings-tab', 'system'); } catch { /* ignore */ }
     setPage('settings');
     window.dispatchEvent(new Event('pm-open-admin-updates'));
   };
@@ -293,7 +292,7 @@ export function AppShell({ page, setPage, children }: { page: Page; setPage: (p:
   const [online, setOnline] = useState(isServerOnline());
   useEffect(() => { const h = () => setOnline(isServerOnline()); window.addEventListener(OFFLINE_EVENT, h); return () => window.removeEventListener(OFFLINE_EVENT, h); }, []);
   const worksOffline = (id: Page) => id === 'pos' || id === 'customers';
-  const visible = (i: NavItem) => canOpenPage(i.id, profile?.role, hasPermission, settings, adminCan, hasMainAdmin) && (i.id !== 'archives' || canArchiveAnyModule(profile));
+  const visible = (i: NavItem) => canOpenPage(i.id, profile?.role, hasPermission, settings, adminCan) && (i.id !== 'archives' || canArchiveAnyModule(profile));
   const visibleNavItems = NAV_ITEMS.filter(visible);
   const visibleNavItemsRef = useRef(visibleNavItems); visibleNavItemsRef.current = visibleNavItems;
   const pageRef = useRef(page); pageRef.current = page;

@@ -8,8 +8,8 @@ import { Save, Trash2, Plus, ShieldCheck, Download, Upload, RefreshCw, KeyRound,
 import { useAuth } from '@/lib/auth';
 import { formatPhone } from '@/lib/phone';
 import { adminCreateStaff, adminDeleteUser, adminResetPassword } from '@/lib/admin';
-import { InstallAppCard } from '@/components/Updates';
-import { MainAdmin } from '@/components/MainAdmin';
+import { InstallAppCard, UpdatesPanel } from '@/components/Updates';
+import { OwnerAccess } from '@/components/MainAdmin';
 import { DeviceAccessCard } from '@/components/Network';
 import { ThemePicker } from '@/components/ThemePicker';
 import { AboutCard } from '@/components/Vendor';
@@ -23,11 +23,11 @@ import { Bell, FolderOpen, Folder, ArrowUp, Clock } from 'lucide-react';
 import { takeAuditTarget } from '@/lib/auditTarget';
 import { DEFAULT_PRINT_ITEMS_PER_PAGE, isValidPrintItemsPerPage, normalizePrintItemsPerPage } from '@/lib/invoiceLayout';
 
-type Tab = 'business' | 'security' | 'reports' | 'staff' | 'backup' | 'network' | 'tracking' | 'admin' | 'appearance' | 'about';
+type Tab = 'business' | 'security' | 'reports' | 'staff' | 'backup' | 'network' | 'tracking' | 'access' | 'integrations' | 'business_mode' | 'system' | 'appearance' | 'about';
 export function Settings({ initialTab }: { initialTab?: Tab } = {}) {
-  const { adminCan, isOwner, hosted } = useAuth();
+  const { adminCan, isOwner, hosted, canViewEfris, canViewGlovo } = useAuth();
   const localMainComputer = typeof window !== 'undefined' && ['localhost', '127.0.0.1', '::1'].includes(window.location.hostname.toLowerCase());
-    const allowed = useMemo<Record<Tab, boolean>>(() => ({ business: adminCan('admin_settings'), security: adminCan('admin_settings'), reports: adminCan('admin_letterhead'), staff: adminCan('admin_manage_staff') && !hosted, backup: adminCan('admin_backups') && !hosted, network: adminCan('admin_device_access') && !hosted, tracking: adminCan('admin_settings'), admin: isOwner && !hosted, appearance: true, about: true }), [adminCan, isOwner, hosted, localMainComputer]);
+    const allowed = useMemo<Record<Tab, boolean>>(() => ({ business: adminCan('admin_settings'), security: adminCan('admin_settings'), reports: adminCan('admin_letterhead'), staff: adminCan('admin_manage_staff') && !hosted, backup: adminCan('admin_backups') && !hosted, network: adminCan('admin_device_access') && !hosted, tracking: adminCan('admin_settings'), access: isOwner && !hosted, integrations: isOwner && !hosted && (canViewEfris || canViewGlovo), business_mode: isOwner && !hosted, system: isOwner && !hosted, appearance: true, about: true }), [adminCan, isOwner, hosted, canViewEfris, canViewGlovo, localMainComputer]);
   const firstTab = useMemo(() => (Object.keys(allowed) as Tab[]).find((t) => allowed[t]) || 'appearance', [allowed]);
   // Opens on the tab asked for (Update ready), else the one last used, also after switching Retail / Wholesale.
   const [tab, setTabState] = useState<Tab>(() => {
@@ -36,8 +36,7 @@ export function Settings({ initialTab }: { initialTab?: Tab } = {}) {
       const requested = (sessionStorage.getItem('pm-settings-tab') || sessionStorage.getItem('pm-settings-tab-last')) as Tab | 'updates' | null;
       sessionStorage.removeItem('pm-settings-tab');
       if (requested === 'updates') {
-        sessionStorage.setItem('pm-mainadmin-tab', 'updates');
-        return allowed.admin ? 'admin' : firstTab;
+        return allowed.system ? 'system' : firstTab;
       }
       if (requested && allowed[requested]) return requested;
     } catch { /* ignore */ }
@@ -46,14 +45,11 @@ export function Settings({ initialTab }: { initialTab?: Tab } = {}) {
   const setTab = useCallback((t: Tab) => { setTabState(t); try { sessionStorage.setItem('pm-settings-tab-last', t); } catch { /* ignore */ } }, []);
   useEffect(() => {
     const openAdminUpdates = () => {
-      if (allowed.admin) {
-        try { sessionStorage.setItem('pm-mainadmin-tab', 'updates'); } catch { /* ignore */ }
-        setTabState('admin');
-      }
+      if (allowed.system) setTabState('system');
     };
     window.addEventListener('pm-open-admin-updates', openAdminUpdates);
     return () => window.removeEventListener('pm-open-admin-updates', openAdminUpdates);
-  }, [allowed.admin]);
+  }, [allowed.system]);
   useEffect(() => {
     const target = takeAuditTarget('settings');
     if (!target) return;
@@ -70,7 +66,7 @@ export function Settings({ initialTab }: { initialTab?: Tab } = {}) {
   return (
     <div>
       <PageHeader title={getMode() === 'wholesale' ? 'Admin Controls - Wholesale' : 'Admin Controls'} subtitle="One place for authorized business, staff, security, backups and system controls." />
-      <Tabs tabs={[{ id: 'business', label: 'Business', hidden: !allowed.business }, { id: 'tracking', label: 'Product tracking', hidden: !allowed.tracking }, { id: 'security', label: 'Security & sign-out', hidden: !allowed.security }, { id: 'reports', label: 'Reports & letterhead', hidden: !allowed.reports }, { id: 'staff', label: 'Staff & access', hidden: !allowed.staff }, { id: 'backup', label: 'Backups', hidden: !allowed.backup }, { id: 'network', label: 'Device access', hidden: !allowed.network }, { id: 'admin', label: 'Main Administrator Only', hidden: !allowed.admin }, { id: 'appearance', label: 'Appearance' }, { id: 'about', label: 'About & support' }]} value={show} onChange={setTab} />
+      <Tabs tabs={[{ id: 'business', label: 'Business', hidden: !allowed.business }, { id: 'tracking', label: 'Product tracking', hidden: !allowed.tracking }, { id: 'security', label: 'Security & sign-out', hidden: !allowed.security }, { id: 'reports', label: 'Reports & letterhead', hidden: !allowed.reports }, { id: 'staff', label: 'Staff & access', hidden: !allowed.staff }, { id: 'backup', label: 'Backups', hidden: !allowed.backup }, { id: 'network', label: 'Device access', hidden: !allowed.network }, { id: 'integrations', label: 'Integrations', hidden: !allowed.integrations }, { id: 'business_mode', label: 'Retail & Wholesale', hidden: !allowed.business_mode }, { id: 'access', label: 'Owner & access', hidden: !allowed.access }, { id: 'system', label: 'System & updates', hidden: !allowed.system }, { id: 'appearance', label: 'Appearance' }, { id: 'about', label: 'About & support' }]} value={show} onChange={setTab} />
       {show === 'business' && <BusinessSettings />}
       {show === 'tracking' && <ProductTrackingSettings />}
       {show === 'security' && <SecuritySettings />}
@@ -78,7 +74,10 @@ export function Settings({ initialTab }: { initialTab?: Tab } = {}) {
       {show === 'staff' && <StaffSettings />}
       {show === 'backup' && <BackupSettings />}
       {show === 'network' && <div className="max-w-5xl space-y-4">{adminCan('admin_device_access') && <DeviceAccessCard />}</div>}
-      {show === 'admin' && <MainAdmin embedded />}
+      {show === 'integrations' && <div className="max-w-4xl space-y-6"><EfrisSettings /><GlovoSettings /></div>}
+      {show === 'business_mode' && <WholesaleSettings />}
+      {show === 'access' && <OwnerAccess />}
+      {show === 'system' && <div className="max-w-4xl space-y-4"><UpdatesPanel /><div className="max-w-xl"><InstallAppCard /></div><DemoData /></div>}
       {show === 'appearance' && <div className="grid grid-cols-1 xl:grid-cols-2 gap-4 items-start"><ThemePicker /><div className="space-y-4"><GlobalFeedbackSoundCard /><NotificationsCard /><AppearanceSettings /><InstallAppCard /></div></div>}
       {show === 'about' && <div className="max-w-xl"><AboutCard version={version} /></div>}
     </div>

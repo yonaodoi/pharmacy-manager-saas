@@ -28,8 +28,6 @@ interface AuthContextValue {
   canViewEfris: boolean;
   /** May process Glovo orders (owner, granted administrator, or enabled staff). */
   canViewGlovo: boolean;
-  /** Is the main administrator and may open Main Admin. */
-  hasMainAdmin: boolean;
   /** True when the app runs as the hosted SaaS deployment (owner sign-in at /tenant). */
   hosted: boolean;
   signUp: (email: string, username: string, password: string, fullName: string) => Promise<{ error: string | null }>;
@@ -171,9 +169,6 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     || (profile?.role === 'dispenser' && profile.active !== false && !isBlocked(staffPermsFor(profile, 'can_submit_efris'), 'can_submit_efris')));
   const canViewGlovo = !hosted && (isOwner || (profile?.role === 'admin' && profile.active !== false && profile.glovo_visible === true)
     || (profile?.role === 'dispenser' && profile.active !== false && !isBlocked(staffPermsFor(profile, 'can_process_glovo_orders'), 'can_process_glovo_orders')));
-  // Main Admin is a host/self-hosted control surface. Hosted pharmacy owners use the
-  // platform control panel at /platform for platform-level controls instead.
-  const hasMainAdmin = isOwner && !hosted;
   const adminCan = (perm: AdminPermission) => {
     if (!profile || profile.role !== 'admin') return false;
     if (profile.is_owner) return true;
@@ -188,7 +183,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
   };
 
   return (
-    <AuthContext.Provider value={{ session, user: session?.user ?? null, profile, settings, loading, connectionError, offlineStart, hasPermission, adminCan, isOwner, ownerArea, canViewEfris, canViewGlovo, hasMainAdmin, hosted, signUp, signIn, signOut, refreshProfile, refreshSettings, retry: () => void refresh() }}>
+    <AuthContext.Provider value={{ session, user: session?.user ?? null, profile, settings, loading, connectionError, offlineStart, hasPermission, adminCan, isOwner, ownerArea, canViewEfris, canViewGlovo, hosted, signUp, signIn, signOut, refreshProfile, refreshSettings, retry: () => void refresh() }}>
       {children}
     </AuthContext.Provider>
   );

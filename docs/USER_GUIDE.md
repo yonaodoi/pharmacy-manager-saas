@@ -5,7 +5,7 @@ A short guide for owners (administrators) and dispensers.
 ## Find modules and reports
 
 The module menu follows a practical workflow order: Dashboard and Point of Sale are at the top, with Audit Trail and
-Admin Controls near the bottom. Admin Controls brings system-wide settings together; its **Main Administrator Only**
+Admin Controls near the bottom. Admin Controls brings system-wide settings together; its **Owner & access**
 tab contains private owner controls. Reports are alphabetized. Open **Keyboard shortcuts** at the bottom of
 the left menu, or **Shortcuts** in the top bar, for the complete keyboard shortcut reference. The Reports search field
 finds reports throughout the list.
@@ -28,7 +28,7 @@ On Windows, if the installed Pharmacy Manager app opens automatically at sign-in
    recorded counts and correcting completed stocktakes are separate restrictions. Corrections require a reason and are
    audited; the main administrator is never restricted. To pass the role to someone else,
    click the crown button on their row (your password is asked).
-   Before going live, remove practice data in **Admin Controls → Main Administrator Only → Test data & fresh start**: *Remove test data* deletes only the
+   Before going live, remove practice data in **Admin Controls → System & updates → Test data**: *Remove test data* deletes only the
    DEMO records; *Erase all records* (main administrator) clears everything except staff, settings and categories.
 3. **Accounting → Opening balances**: enter the cash in the till, bank and Mobile Money balances you start with.
 4. **Suppliers**: add your wholesalers (enter any amount you already owe as the opening balance).
@@ -72,20 +72,20 @@ This update connects only to the URA sandbox. It stores the certificate password
 Windows account; the certificate file stays where you put it. Configure and test the certificate on the pharmacy host at
 `http://localhost:4174`. Select the exact invoices to send; **Send selected now** submits only those invoices, while
 **Automatically submit selected** queues only those selected invoices. The connector fails closed for missing mappings,
-discounted sales and excise items. Review failed or uncertain statuses in Admin Controls → Main Administrator Only → EFRIS and never resend an uncertain
+discounted sales and excise items. Review failed or uncertain statuses in Admin Controls → Integrations → EFRIS and never resend an uncertain
 submission. The connector has not been validated against URA using this pharmacy's authorized sandbox credentials.
 Production submission is not supported.
 
 ## Glovo Partner POS order setup
 
-The **POS** shows incoming Glovo order notifications for authorized users. Glovo order review, sale matching and ready-for-pickup actions are available from POS only; only the main administrator can open **Admin Controls → Main Administrator Only → Glovo** to manage the webhook setup. **Reports → Glovo sales** shows linked completed sales only. The Dashboard Glovo sales card shows the current month's linked sales; an administrator can hide it for everyone under **Admin Controls → Business**.
-The main administrator selects which administrators can process Glovo orders in **Admin Controls → Main Administrator Only → Access**. An
+The **POS** shows incoming Glovo order notifications for authorized users. Glovo order review, sale matching and ready-for-pickup actions are available from POS only; only the main administrator can open **Admin Controls → Integrations → Glovo** to manage the webhook setup. **Reports → Glovo sales** shows linked completed sales only. The Dashboard Glovo sales card shows the current month's linked sales; an administrator can hide it for everyone under **Admin Controls → Business**.
+The main administrator selects which administrators can process Glovo orders in **Admin Controls → Owner & access**. An
 administrator with staff-management permission can separately allow staff under **Admin Controls → Staff & access →
 Restrictions → Process Glovo orders**. Only the main administrator can configure the Partner webhook token.
 
 Ask Glovo for Partner POS stage onboarding and a shared webhook token/store address external ID. Email
 [partner.integrationseu@glovoapp.com](mailto:partner.integrationseu@glovoapp.com) with the country (Uganda) and public
-HTTPS endpoint URLs shown in **Admin Controls → Main Administrator Only → Glovo**; request the dispatched-order endpoint and, if wanted, picked-up and
+HTTPS endpoint URLs shown in **Admin Controls → Integrations → Glovo**; request the dispatched-order endpoint and, if wanted, picked-up and
 cancelled callbacks. See the [official Partner POS API guide](https://api-docs.glovoapp.com/partners/). Save the exact
 store ID, token, environment and public HTTPS origin at `http://localhost:4174` on the Windows pharmacy host. The token
 is submitted to the local host setup endpoint and protected by Windows DPAPI; it is not included in pharmacy records or
@@ -202,7 +202,7 @@ Daily sales, receipts, profit and cash-up use the pharmacy server's business dat
 
 ## Installing the app on a computer or tablet
 
-Click **Install app** (top right, or Admin Controls → Main Administrator Only → Updates & install). Pharmacy Manager then opens in its own window
+Click **Install app** (top right, or Admin Controls → System & updates → Updates & install). Pharmacy Manager then opens in its own window
 with a desktop and Start-menu/taskbar icon. On the main computer this works at `http://127.0.0.1:4174`.
 On other devices opened by network address, use Chrome menu ⋮ → *Cast, save and share → Install page as app*
 (or Edge menu … → *Apps → Install this site as an app*).
@@ -216,7 +216,7 @@ Updates are now **found by themselves**: save the update zip in Downloads, Deskt
 (WhatsApp and browser downloads go there). Within 30 minutes - or at once with **Check now** - **Update ready** appears.
 
 1. Copy the update `.zip` into the **updates** folder of the installation (the exact path is shown in
-   Admin Controls → Main Administrator Only → Updates & install), or click **Upload update file** there from any device.
+   Admin Controls → System & updates → Updates & install), or click **Upload update file** there from any device.
    When a file is waiting, an **Update ready** button appears at the top of every screen.
    After an upload the file is checked automatically and a green **Install update** button appears straight away.
 2. (Optional) **Check** shows the new version and what's new for files copied into the folder by hand.
@@ -324,7 +324,7 @@ on that settings page.
 
 ## Retail and Wholesale
 
-- Choose how the system is used (main administrator only): **Admin Controls → Main Administrator Only → Retail & Wholesale → Use this system as** Retail only, Wholesale only, or Retail + Wholesale.
+- Choose how the system is used (main administrator only): **Admin Controls → Retail & Wholesale → Use this system as** Retail only, Wholesale only, or Retail + Wholesale.
 - Switch with **Retail | Wholesale** at the top. Both sides sell from the **same stock** (one list of
   products, batches, categories and suppliers). Each side has its **own selling prices**, customers, sales, purchases,
   expenses, books and reports; only the stock reports are the same.
@@ -335,9 +335,9 @@ on that settings page.
   Wholesale only*). Retail prices are not changed.
 - In Wholesale the POS sells by the whole box or carton. Use the unit list on the line, or **By strip** / **Loose**, for small quantities.
 - Set a **Price per whole box** on the product if the bulk price is not just strips x number.
-- A new Wholesale has all your Retail settings (copy again any time: **Admin Controls → Main Administrator Only → Retail & Wholesale → Copy now**).
+- A new Wholesale has all your Retail settings (copy again any time: **Admin Controls → Retail & Wholesale → Copy now**).
   Products and suppliers need no copying - they are shared.
-- **Admin Controls → Main Administrator Only → Retail & Wholesale**, **Updates & install** and **Test data & fresh start** are for the main administrator only.
+- **Admin Controls → Retail & Wholesale**, **System & updates → Updates & install** and **System & updates → Test data** are for the main administrator only.
 - Let a staff member use Wholesale: **Admin Controls → Staff & access → Restrictions → Use Wholesale**.
 - After a sale, print an **Invoice** or **Delivery note** (A4).
 
@@ -380,7 +380,7 @@ on that settings page.
 
 ## Main admin
 
-- **Admin Controls → Main Administrator Only** is private to the main administrator; its controls cannot be delegated.
+- **Admin Controls → Owner & access** is private to the main administrator; its controls cannot be delegated.
 - **EFRIS** and **Glovo** setup, system-wide sound control, and staff/admin integration permissions are managed there.
 - **Access & privacy** controls whether the owner's profile is hidden from other staff/admin lists. Audit entries still
   preserve the actor's name, email and role.
@@ -441,7 +441,7 @@ Admin Controls → Business). The bell at the top of the screen opens the list a
 
 In **Admin Controls → Security & sign-out**, set **Sign out after inactivity (minutes)** (15 minutes by default; 1–1,440 minutes).
 
-The main administrator can also review the local security event queue and delivery status in this tab. The integrity baseline is unsigned and stored with local application data, so it can identify changes but cannot prove that installed files came from a trusted release. The Tamper alerts preference is managed in **Admin Controls → Main Administrator Only → Tamper alerts**. Remote alerts and the optional daily heartbeat require a Nayotec HTTPS notification endpoint and per-installation credential; they do not send until those are configured on the server.
+The main administrator can also review the local security event queue and delivery status in this tab. The integrity baseline is unsigned and stored with local application data, so it can identify changes but cannot prove that installed files came from a trusted release. The Tamper alerts preference is managed in **Admin Controls → Security & sign-out**. Remote alerts and the optional daily heartbeat require a Nayotec HTTPS notification endpoint and per-installation credential; they do not send until those are configured on the server.
 The app signs out after that long without activity. Refreshing the page keeps the current sign-in; use **Sign out /
 switch user** when finished.
 

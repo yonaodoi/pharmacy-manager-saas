@@ -49,7 +49,7 @@ class PageErrorBoundary extends Component<{ page: Page; onReset: () => void; chi
 
 const PAGE_KEY = 'pm-last-page';
 function MainApp() {
-  const { session, profile, loading, connectionError, retry, hasPermission, adminCan, hasMainAdmin, settings, offlineStart } = useAuth();
+  const { session, profile, loading, connectionError, retry, hasPermission, adminCan, settings, offlineStart } = useAuth();
   const [page, setPageState] = useState<Page>(() => { try { return (sessionStorage.getItem(PAGE_KEY) as Page) || 'dashboard'; } catch { return 'dashboard'; } });
   const [creditSaleCustomerId, setCreditSaleCustomerId] = useState<string | null>(null);
   const [stocktakePOSAdjustment, setStocktakePOSAdjustment] = useState<StocktakePOSAdjustment | null>(null);
@@ -58,7 +58,7 @@ function MainApp() {
   const startCreditSale = (customerId: string) => { setCreditSaleCustomerId(customerId); setPage('pos'); };
   const startStocktakePOSAdjustment = (request: StocktakePOSAdjustment) => { setStocktakePOSAdjustment(request); setPage('pos'); };
   const returnToStocktake = (stocktakeId: string) => { setStocktakePOSAdjustment(null); setResumeStocktakeId(stocktakeId); setPage('stocktake'); };
-  useEffect(() => { if (profile && !canOpenPage(page, profile.role, hasPermission, settings, adminCan, hasMainAdmin)) setPage('dashboard'); });
+  useEffect(() => { if (profile && !canOpenPage(page, profile.role, hasPermission, settings, adminCan)) setPage('dashboard'); });
   useEffect(() => { if (offlineStart) setPage('pos'); }, [offlineStart]);
   // Retail / Wholesale: reopen every screen on the other data set, staying on the same page.
   const { refreshSettings } = useAuth();
@@ -94,7 +94,7 @@ function MainApp() {
 
   const pages: Record<Page, ReactNode> = {
     dashboard: <Dashboard setPage={setPage} />, pos: <POS initialCustomerId={creditSaleCustomerId} onCustomerPrefillHandled={() => setCreditSaleCustomerId(null)} stocktakeAdjustment={stocktakePOSAdjustment} onStocktakeAdjustmentHandled={() => setStocktakePOSAdjustment(null)} onReturnToStocktake={returnToStocktake} />, products: <Products />, purchases: <Purchases />, customers: <Customers onCreditSale={startCreditSale} />, suppliers: <Suppliers />,
-    expenses: <Expenses />, accounting: <Accounting />, reports: <Reports />, stocktake: <Stocktake onAdjustInPOS={startStocktakePOSAdjustment} resumeStocktakeId={resumeStocktakeId} onResumeHandled={() => setResumeStocktakeId(null)} />, audit: <AuditTrail onNavigate={setPage} />, settings: <Settings />, mainadmin: <Settings initialTab="admin" />, archives: <ArchiveRecords />,
+    expenses: <Expenses />, accounting: <Accounting />, reports: <Reports />, stocktake: <Stocktake onAdjustInPOS={startStocktakePOSAdjustment} resumeStocktakeId={resumeStocktakeId} onResumeHandled={() => setResumeStocktakeId(null)} />, audit: <AuditTrail onNavigate={setPage} />, settings: <Settings />, archives: <ArchiveRecords />,
   };
   return (
     <>
