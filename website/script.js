@@ -15,3 +15,35 @@ if (!reduceMotion) {
   }, { threshold: 0.12, rootMargin: '0px 0px -40px 0px' });
   targets.forEach((element) => observer.observe(element));
 }
+
+// Highlight the section label that is currently in view, in both the header
+// navigation and the horizontal section bar.
+const sectionLinks = [...document.querySelectorAll('[data-section-link]')];
+const sections = sectionLinks
+  .map((link) => document.getElementById(link.dataset.sectionLink))
+  .filter(Boolean);
+if (sections.length) {
+  const setActive = (id) => {
+    document.querySelectorAll('.section-nav a, .nav a').forEach((link) => {
+      link.classList.toggle('active', link.getAttribute('href') === `#${id}`);
+    });
+  };
+  const updateActiveSection = () => {
+    const offset = 130;
+    let current = sections[0].id;
+    for (const section of sections) {
+      if (section.getBoundingClientRect().top <= offset) current = section.id;
+    }
+    setActive(current);
+  };
+  let ticking = false;
+  window.addEventListener('scroll', () => {
+    if (ticking) return;
+    ticking = true;
+    window.requestAnimationFrame(() => {
+      updateActiveSection();
+      ticking = false;
+    });
+  }, { passive: true });
+  updateActiveSection();
+}
