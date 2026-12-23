@@ -1,7 +1,7 @@
 import { FormEvent, ReactNode, useCallback, useEffect, useState } from 'react';
 import {
   Activity, ArrowRight, Ban, Building2, CalendarDays, Check, CheckCheck, CheckCircle2, ChevronDown, CircleAlert, ClipboardList, Copy, Database, GitBranch, KeyRound, Layers, LayoutDashboard, Loader2,
-  LogOut, Link2, Mail, Phone, Plus, PlayCircle, RefreshCw, Rocket, ShieldCheck, Sparkles, Trash2, UserRound, Users, XCircle,
+  LogOut, Link2, Mail, Phone, Pencil, Plus, PlayCircle, RefreshCw, Rocket, ShieldCheck, Sparkles, Trash2, UserRound, Users, XCircle,
 } from 'lucide-react';
 import { SearchInput } from '@/components/ui';
 import { pharmacyPrefixFromName } from '@/lib/pharmacy-id';
@@ -369,19 +369,67 @@ const TenantAdminDetails = ({ tenant, token }: { tenant: Tenant; token: string }
   );
 };
 
+type CardNotice = { kind: 'success' | 'error'; message: string } | null;
+
+const PlatformSettingCard = ({
+  title, description, icon, summary, open, onToggle, editing, onEdit, onCancel, onDelete, deleting, notice, view, children,
+}: {
+  title: string;
+  description: string;
+  icon: ReactNode;
+  summary?: ReactNode;
+  open: boolean;
+  onToggle: () => void;
+  editing: boolean;
+  onEdit?: () => void;
+  onCancel?: () => void;
+  onDelete?: () => void;
+  deleting?: boolean;
+  notice?: CardNotice;
+  view?: ReactNode;
+  children?: ReactNode;
+}) => (
+  <section className="rounded-xl border border-slate-200 bg-white">
+    <div className="flex flex-wrap items-start justify-between gap-3 px-4 py-3">
+      <button type="button" onClick={onToggle} aria-expanded={open} className="flex min-w-0 flex-1 items-start gap-2 text-left">
+        <span className="mt-0.5 shrink-0 text-teal-700">{icon}</span>
+        <span className="min-w-0">
+          <span className="block text-sm font-bold text-slate-900">{title}</span>
+          <span className="mt-0.5 block text-xs leading-5 text-slate-500">{description}</span>
+          {!open && summary && <span className="mt-1 block truncate text-xs font-medium text-slate-700">{summary}</span>}
+        </span>
+      </button>
+      <div className="flex shrink-0 items-center gap-1.5">
+        {open && !editing && onEdit && <button type="button" onClick={onEdit} className={secondaryButtonClass}><Pencil size={12} />Edit</button>}
+        {open && editing && onCancel && <button type="button" onClick={onCancel} className={secondaryButtonClass}>Cancel</button>}
+        {open && editing && onDelete && <button type="button" onClick={onDelete} disabled={deleting} className="inline-flex items-center justify-center gap-1.5 rounded-lg border border-red-200 bg-white px-3 py-2 text-xs font-semibold text-red-700 shadow-sm transition hover:bg-red-50 disabled:cursor-not-allowed disabled:opacity-50"><Trash2 size={12} />Delete</button>}
+        <button type="button" onClick={onToggle} aria-label={open ? `Collapse ${title}` : `Expand ${title}`} className="rounded-lg border border-slate-200 bg-white p-1.5 text-slate-500 shadow-sm transition hover:bg-slate-50"><ChevronDown size={14} className={`transition-transform ${open ? 'rotate-180' : ''}`} /></button>
+      </div>
+    </div>
+    {open && (
+      <div className="border-t border-slate-100 p-4">
+        {notice && <div role={notice.kind === 'error' ? 'alert' : 'status'} className={`mb-3 rounded-lg border px-3 py-2 text-sm ${notice.kind === 'error' ? 'border-red-200 bg-red-50 text-red-800' : 'border-teal-200 bg-teal-50 text-teal-900'}`}>{notice.message}</div>}
+        {editing ? children : view}
+      </div>
+    )}
+  </section>
+);
+
 const TenantAdminSettings = ({ tenant, token }: { tenant: Tenant; token: string }) => {
   const [data, setData] = useState<TenantAdminData | null>(null);
   const [loading, setLoading] = useState(true);
-  const [error, setError] = useState('');
-  const [notice, setNotice] = useState('');
+  const [loadError, setLoadError] = useState('');
   const [saving, setSaving] = useState('');
+  const [openCards, setOpenCards] = useState<Record<string, boolean>>({});
+  const [editingCard, setEditingCard] = useState<string | null>(null);
+  const [cardNotice, setCardNotice] = useState<{ card: string; kind: 'success' | 'error'; message: string } | null>(null);
   const load = useCallback(async () => {
     setLoading(true);
-    setError('');
+    setLoadError('');
     try {
       setData(await request<TenantAdminData>(`/api/platform/tenants/${tenant.id}/settings`, token));
     } catch (cause) {
-      setError(cause instanceof Error ? cause.message : String(cause));
+      setLoadError(cause instanceof Error ? cause.message : String(cause));
     } finally {
       setLoading(false);
     }
@@ -391,32 +439,45 @@ const TenantAdminSettings = ({ tenant, token }: { tenant: Tenant; token: string 
     return <div className="flex items-center gap-2 border-t border-slate-100 p-4 text-sm text-slate-500"><Loader2 size={15} className="animate-spin" />Loading business settings…</div>;
   }
   if (!data) {
-    return <div role="alert" className="border-t border-slate-100 p-4 text-sm text-red-700">{error || 'Business settings could not be loaded.'}</div>;
+    return <div role="alert" className="border-t border-slate-100 p-4 text-sm text-red-700">{loadError || 'Business settings could not be loaded.'}</div>;
   }
   const settings = data.settings || {};
-  const savePatch = async (kind: string, patch: Record<string, unknown>, message: string) => {
-    setSaving(kind); setError(''); setNotice('');
+  const isOpen = (card: string) => openCards[card] !== false;
+  const toggleCard = (card: string) => setOpenCards((current) => ({ ...current, [card]: current[card] === false }));
+  const noticeFor = (card: string): CardNotice => (cardNotice?.card === card ? cardNotice : null);
+  const editionValue = String(settings.edition || (settings.wholesale_enabled ? 'both' : 'retail'));
+  const editionLabel = editionValue === 'wholesale' ? 'Wholesale only' : editionValue === 'both' ? 'Retail + Wholesale' : 'Retail only';
+  const efrisSavedCount = TENANT_EFRIS_FIELDS.filter((field) => String(settings[field.key] ?? '').trim()).length + (settings.efris_invoice_kind ? 1 : 0);
+  const savePatch = async (card: string, kind: string, patch: Record<string, unknown>, message: string) => {
+    setSaving(kind); setCardNotice(null);
     try {
       const result = await request<{ settings: TenantAdminData['settings'] }>(`/api/platform/tenants/${tenant.id}/settings`, token, patch, 'PATCH');
       setData((current) => current ? { ...current, settings: { ...(current.settings || {}), ...(result.settings || {}) } } : current);
-      setNotice(message);
-    } catch (cause) { setError(cause instanceof Error ? cause.message : String(cause)); }
-    finally { setSaving(''); }
+      setCardNotice({ card, kind: 'success', message });
+      return true;
+    } catch (cause) {
+      setCardNotice({ card, kind: 'error', message: cause instanceof Error ? cause.message : String(cause) });
+      return false;
+    } finally { setSaving(''); }
   };
-  const saveEdition = (event: FormEvent<HTMLFormElement>) => {
+  const saveEdition = async (event: FormEvent<HTMLFormElement>) => {
     event.preventDefault();
     const edition = String(new FormData(event.currentTarget).get('edition') || 'retail');
-    void savePatch('edition', { edition, wholesale_enabled: edition !== 'retail' }, 'Business edition saved.');
+    if (await savePatch('edition', 'edition', { edition, wholesale_enabled: edition !== 'retail' }, 'Business edition saved.')) setEditingCard(null);
   };
-  const saveSessions = (event: FormEvent<HTMLFormElement>) => {
+  const deleteEdition = async () => {
+    if (!window.confirm('Reset this pharmacy to Retail only?')) return;
+    if (await savePatch('edition', 'edition', { edition: null, wholesale_enabled: false }, 'Business edition reset to Retail only.')) setEditingCard(null);
+  };
+  const saveSessions = async (event: FormEvent<HTMLFormElement>) => {
     event.preventDefault();
     const form = new FormData(event.currentTarget);
-    void savePatch('sessions', {
+    if (await savePatch('sessions', 'sessions', {
       session_timeout_minutes: Number(form.get('session_timeout_minutes') || 15),
       hide_owner_account: form.get('hide_owner_account') === 'on',
-    }, 'Session and privacy settings saved.');
+    }, 'Session and privacy settings saved.')) setEditingCard(null);
   };
-  const saveEfris = (event: FormEvent<HTMLFormElement>) => {
+  const saveEfris = async (event: FormEvent<HTMLFormElement>) => {
     event.preventDefault();
     const form = new FormData(event.currentTarget);
     const patch: Record<string, unknown> = {
@@ -424,17 +485,27 @@ const TenantAdminSettings = ({ tenant, token }: { tenant: Tenant; token: string 
       hide_efris: form.get('hide_efris') === 'on',
     };
     for (const field of TENANT_EFRIS_FIELDS) patch[field.key] = String(form.get(field.key) || '');
-    void savePatch('efris', patch, 'EFRIS settings saved.');
+    if (await savePatch('efris', 'efris', patch, 'EFRIS settings saved.')) setEditingCard(null);
   };
-  const saveGlovo = (event: FormEvent<HTMLFormElement>) => {
+  const deleteEfris = async () => {
+    if (!window.confirm('Clear all saved EFRIS configuration for this pharmacy?')) return;
+    const patch: Record<string, unknown> = { efris_invoice_kind: '', hide_efris: false };
+    for (const field of TENANT_EFRIS_FIELDS) patch[field.key] = '';
+    if (await savePatch('efris', 'efris', patch, 'EFRIS configuration cleared.')) setEditingCard(null);
+  };
+  const saveGlovo = async (event: FormEvent<HTMLFormElement>) => {
     event.preventDefault();
     const form = new FormData(event.currentTarget);
-    void savePatch('glovo', { hide_glovo_sales_card: form.get('hide_glovo_sales_card') === 'on' }, 'Glovo display settings saved.');
+    if (await savePatch('glovo', 'glovo', { hide_glovo_sales_card: form.get('hide_glovo_sales_card') === 'on' }, 'Glovo display settings saved.')) setEditingCard(null);
+  };
+  const deleteGlovo = async () => {
+    if (!window.confirm('Reset the Glovo display setting?')) return;
+    if (await savePatch('glovo', 'glovo', { hide_glovo_sales_card: false }, 'Glovo display setting reset.')) setEditingCard(null);
   };
   const saveOwner = async (event: FormEvent<HTMLFormElement>) => {
     event.preventDefault();
     const form = new FormData(event.currentTarget);
-    setSaving('owner'); setError(''); setNotice('');
+    setSaving('owner'); setCardNotice(null);
     try {
       const result = await request<{ owner: TenantAdminData['owner'] }>(`/api/platform/tenants/${tenant.id}/owner`, token, {
         displayName: form.get('displayName'),
@@ -442,12 +513,14 @@ const TenantAdminSettings = ({ tenant, token }: { tenant: Tenant; token: string 
         username: form.get('username'),
       }, 'PATCH');
       setData((current) => current ? { ...current, owner: result.owner } : current);
-      setNotice('Owner account updated. The owner keeps their existing password and sessions.');
-    } catch (cause) { setError(cause instanceof Error ? cause.message : String(cause)); }
-    finally { setSaving(''); }
+      setCardNotice({ card: 'owner', kind: 'success', message: 'Owner account updated. The owner keeps their existing password and sessions.' });
+      setEditingCard(null);
+    } catch (cause) {
+      setCardNotice({ card: 'owner', kind: 'error', message: cause instanceof Error ? cause.message : String(cause) });
+    } finally { setSaving(''); }
   };
   const toggleProfile = async (profile: TenantAdminData['profiles'][number], kind: 'efris' | 'glovo', value: boolean) => {
-    setSaving(`${profile.id}:${kind}`); setError(''); setNotice('');
+    setSaving(`${profile.id}:${kind}`); setCardNotice(null);
     try {
       const result = await request<{ profile: { efrisVisible: boolean; glovoVisible: boolean } }>(
         `/api/platform/tenants/${tenant.id}/profiles/${encodeURIComponent(profile.id)}`,
@@ -461,98 +534,140 @@ const TenantAdminSettings = ({ tenant, token }: { tenant: Tenant; token: string 
           ? { ...person, efrisVisible: result.profile.efrisVisible, glovoVisible: result.profile.glovoVisible }
           : person),
       } : current);
-      setNotice(`${profile.fullName}'s ${kind === 'efris' ? 'EFRIS' : 'Glovo'} access was updated.`);
-    } catch (cause) { setError(cause instanceof Error ? cause.message : String(cause)); }
-    finally { setSaving(''); }
+      setCardNotice({ card: 'access', kind: 'success', message: `${profile.fullName}'s ${kind === 'efris' ? 'EFRIS' : 'Glovo'} access was updated.` });
+    } catch (cause) {
+      setCardNotice({ card: 'access', kind: 'error', message: cause instanceof Error ? cause.message : String(cause) });
+    } finally { setSaving(''); }
   };
   const savingLabel = (kind: string, label: string) => saving === kind ? 'Saving…' : label;
+  const savedValue = (value: unknown) => String(value ?? '').trim() || 'Not set';
   return (
     <div className="space-y-4 border-t border-slate-100 p-4">
-      {error && <div role="alert" className="rounded-lg border border-red-200 bg-red-50 px-3 py-2 text-sm text-red-800">{error}</div>}
-      {notice && <div role="status" className="rounded-lg border border-teal-200 bg-teal-50 px-3 py-2 text-sm text-teal-900">{notice}</div>}
+      <PlatformSettingCard
+        title="Business edition" description="Retail only, Wholesale only, or both sides with a switch." icon={<Layers size={15} />}
+        summary={editionLabel} open={isOpen('edition')} onToggle={() => toggleCard('edition')}
+        editing={editingCard === 'edition'} onEdit={() => setEditingCard('edition')} onCancel={() => setEditingCard(null)}
+        onDelete={() => void deleteEdition()} deleting={saving === 'edition'} notice={noticeFor('edition')}
+        view={<p className="text-sm text-slate-700">This pharmacy uses <strong>{editionLabel}</strong>.</p>}
+      >
+        <form onSubmit={(event) => void saveEdition(event)} className="flex flex-wrap items-end gap-3">
+          <label className="block min-w-[220px] flex-1 text-xs font-medium text-slate-600">Edition
+            <select name="edition" defaultValue={editionValue} className={`${fieldClass} mt-1`}>
+              <option value="retail">Retail only</option>
+              <option value="wholesale">Wholesale only</option>
+              <option value="both">Retail + Wholesale</option>
+            </select>
+          </label>
+          <button className={buttonClass} disabled={saving === 'edition'}>{saving === 'edition' && <Loader2 size={14} className="animate-spin" />}{savingLabel('edition', 'Save edition')}</button>
+        </form>
+      </PlatformSettingCard>
 
-      <div className="grid gap-4 xl:grid-cols-2">
-        <section className="rounded-xl border border-slate-200 bg-white p-4">
-          <h5 className="flex items-center gap-2 text-sm font-bold text-slate-900"><Layers size={15} className="text-teal-700" />Business edition</h5>
-          <p className="mt-0.5 text-xs leading-5 text-slate-500">Retail only, Wholesale only, or both sides with a switch.</p>
-          <form onSubmit={saveEdition} className="mt-3 flex flex-wrap items-end gap-3">
-            <label className="block min-w-[220px] flex-1 text-xs font-medium text-slate-600">Edition
-              <select name="edition" defaultValue={String(settings.edition || (settings.wholesale_enabled ? 'both' : 'retail'))} className={`${fieldClass} mt-1`}>
-                <option value="retail">Retail only</option>
-                <option value="wholesale">Wholesale only</option>
-                <option value="both">Retail + Wholesale</option>
+      <PlatformSettingCard
+        title="Sessions & privacy" description="Sign-out timing and whether the owner appears in staff lists." icon={<ShieldCheck size={15} />}
+        summary={`${Number(settings.session_timeout_minutes) || 15} min · owner ${settings.hide_owner_account === true ? 'hidden' : 'visible'}`}
+        open={isOpen('sessions')} onToggle={() => toggleCard('sessions')}
+        editing={editingCard === 'sessions'} onEdit={() => setEditingCard('sessions')} onCancel={() => setEditingCard(null)}
+        notice={noticeFor('sessions')}
+        view={<div className="flex flex-wrap gap-x-6 gap-y-2 text-sm text-slate-700"><span>Sign-out after <strong>{Number(settings.session_timeout_minutes) || 15} minutes</strong></span><span>Owner account is <strong>{settings.hide_owner_account === true ? 'hidden from' : 'visible in'} staff lists</strong></span></div>}
+      >
+        <form onSubmit={(event) => void saveSessions(event)} className="flex flex-wrap items-end gap-3">
+          <label className="block min-w-[180px] flex-1 text-xs font-medium text-slate-600">Session timeout (minutes)
+            <input name="session_timeout_minutes" type="number" min={1} max={1440} defaultValue={Number(settings.session_timeout_minutes) || 15} className={`${fieldClass} mt-1`} />
+          </label>
+          <label className="flex h-[38px] items-center gap-2 text-sm text-slate-700"><input name="hide_owner_account" type="checkbox" defaultChecked={settings.hide_owner_account === true} className="h-4 w-4 accent-teal-700" />Hide owner from staff lists</label>
+          <button className={buttonClass} disabled={saving === 'sessions'}>{saving === 'sessions' && <Loader2 size={14} className="animate-spin" />}{savingLabel('sessions', 'Save sessions')}</button>
+        </form>
+      </PlatformSettingCard>
+
+      <PlatformSettingCard
+        title="EFRIS" description="URA invoice configuration for this pharmacy. The certificate file stays in the protected store on the pharmacy host." icon={<KeyRound size={15} />}
+        summary={`${settings.hide_efris === true ? 'Hidden' : 'Visible'} · ${efrisSavedCount} value${efrisSavedCount === 1 ? '' : 's'} saved`}
+        open={isOpen('efris')} onToggle={() => toggleCard('efris')}
+        editing={editingCard === 'efris'} onEdit={() => setEditingCard('efris')} onCancel={() => setEditingCard(null)}
+        onDelete={() => void deleteEfris()} deleting={saving === 'efris'} notice={noticeFor('efris')}
+        view={(
+          <div>
+            <p className="mb-3 text-sm text-slate-700">EFRIS is <strong>{settings.hide_efris === true ? 'hidden from this pharmacy' : 'available to this pharmacy'}</strong>.</p>
+            {efrisSavedCount ? (
+              <dl className="grid gap-x-6 gap-y-2 text-sm sm:grid-cols-2 lg:grid-cols-3">
+                <div><dt className="text-xs text-slate-500">Invoice kind</dt><dd className="font-medium text-slate-800">{savedValue(settings.efris_invoice_kind)}</dd></div>
+                {TENANT_EFRIS_FIELDS.filter((field) => String(settings[field.key] ?? '').trim()).map((field) => (
+                  <div key={field.key}><dt className="text-xs text-slate-500">{field.label}</dt><dd className="break-words font-medium text-slate-800">{savedValue(settings[field.key])}</dd></div>
+                ))}
+              </dl>
+            ) : <p className="text-sm text-slate-500">No EFRIS values have been saved yet.</p>}
+          </div>
+        )}
+      >
+        <form onSubmit={(event) => void saveEfris(event)}>
+          <label className="mb-3 flex items-center gap-2 rounded-lg border border-slate-200 bg-slate-50 px-3 py-2 text-sm text-slate-700">
+            <input name="hide_efris" type="checkbox" defaultChecked={settings.hide_efris === true} className="h-4 w-4 accent-teal-700" />
+            Hide EFRIS from this pharmacy (screens and submission actions)
+          </label>
+          <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-3">
+            <label className="block text-xs font-medium text-slate-600">EFRIS invoice kind
+              <select name="efris_invoice_kind" defaultValue={String(settings.efris_invoice_kind || '')} className={`${fieldClass} mt-1`}>
+                <option value="">Not set</option>
+                <option value="1">1</option>
+                <option value="2">2</option>
               </select>
             </label>
-            <button className={buttonClass} disabled={saving === 'edition'}>{saving === 'edition' && <Loader2 size={14} className="animate-spin" />}{savingLabel('edition', 'Save edition')}</button>
-          </form>
-        </section>
-
-        <section className="rounded-xl border border-slate-200 bg-white p-4">
-          <h5 className="flex items-center gap-2 text-sm font-bold text-slate-900"><ShieldCheck size={15} className="text-teal-700" />Sessions &amp; privacy</h5>
-          <p className="mt-0.5 text-xs leading-5 text-slate-500">Sign-out timing and whether the owner appears in staff lists.</p>
-          <form onSubmit={saveSessions} className="mt-3 flex flex-wrap items-end gap-3">
-            <label className="block min-w-[180px] flex-1 text-xs font-medium text-slate-600">Session timeout (minutes)
-              <input name="session_timeout_minutes" type="number" min={1} max={1440} defaultValue={Number(settings.session_timeout_minutes) || 15} className={`${fieldClass} mt-1`} />
-            </label>
-            <label className="flex h-[38px] items-center gap-2 text-sm text-slate-700"><input name="hide_owner_account" type="checkbox" defaultChecked={settings.hide_owner_account === true} className="h-4 w-4 accent-teal-700" />Hide owner from staff lists</label>
-            <button className={buttonClass} disabled={saving === 'sessions'}>{saving === 'sessions' && <Loader2 size={14} className="animate-spin" />}{savingLabel('sessions', 'Save sessions')}</button>
-          </form>
-        </section>
-
-        <section className="rounded-xl border border-slate-200 bg-white p-4 xl:col-span-2">
-          <h5 className="flex items-center gap-2 text-sm font-bold text-slate-900"><KeyRound size={15} className="text-teal-700" />EFRIS</h5>
-          <p className="mt-0.5 text-xs leading-5 text-slate-500">URA invoice configuration for this pharmacy. The EFRIS certificate file stays in the protected store on the pharmacy host.</p>
-          <form onSubmit={saveEfris} className="mt-3">
-            <label className="mb-3 flex items-center gap-2 rounded-lg border border-slate-200 bg-slate-50 px-3 py-2 text-sm text-slate-700">
-              <input name="hide_efris" type="checkbox" defaultChecked={settings.hide_efris === true} className="h-4 w-4 accent-teal-700" />
-              Hide EFRIS from this pharmacy (screens and submission actions)
-            </label>
-            <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-3">
-              <label className="block text-xs font-medium text-slate-600">EFRIS invoice kind
-                <select name="efris_invoice_kind" defaultValue={String(settings.efris_invoice_kind || '')} className={`${fieldClass} mt-1`}>
-                  <option value="">Not set</option>
-                  <option value="1">1</option>
-                  <option value="2">2</option>
-                </select>
+            {TENANT_EFRIS_FIELDS.map((field) => (
+              <label key={field.key} className="block text-xs font-medium text-slate-600">{field.label}
+                <input name={field.key} defaultValue={String(settings[field.key] ?? '')} className={`${fieldClass} mt-1`} autoComplete="off" />
               </label>
-              {TENANT_EFRIS_FIELDS.map((field) => (
-                <label key={field.key} className="block text-xs font-medium text-slate-600">{field.label}
-                  <input name={field.key} defaultValue={String(settings[field.key] ?? '')} className={`${fieldClass} mt-1`} autoComplete="off" />
-                </label>
-              ))}
-            </div>
-            <div className="mt-3 flex justify-end"><button className={buttonClass} disabled={saving === 'efris'}>{saving === 'efris' && <Loader2 size={14} className="animate-spin" />}{savingLabel('efris', 'Save EFRIS settings')}</button></div>
-          </form>
-        </section>
+            ))}
+          </div>
+          <div className="mt-3 flex justify-end"><button className={buttonClass} disabled={saving === 'efris'}>{saving === 'efris' && <Loader2 size={14} className="animate-spin" />}{savingLabel('efris', 'Save EFRIS settings')}</button></div>
+        </form>
+      </PlatformSettingCard>
 
-        <section className="rounded-xl border border-slate-200 bg-white p-4 xl:col-span-2">
-          <h5 className="flex items-center gap-2 text-sm font-bold text-slate-900"><Mail size={15} className="text-teal-700" />Glovo</h5>
-          <p className="mt-0.5 text-xs leading-5 text-slate-500">Display options for Glovo orders. The webhook token stays in the protected store on the pharmacy host.</p>
-          <form onSubmit={saveGlovo} className="mt-3 flex flex-wrap items-center justify-between gap-3">
-            <label className="flex items-center gap-2 text-sm text-slate-700"><input name="hide_glovo_sales_card" type="checkbox" defaultChecked={settings.hide_glovo_sales_card === true} className="h-4 w-4 accent-teal-700" />Hide the Glovo sales card from the dashboard</label>
-            <button className={buttonClass} disabled={saving === 'glovo'}>{saving === 'glovo' && <Loader2 size={14} className="animate-spin" />}{savingLabel('glovo', 'Save Glovo settings')}</button>
-          </form>
-        </section>
-      </div>
+      <PlatformSettingCard
+        title="Glovo" description="Display options for Glovo orders. The webhook token stays in the protected store on the pharmacy host." icon={<Mail size={15} />}
+        summary={settings.hide_glovo_sales_card === true ? 'Sales card hidden' : 'Sales card shown'}
+        open={isOpen('glovo')} onToggle={() => toggleCard('glovo')}
+        editing={editingCard === 'glovo'} onEdit={() => setEditingCard('glovo')} onCancel={() => setEditingCard(null)}
+        onDelete={() => void deleteGlovo()} deleting={saving === 'glovo'} notice={noticeFor('glovo')}
+        view={<p className="text-sm text-slate-700">The Glovo sales card is <strong>{settings.hide_glovo_sales_card === true ? 'hidden' : 'shown'}</strong> on the dashboard.</p>}
+      >
+        <form onSubmit={(event) => void saveGlovo(event)} className="flex flex-wrap items-center justify-between gap-3">
+          <label className="flex items-center gap-2 text-sm text-slate-700"><input name="hide_glovo_sales_card" type="checkbox" defaultChecked={settings.hide_glovo_sales_card === true} className="h-4 w-4 accent-teal-700" />Hide the Glovo sales card from the dashboard</label>
+          <button className={buttonClass} disabled={saving === 'glovo'}>{saving === 'glovo' && <Loader2 size={14} className="animate-spin" />}{savingLabel('glovo', 'Save Glovo settings')}</button>
+        </form>
+      </PlatformSettingCard>
 
-      <form onSubmit={(event) => void saveOwner(event)} className="rounded-xl border border-slate-200 bg-white p-4">
-        <h5 className="text-sm font-bold text-slate-900">Owner account</h5>
-        <p className="mt-0.5 text-xs leading-5 text-slate-500">The owner signs in at <span className="font-mono">/tenant</span> with this pharmacy ID, username and their password. Changing these details does not change the password.</p>
+      <PlatformSettingCard
+        title="Owner account" description="The owner signs in at /tenant with this pharmacy ID, username and their password." icon={<UserRound size={15} />}
+        summary={data.owner ? `${data.owner.display_name || 'Owner'} · ${data.owner.username || data.owner.email}` : 'No owner invited'}
+        open={isOpen('owner')} onToggle={() => toggleCard('owner')}
+        editing={editingCard === 'owner'} onEdit={data.owner ? () => setEditingCard('owner') : undefined} onCancel={() => setEditingCard(null)}
+        notice={noticeFor('owner')}
+        view={data.owner ? (
+          <dl className="grid gap-x-6 gap-y-2 text-sm sm:grid-cols-3">
+            <div><dt className="text-xs text-slate-500">Owner name</dt><dd className="font-medium text-slate-800">{savedValue(data.owner.display_name)}</dd></div>
+            <div><dt className="text-xs text-slate-500">Owner email</dt><dd className="break-all font-medium text-slate-800">{savedValue(data.owner.email)}</dd></div>
+            <div><dt className="text-xs text-slate-500">Owner username</dt><dd className="font-medium text-slate-800">{savedValue(data.owner.username)}</dd></div>
+          </dl>
+        ) : <p className="text-sm text-slate-500">No owner account has been invited yet.</p>}
+      >
         {data.owner ? (
-          <div className="mt-3 grid gap-3 sm:grid-cols-2 lg:grid-cols-[minmax(0,1fr)_minmax(0,1fr)_minmax(0,1fr)_auto] lg:items-end">
+          <form onSubmit={(event) => void saveOwner(event)} className="grid gap-3 sm:grid-cols-2 lg:grid-cols-[minmax(0,1fr)_minmax(0,1fr)_minmax(0,1fr)_auto] lg:items-end">
             <label className="block text-xs font-medium text-slate-600">Owner name<input name="displayName" defaultValue={data.owner.display_name || ''} required minLength={2} maxLength={120} className={`${fieldClass} mt-1`} /></label>
             <label className="block text-xs font-medium text-slate-600">Owner email<input name="email" type="email" defaultValue={data.owner.email || ''} required className={`${fieldClass} mt-1`} /></label>
             <label className="block text-xs font-medium text-slate-600">Owner username<input name="username" defaultValue={data.owner.username || ''} required minLength={3} maxLength={30} pattern="[A-Za-z0-9][A-Za-z0-9._-]{2,29}" className={`${fieldClass} mt-1`} /></label>
             <button className={buttonClass} disabled={saving === 'owner'}>{saving === 'owner' && <Loader2 size={14} className="animate-spin" />}{savingLabel('owner', 'Save owner')}</button>
-          </div>
-        ) : <p className="mt-3 text-sm text-slate-500">No owner account has been invited yet.</p>}
-      </form>
+          </form>
+        ) : <p className="text-sm text-slate-500">Invite an owner from the pharmacy card first.</p>}
+      </PlatformSettingCard>
 
-      <div className="rounded-xl border border-slate-200 bg-white p-4">
-        <h5 className="text-sm font-bold text-slate-900">Integration access</h5>
-        <p className="mt-0.5 text-xs leading-5 text-slate-500">Allow staff and administrators of this pharmacy to use EFRIS submission or Glovo order processing.</p>
+      <PlatformSettingCard
+        title="Integration access" description="Allow staff and administrators of this pharmacy to use EFRIS submission or Glovo order processing." icon={<Users size={15} />}
+        summary={`${data.profiles.length} staff account${data.profiles.length === 1 ? '' : 's'}`}
+        open={isOpen('access')} onToggle={() => toggleCard('access')}
+        editing notice={noticeFor('access')}
+      >
         {data.profiles.length ? (
-          <div className="mt-3 overflow-x-auto">
+          <div className="overflow-x-auto">
             <table className="w-full text-sm">
               <thead><tr className="border-b border-slate-100 text-left text-xs uppercase tracking-wide text-slate-500"><th className="py-2 pr-3">Person</th><th className="px-3 py-2 text-center">EFRIS</th><th className="px-3 py-2 text-center">Glovo</th></tr></thead>
               <tbody className="divide-y divide-slate-100">
@@ -566,8 +681,8 @@ const TenantAdminSettings = ({ tenant, token }: { tenant: Tenant; token: string 
               </tbody>
             </table>
           </div>
-        ) : <p className="mt-3 text-sm text-slate-500">No staff profiles are stored for this pharmacy yet.</p>}
-      </div>
+        ) : <p className="text-sm text-slate-500">No staff profiles are stored for this pharmacy yet.</p>}
+      </PlatformSettingCard>
     </div>
   );
 };
