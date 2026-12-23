@@ -8,7 +8,7 @@ import { readTenantAdminSettings, updateTenantAdminSettings, updateTenantProfile
 
 const SESSION_TTL_MS = 12 * 60 * 60 * 1000;
 const PASSWORD_RESET_TTL_MS = 30 * 60 * 1000;
-const HIDDEN_ACTIVITY_ACTIONS = ['platform_setting_saved', 'platform_setting_removed', 'client_order_recorded', 'client_order_updated'];
+const HIDDEN_ACTIVITY_ACTIONS = ['platform_setting_saved', 'platform_setting_removed', 'client_order_recorded', 'client_order_updated', 'tenant_staff_session', 'tenant_staff_session_revoked'];
 // Records that back live settings, orders or reminder de-duplication cannot be deleted from the activity view.
 const PROTECTED_ACTIVITY_ACTIONS = [...HIDDEN_ACTIVITY_ACTIONS, 'subscription_reminder_sent', 'subscription_expiry_notified'];
 const hashToken = (token) => crypto.createHash('sha256').update(String(token)).digest('hex');

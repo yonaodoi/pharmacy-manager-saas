@@ -81,6 +81,8 @@ const pool = {
       resetRows.delete(params[0]);
       return { rows: [], rowCount: 1 };
     }
+    if (sql.includes('FROM platform_activity s')) return { rows: [], rowCount: 0 };
+    if (sql.startsWith('INSERT INTO platform_activity')) return { rows: [], rowCount: 1 };
     throw new Error(`Unexpected direct query: ${sql}`);
   },
   async connect() {
@@ -155,6 +157,12 @@ const pool = {
             && membershipStatus === 'active' && tenantStatus === 'active' && credentials;
           return { rows: matching ? [{ ...owner, password_salt: credentials.salt, password_hash: credentials.passwordHash }] : [], rowCount: matching ? 1 : 0 };
         }
+        if (sql.startsWith('SELECT id, pharmacy_id, slug, name, status FROM pharmacy_tenants')) {
+          const matching = params[0] === owner.pharmacy_id;
+          return { rows: matching ? [{ id: owner.tenant_id, pharmacy_id: owner.pharmacy_id, slug: owner.slug, name: owner.name, status: tenantStatus }] : [], rowCount: matching ? 1 : 0 };
+        }
+        if (sql.includes("set_config('app.tenant_id'")) return { rows: [{ set_config: params[0] }], rowCount: 1 };
+        if (sql.includes('FROM tenant_business_records u')) return { rows: [], rowCount: 0 };
         if (sql.startsWith('INSERT INTO tenant_auth_attempts')) {
           attempts.push(params[0]);
           return { rows: [], rowCount: 1 };

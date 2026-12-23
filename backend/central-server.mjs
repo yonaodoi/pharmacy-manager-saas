@@ -4567,9 +4567,9 @@ async function hydrateTenant(identity) {
   const rows = await tenantRecordStore.loadAll({ tenantId: identity.tenantId, userId: identity.membershipId });
   hydrateTenantRecords(rows);
   ensureSeed();
-  ensureTenantOwnerIdentity(identity);
+  if (identity.isOwner) ensureTenantOwnerIdentity(identity);
   migrate();
-  ensureTenantSettings(identity);
+  if (identity.isOwner) ensureTenantSettings(identity);
 }
 async function runTenantEngineRequest(req, res, identity) {
   return withTenantMutex(async () => {

@@ -202,7 +202,7 @@ export function TenantLogin() {
                 <>
                   <div><label className="mb-1.5 block text-sm font-medium text-slate-700" htmlFor="tenant-pharmacy-id">Pharmacy ID</label><input id="tenant-pharmacy-id" className={`${fieldClass} font-mono uppercase tracking-wide`} name="pharmacyId" autoComplete="organization" required pattern={PHARMACY_ID_INPUT_PATTERN} placeholder={PHARMACY_ID_PLACEHOLDER} /></div>
                   <div><label className="mb-1.5 block text-sm font-medium text-slate-700" htmlFor="tenant-username">Username</label><input id="tenant-username" className={fieldClass} name="username" autoComplete="off" required minLength={3} maxLength={30} pattern="[A-Za-z0-9][A-Za-z0-9._-]{2,29}" placeholder="Your pharmacy username" /></div>
-                  <div><label className="mb-1.5 block text-sm font-medium text-slate-700" htmlFor="tenant-password">Password</label><input id="tenant-password" className={fieldClass} name="password" type="password" autoComplete="current-password" minLength={12} required placeholder="Enter your account password" /></div>
+                  <div><label className="mb-1.5 block text-sm font-medium text-slate-700" htmlFor="tenant-password">Password</label><input id="tenant-password" className={fieldClass} name="password" type="password" autoComplete="current-password" minLength={6} required placeholder="Enter your account password" /></div>
                   <div className="flex justify-end">
                     <button type="button" onClick={() => { setMode('forgot'); setError(''); setNotice(''); }} className="text-xs font-semibold text-brand-700 underline decoration-brand-200 underline-offset-4 hover:text-brand-900">Forgot password?</button>
                   </div>

@@ -10,6 +10,10 @@ const validEmail = (email) => /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email) && email.
 const PASSWORD_RESET_MESSAGE = 'If those details match an active owner account, a password reset link will be sent to the email on file.';
 const dummySalt = crypto.randomBytes(16).toString('hex');
 const dummyHash = crypto.scryptSync('not-a-valid-tenant-password', dummySalt, 64).toString('hex');
+const dummyStaffSalt = crypto.randomBytes(16).toString('hex');
+const dummyStaffHash = crypto.pbkdf2Sync('not-a-valid-staff-password', dummyStaffSalt, 120000, 32, 'sha256').toString('hex');
+const STAFF_SESSION_ACTION = 'tenant_staff_session';
+const STAFF_SESSION_REVOKED_ACTION = 'tenant_staff_session_revoked';
 
 function apiError(status, message) {
   return { status, body: { error: message } };
@@ -21,6 +25,13 @@ async function passwordHash(password, salt) {
 
 async function passwordMatches(password, salt, expectedHash) {
   const actual = Buffer.from(await passwordHash(password, salt), 'hex');
+  const expected = Buffer.from(String(expectedHash || ''), 'hex');
+  return actual.length === expected.length && actual.length > 0 && crypto.timingSafeEqual(actual, expected);
+}
+
+// Staff passwords are created by the pharmacy engine with PBKDF2, not the owner's scrypt.
+function staffPasswordMatches(password, salt, expectedHash) {
+  const actual = crypto.pbkdf2Sync(String(password), String(salt || ''), 120000, 32, 'sha256');
   const expected = Buffer.from(String(expectedHash || ''), 'hex');
   return actual.length === expected.length && actual.length > 0 && crypto.timingSafeEqual(actual, expected);
 }
@@ -82,6 +93,33 @@ export function createTenantAuth({ pool, ownerInviteMailer = null }) {
       [hashToken(token)],
     );
     return result.rows[0] || null;
+  }
+
+  async function readStaffSession(headers) {
+    const token = String(headers.authorization || '').replace(/^Bearer\s+/i, '');
+    if (!token || token.length > 256) return null;
+    const result = await pool.query(
+      `SELECT s.action, s.details,
+              t.id AS tenant_id, t.pharmacy_id, t.slug, t.name, t.status AS tenant_status
+       FROM platform_activity s
+       JOIN pharmacy_tenants t ON t.id = s.tenant_id
+       WHERE s.action IN ($1, $2) AND s.details->>'tokenHash' = $3
+       ORDER BY s.id DESC
+       LIMIT 1`,
+      [STAFF_SESSION_ACTION, STAFF_SESSION_REVOKED_ACTION, hashToken(token)],
+    );
+    const row = result.rows[0];
+    if (!row || row.action !== STAFF_SESSION_ACTION || row.tenant_status !== 'active') return null;
+    const details = row.details || {};
+    if (!details.profileId || new Date(details.expiresAt || 0).getTime() <= Date.now()) return null;
+    return {
+      profileId: details.profileId,
+      username: details.username,
+      email: details.email,
+      displayName: details.displayName,
+      role: details.role || 'dispenser',
+      tenant: { id: row.tenant_id, pharmacyId: row.pharmacy_id, slug: row.slug, name: row.name },
+    };
   }
 
   async function redeem(body) {
@@ -172,7 +210,7 @@ export function createTenantAuth({ pool, ownerInviteMailer = null }) {
     // Usernames match case-insensitively; the stored username keeps the owner's capitalization.
     const username = String(body.username || '').trim().toLowerCase();
     const password = String(body.password || '');
-    if (!isValidPharmacyId(pharmacyId) || !/^[a-z0-9][a-z0-9._-]{2,29}$/.test(username) || password.length < 12 || password.length > 1024) {
+    if (!isValidPharmacyId(pharmacyId) || !/^[a-z0-9][a-z0-9._-]{2,29}$/.test(username) || password.length < 6 || password.length > 1024) {
       return apiError(400, 'Enter a valid pharmacy ID, username, and password.');
     }
 
@@ -205,21 +243,75 @@ export function createTenantAuth({ pool, ownerInviteMailer = null }) {
         owner?.password_salt || dummySalt,
         owner?.password_hash || dummyHash,
       );
+      let staff = null;
       if (!owner || !valid) {
+        const tenant = await client.query(
+          `SELECT id, pharmacy_id, slug, name, status FROM pharmacy_tenants WHERE pharmacy_id = $1`,
+          [pharmacyId],
+        );
+        const tenantRow = tenant.rows[0];
+        if (tenantRow?.status === 'active') {
+          await client.query("SELECT set_config('app.tenant_id', $1, true)", [tenantRow.id]);
+          const staffLookup = await client.query(
+            `SELECT u.record_id AS id,
+                    u.data->>'email' AS email,
+                    u.data->>'username' AS username,
+                    u.data->>'password_salt' AS password_salt,
+                    u.data->>'password_hash' AS password_hash,
+                    p.data->>'full_name' AS full_name,
+                    p.data->>'role' AS role,
+                    COALESCE((p.data->>'active')::boolean, true) AS active
+             FROM tenant_business_records u
+             JOIN tenant_business_records p
+               ON p.tenant_id = u.tenant_id AND p.record_type = 'profiles' AND p.record_id = u.record_id
+             WHERE u.record_type = 'local_users' AND lower(u.data->>'username') = $1
+             LIMIT 1`,
+            [username],
+          );
+          const candidate = staffLookup.rows[0];
+          const staffValid = staffPasswordMatches(
+            password,
+            candidate?.password_salt || dummyStaffSalt,
+            candidate?.password_hash || dummyStaffHash,
+          );
+          if (candidate && candidate.active !== false && staffValid) staff = { ...candidate, tenant: tenantRow };
+        }
+      }
+      if ((!owner || !valid) && !staff) {
         await client.query('INSERT INTO tenant_auth_attempts (subject_hash) VALUES ($1)', [subjectHash]);
         return { invalid: true };
       }
 
       await client.query('DELETE FROM tenant_auth_attempts WHERE subject_hash = $1', [subjectHash]);
+      if (owner && valid) {
+        await client.query(
+          `INSERT INTO tenant_owner_sessions (token_hash, membership_id, expires_at)
+           VALUES ($1, $2, now() + ($3 * interval '1 millisecond'))`,
+          [hashToken(token), owner.membership_id, SESSION_TTL_MS],
+        );
+        return { owner };
+      }
       await client.query(
-        `INSERT INTO tenant_owner_sessions (token_hash, membership_id, expires_at)
-         VALUES ($1, $2, now() + ($3 * interval '1 millisecond'))`,
-        [hashToken(token), owner.membership_id, SESSION_TTL_MS],
+        `INSERT INTO platform_activity (admin_id, tenant_id, action, details)
+         VALUES (NULL, $1, $2, $3::jsonb)`,
+        [staff.tenant.id, STAFF_SESSION_ACTION, JSON.stringify({
+          tokenHash: hashToken(token),
+          profileId: staff.id,
+          expiresAt: new Date(Date.now() + SESSION_TTL_MS).toISOString(),
+          username: staff.username,
+          email: staff.email,
+          displayName: staff.full_name,
+          role: staff.role || 'dispenser',
+        })],
       );
-      return { owner };
+      return {
+        staff: { id: staff.id, username: staff.username, email: staff.email, displayName: staff.full_name, role: staff.role || 'dispenser' },
+        tenant: { id: staff.tenant.id, pharmacyId: staff.tenant.pharmacy_id, slug: staff.tenant.slug, name: staff.tenant.name },
+      };
     });
     if (result.limited) return apiError(429, 'Too many sign-in attempts. Try again later.');
     if (result.invalid) return apiError(401, 'Pharmacy ID, username, or password is incorrect.');
+    if (result.staff) return { status: 200, body: { staff: result.staff, tenant: result.tenant, token } };
     return { status: 200, body: { ...publicIdentity(result.owner), token } };
   }
 
@@ -384,13 +476,33 @@ export function createTenantAuth({ pool, ownerInviteMailer = null }) {
       if (route === '/api/tenant-auth/password-reset/confirm' && method === 'POST') return await confirmPasswordReset(input);
       if (route === '/api/tenant-auth/session' && method === 'GET') {
         const owner = await readSession(headers);
-        return owner
-          ? { status: 200, body: publicIdentity(owner) }
-          : apiError(401, 'Tenant owner sign-in is required.');
+        if (owner) return { status: 200, body: publicIdentity(owner) };
+        const staff = await readStaffSession(headers);
+        if (staff) {
+          return {
+            status: 200,
+            body: {
+              staff: { id: staff.profileId, username: staff.username, email: staff.email, displayName: staff.displayName, role: staff.role },
+              tenant: staff.tenant,
+            },
+          };
+        }
+        return apiError(401, 'Tenant sign-in is required.');
       }
       if (route === '/api/tenant-auth/signout' && method === 'POST') {
         const token = String(headers.authorization || '').replace(/^Bearer\s+/i, '');
-        if (token) await pool.query('DELETE FROM tenant_owner_sessions WHERE token_hash = $1', [hashToken(token)]);
+        if (token) {
+          await pool.query('DELETE FROM tenant_owner_sessions WHERE token_hash = $1', [hashToken(token)]);
+          await pool.query(
+            `INSERT INTO platform_activity (admin_id, tenant_id, action, details)
+             SELECT NULL, tenant_id, $2, jsonb_build_object('tokenHash', $1::text)
+             FROM platform_activity
+             WHERE action = $3 AND details->>'tokenHash' = $1
+             ORDER BY id DESC
+             LIMIT 1`,
+            [hashToken(token), STAFF_SESSION_REVOKED_ACTION, STAFF_SESSION_ACTION],
+          );
+        }
         return { status: 200, body: { ok: true } };
       }
       return apiError(404, 'Tenant authentication route not found.');

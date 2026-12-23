@@ -1,8 +1,8 @@
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import { apiRequest, localDb, serverVersion, exportLocalBackup, localStorageStatus, listServerBackups, restoreServerBackup, ServerBackupFile, todayKey, formatDate, formatDateTime } from '@/lib/local-db';
 import { downloadExcelBackup, readBackupFile, restoreBackup } from '@/lib/backup';
-import { Settings as SettingsType, Profile, Role, DispenserPermissions, DispenserPermission, ALL_DISPENSER_PERMISSIONS, AdminPermissions, AdminPermission, ALL_ADMIN_PERMISSIONS, JOB_TITLES, isBlocked, presetPermissions, GLOBAL_STAFF_KEYS, GLOBAL_ADMIN_KEYS, DEFAULT_RECEIPT_NOTICE, Product, tracksBatch, tracksExpiry, tracksManufactureDate, RECORD_ARCHIVE_MODULES, RecordArchivePermissions } from '@/lib/types';
-import { Button, Card, CardHeader, Input, PhoneInput, Select, PageHeader, Badge, Modal, Tabs, Checkbox, Loading, SearchInput, EmptyState, toast, confirmDialog, promptDialog, CollapsibleSection } from '@/components/ui';
+import { Settings as SettingsType, Profile, Role, DispenserPermissions, DispenserPermission, ALL_DISPENSER_PERMISSIONS, AdminPermissions, AdminPermission, ALL_ADMIN_PERMISSIONS, JOB_TITLES, isBlocked, presetPermissions, GLOBAL_STAFF_KEYS, GLOBAL_ADMIN_KEYS, DEFAULT_RECEIPT_NOTICE, RECORD_ARCHIVE_MODULES, RecordArchivePermissions } from '@/lib/types';
+import { Button, Card, CardHeader, Input, PhoneInput, Select, PageHeader, Badge, Modal, Tabs, Checkbox, Loading, SearchInput, toast, confirmDialog, promptDialog, CollapsibleSection } from '@/components/ui';
 import { Save, Trash2, Plus, ShieldCheck, Download, Upload, RefreshCw, KeyRound, HardDrive, Crown, FileSpreadsheet, RotateCcw, Eraser, Pencil } from 'lucide-react';
 import { useAuth } from '@/lib/auth';
 import { formatPhone } from '@/lib/phone';
@@ -21,10 +21,10 @@ import { Bell, FolderOpen, Folder, ArrowUp, Clock } from 'lucide-react';
 import { takeAuditTarget } from '@/lib/auditTarget';
 import { DEFAULT_PRINT_ITEMS_PER_PAGE, isValidPrintItemsPerPage, normalizePrintItemsPerPage } from '@/lib/invoiceLayout';
 
-type Tab = 'business' | 'security' | 'reports' | 'staff' | 'backup' | 'network' | 'tracking' | 'system' | 'appearance' | 'about';
+type Tab = 'business' | 'security' | 'reports' | 'staff' | 'backup' | 'network' | 'system' | 'appearance' | 'about';
 export function Settings({ initialTab }: { initialTab?: Tab } = {}) {
   const { adminCan, hosted } = useAuth();
-  const allowed = useMemo<Record<Tab, boolean>>(() => ({ business: adminCan('admin_settings'), security: adminCan('admin_settings'), reports: adminCan('admin_letterhead'), staff: adminCan('admin_manage_staff') && !hosted, backup: adminCan('admin_backups') && !hosted, network: adminCan('admin_device_access') && !hosted, tracking: adminCan('admin_settings'), system: adminCan('admin_settings') && !hosted, appearance: true, about: true }), [adminCan, hosted]);
+  const allowed = useMemo<Record<Tab, boolean>>(() => ({ business: adminCan('admin_settings'), security: adminCan('admin_settings'), reports: adminCan('admin_letterhead'), staff: adminCan('admin_manage_staff'), backup: adminCan('admin_backups') && !hosted, network: adminCan('admin_device_access') && !hosted, system: adminCan('admin_settings') && !hosted, appearance: true, about: true }), [adminCan, hosted]);
   const firstTab = useMemo(() => (Object.keys(allowed) as Tab[]).find((t) => allowed[t]) || 'appearance', [allowed]);
   const [tab, setTabState] = useState<Tab>(() => {
     if (initialTab && allowed[initialTab]) return initialTab;
@@ -57,9 +57,8 @@ export function Settings({ initialTab }: { initialTab?: Tab } = {}) {
   return (
     <div>
       <PageHeader title={getMode() === 'wholesale' ? 'Admin Controls - Wholesale' : 'Admin Controls'} subtitle="One place for authorized business, staff, security and backups." />
-      <Tabs tabs={[{ id: 'business', label: 'Business', hidden: !allowed.business }, { id: 'tracking', label: 'Product tracking', hidden: !allowed.tracking }, { id: 'security', label: 'Security & sign-out', hidden: !allowed.security }, { id: 'reports', label: 'Reports & letterhead', hidden: !allowed.reports }, { id: 'staff', label: 'Staff & access', hidden: !allowed.staff }, { id: 'backup', label: 'Backups', hidden: !allowed.backup }, { id: 'network', label: 'Device access', hidden: !allowed.network }, { id: 'system', label: 'System & updates', hidden: !allowed.system }, { id: 'appearance', label: 'Appearance' }, { id: 'about', label: 'About & support' }]} value={show} onChange={setTab} />
+      <Tabs tabs={[{ id: 'business', label: 'Business', hidden: !allowed.business }, { id: 'security', label: 'Security & sign-out', hidden: !allowed.security }, { id: 'reports', label: 'Reports & letterhead', hidden: !allowed.reports }, { id: 'staff', label: 'Staff & access', hidden: !allowed.staff }, { id: 'backup', label: 'Backups', hidden: !allowed.backup }, { id: 'network', label: 'Device access', hidden: !allowed.network }, { id: 'system', label: 'System & updates', hidden: !allowed.system }, { id: 'appearance', label: 'Appearance' }, { id: 'about', label: 'About & support' }]} value={show} onChange={setTab} />
       {show === 'business' && <BusinessSettings />}
-      {show === 'tracking' && <ProductTrackingSettings />}
       {show === 'security' && <SecuritySettings />}
       {show === 'reports' && <ReportSettings />}
       {show === 'staff' && <StaffSettings />}
@@ -71,54 +70,6 @@ export function Settings({ initialTab }: { initialTab?: Tab } = {}) {
     </div>
   );
 }
-type ProductTrackingRow = Pick<Product, 'id' | 'name' | 'item_type' | 'track_batch' | 'track_expiry' | 'track_manufacture_date'> & { product_code?: string | null };
-type ProductTrackingField = 'track_batch' | 'track_expiry' | 'track_manufacture_date';
-
-function ProductTrackingSettings() {
-  const [products, setProducts] = useState<ProductTrackingRow[] | null>(null);
-  const [search, setSearch] = useState('');
-  const [saving, setSaving] = useState<string | null>(null);
-  const load = useCallback(async () => {
-    const { data, error } = await localDb.from('products').select('id, name, product_code, item_type, track_batch, track_expiry, track_manufacture_date').order('name');
-    if (error) { toast(error.message, 'error'); setProducts([]); return; }
-    setProducts((data || []) as ProductTrackingRow[]);
-  }, []);
-  useEffect(() => { void load(); }, [load]);
-  const query = search.trim().toLowerCase();
-  const filtered = (products || []).filter((p) => !query || [p.name, p.product_code].some((value) => value?.toLowerCase().includes(query)));
-  const update = async (product: ProductTrackingRow, field: ProductTrackingField, value: boolean) => {
-    setSaving(product.id);
-    const tracking = { track_batch: tracksBatch(product), track_expiry: tracksExpiry(product), track_manufacture_date: tracksManufactureDate(product), [field]: value };
-    const { error } = await localDb.from('products').update(tracking).eq('id', product.id);
-    setSaving(null);
-    if (error) { toast(error.message, 'error'); return; }
-    setProducts((current) => (current || []).map((p) => p.id === product.id ? { ...p, ...tracking } : p));
-    toast(`${product.name} tracking settings saved.`, 'success');
-  };
-  return (
-    <div className="max-w-6xl">
-      <CollapsibleSection id="settings-product-tracking" title="Product tracking" subtitle="Choose which stock details are collected for each product">
-        <div className="p-4 space-y-3">
-          <SearchInput value={search} onChange={setSearch} placeholder="Search product name or codeΓÇª" />
-          <p className="text-xs text-slate-500">When batch numbers are off, Pharmacy Manager still keeps internal stock lots. Turning expiry tracking off stops expiry checks for that product. Existing records are preserved.</p>
-          {products === null ? <Loading /> : filtered.length === 0 ? <EmptyState message={query ? 'No products match that search.' : 'No products have been added yet.'} /> : (
-            <div className="divide-y divide-slate-200 rounded-lg border border-slate-200">
-              {filtered.map((product) => (
-                <div key={product.id} className="grid grid-cols-1 xl:grid-cols-[minmax(12rem,1fr)_repeat(3,minmax(12rem,1fr))] gap-3 p-3 items-center">
-                  <div className="min-w-0"><div className="font-medium text-sm text-slate-900">{product.name}</div><div className="text-xs text-slate-500">{product.product_code || product.item_type || 'Product'}</div></div>
-                  <Checkbox label="Batch / lot number" description="Require supplier batch numbers" checked={tracksBatch(product)} disabled={saving === product.id} onChange={(value) => void update(product, 'track_batch', value)} />
-                  <Checkbox label="Expiry date" description="Require dates and block expired stock" checked={tracksExpiry(product)} disabled={saving === product.id} onChange={(value) => void update(product, 'track_expiry', value)} />
-                  <Checkbox label="Manufacturing date" description="Require the production date" checked={tracksManufactureDate(product)} disabled={saving === product.id} onChange={(value) => void update(product, 'track_manufacture_date', value)} />
-                </div>
-              ))}
-            </div>
-          )}
-        </div>
-      </CollapsibleSection>
-    </div>
-  );
-}
-
 export function EfrisSettings() {
   const { settings, refreshSettings, isOwner } = useAuth();
   const canManage = isOwner;
@@ -559,8 +510,11 @@ function BusinessSettings() {
 
 function SecuritySettings() {
   const { settings, refreshSettings } = useAuth();
-  const [minutes, setMinutes] = useState(Number(settings.session_timeout_minutes) || 15);
+  const savedMinutes = Number(settings.session_timeout_minutes) || 15;
+  const [editing, setEditing] = useState(false);
+  const [minutes, setMinutes] = useState(savedMinutes);
   const [busy, setBusy] = useState(false);
+  const [notice, setNotice] = useState('');
   useEffect(() => { setMinutes(Number(settings.session_timeout_minutes) || 15); }, [settings.session_timeout_minutes]);
   const save = async () => {
     if (!Number.isInteger(minutes) || minutes < 1 || minutes > 1440) { toast('Enter a whole number from 1 to 1,440 minutes.', 'error'); return; }
@@ -570,19 +524,36 @@ function SecuritySettings() {
     if (error) { toast(error.message, 'error'); return; }
     await refreshSettings();
     window.dispatchEvent(new Event('pharmacy-settings-updated'));
-    toast('Automatic sign-out setting saved.', 'success');
+    setEditing(false);
+    setNotice('Automatic sign-out saved.');
   };
   return <div className="max-w-2xl">
-    <Card><CardHeader title="Automatic sign-out" subtitle="Protect this account when a device is left unattended" />
+    <Card>
+      <CardHeader title="Automatic sign-out" subtitle="Protect this account when a device is left unattended" />
       <div className="px-4 pb-4 space-y-4">
+        {notice && <div role="status" className="rounded-lg border border-emerald-200 bg-emerald-50 px-3 py-2 text-sm text-emerald-800">{notice}</div>}
         <p className="text-sm text-slate-600">Choose how many minutes without activity before this device signs out. Closing or reloading the browser also signs out.</p>
-        <Input label="Sign out after inactivity (minutes)" type="number" min="1" max="1440" step="1" value={minutes} onChange={(e) => setMinutes(Number(e.target.value))} hint="Default is 15 minutes. Enter 1ΓÇô1,440 minutes (up to 24 hours)." className="max-w-sm" />
-        <Button loading={busy} onClick={() => void save()}><Save size={15} /> Save sign-out setting</Button>
+        {editing ? (
+          <>
+            <Input label="Sign out after inactivity (minutes)" type="number" min="1" max="1440" step="1" value={minutes} onChange={(e) => setMinutes(Number(e.target.value))} hint="Default is 15 minutes. Enter 1-1,440 minutes (up to 24 hours)." className="max-w-sm" />
+            <div className="flex flex-wrap gap-2">
+              <Button loading={busy} onClick={() => void save()}><Save size={15} /> Save sign-out setting</Button>
+              <Button variant="secondary" onClick={() => { setMinutes(savedMinutes); setEditing(false); }}>Cancel</Button>
+            </div>
+          </>
+        ) : (
+          <div className="flex flex-wrap items-center justify-between gap-3 rounded-lg border border-slate-200 bg-slate-50 px-4 py-3">
+            <div>
+              <div className="text-xs text-slate-500">Signs out after inactivity</div>
+              <div className="text-lg font-semibold text-slate-900">{savedMinutes} minute{savedMinutes === 1 ? '' : 's'}</div>
+            </div>
+            <Button variant="outline" onClick={() => { setNotice(''); setEditing(true); }}><Pencil size={15} /> Edit</Button>
+          </div>
+        )}
       </div>
     </Card>
   </div>;
 }
-
 const MONTHS = ['January', 'February', 'March', 'April', 'May', 'June', 'July', 'August', 'September', 'October', 'November', 'December'];
 
 function sampleReport(templateId: string) {

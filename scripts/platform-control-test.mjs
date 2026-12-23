@@ -1619,8 +1619,8 @@ const listedActivity = await platformWithActivity.handle({ method: 'GET', route:
 assert.equal(listedActivity.status, 200);
 assert.equal(listedActivity.body.activity[0].id, 5);
 const listedQuery = activityQueries.find(({ sql }) => sql.startsWith('SELECT id, action, tenant_id, created_at'));
-assert.deepEqual(listedQuery.params[0], ['platform_setting_saved', 'platform_setting_removed', 'client_order_recorded', 'client_order_updated'],
-  'the activity list hides functional setting and order events');
+assert.deepEqual(listedQuery.params[0], ['platform_setting_saved', 'platform_setting_removed', 'client_order_recorded', 'client_order_updated', 'tenant_staff_session', 'tenant_staff_session_revoked'],
+  'the activity list hides functional setting, order and staff-session events');
 const deletedActivity = await platformWithActivity.handle({ method: 'DELETE', route: '/api/platform/activity', headers: tenantCreateHeaders, body: { ids: [5, 'bad'] } });
 assert.equal(deletedActivity.status, 200);
 assert.equal(deletedActivity.body.deleted, 1);

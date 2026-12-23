@@ -36,7 +36,7 @@ On Windows, if the installed Pharmacy Manager app opens automatically at sign-in
    can be filtered to *OTC only* or *Prescription-only*.
    **Products & Stock**: add products (or **Import** from Excel using the template). Set the selling price, barcode,
    minimum and maximum stock, status (Active, Inactive or Discontinued), and whether it is prescription-only.
-   In **Admin Controls → Product tracking**, search for a product and independently choose whether staff must record its
+   In **Products & Stock**, open a product and use its stock-tracking details to choose whether staff must record its
    supplier batch/lot number, expiry date and manufacturing date. These settings are saved per product and require
    administrator business-settings permission. Turning off expiry tracking stops expiry blocking and expiry alerts for
    that product; old batch history is retained. Turning off supplier batch numbers hides that field but the system keeps
