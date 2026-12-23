@@ -738,6 +738,7 @@ export function PlatformDashboard() {
   const [pharmacyFilter, setPharmacyFilter] = useState<PharmacyFilter>('all');
   const [orderFilter, setOrderFilter] = useState<OrderFilter>('all');
   const [expandedOrderIds, setExpandedOrderIds] = useState<string[]>([]);
+  const [intakeOpen, setIntakeOpen] = useState(true);
   const toggleOrderExpanded = (orderId: string) => setExpandedOrderIds((ids) => ids.includes(orderId) ? ids.filter((id) => id !== orderId) : [...ids, orderId]);
 
   const load = useCallback(async (sessionToken: string) => {
@@ -1863,15 +1864,22 @@ export function PlatformDashboard() {
                 </div>
               </div>
 
-              <section className="mb-4 rounded-2xl border border-slate-200/80 bg-white p-4 shadow-sm sm:p-5">
-                <div className="flex items-start gap-3">
-                  <span className="flex h-9 w-9 shrink-0 items-center justify-center rounded-lg bg-teal-50 text-teal-700"><Mail size={17} /></span>
-                  <div>
-                    <h2 className="text-base font-bold tracking-tight text-slate-950">Share the client intake form</h2>
-                    <p className="mt-0.5 max-w-2xl text-sm leading-6 text-slate-500">Create a one-time form link or email it to a client. You can optionally fix the priority and needed-by date for them.</p>
+              <section className="mb-4 overflow-hidden rounded-2xl border border-slate-200/80 bg-white shadow-sm">
+                <div className="flex flex-wrap items-start justify-between gap-3 p-4 sm:p-5">
+                  <div className="flex items-start gap-3">
+                    <span className="flex h-9 w-9 shrink-0 items-center justify-center rounded-lg bg-teal-50 text-teal-700"><Mail size={17} /></span>
+                    <div>
+                      <h2 className="text-base font-bold tracking-tight text-slate-950">Share the client intake form</h2>
+                      <p className="mt-0.5 max-w-2xl text-sm leading-6 text-slate-500">Create a one-time form link or email it to a client. You can optionally fix the priority and needed-by date for them.</p>
+                    </div>
                   </div>
+                  <button type="button" aria-expanded={intakeOpen} aria-controls="client-intake-form" onClick={() => setIntakeOpen((open) => !open)} className={secondaryButtonClass}>
+                    {intakeOpen ? 'Collapse' : 'Expand'}<ChevronDown size={14} className={`transition-transform ${intakeOpen ? 'rotate-180' : ''}`} />
+                  </button>
                 </div>
-                <form onSubmit={emailUrsLink} className="mt-4 grid gap-3 lg:grid-cols-[minmax(0,1.25fr)_minmax(0,0.9fr)_minmax(0,1fr)_auto] lg:items-end">
+                {intakeOpen && (
+                <div id="client-intake-form" className="border-t border-slate-100 px-4 pb-4 pt-4 sm:px-5 sm:pb-5">
+                <form onSubmit={emailUrsLink} className="grid gap-3 lg:grid-cols-[minmax(0,1.25fr)_minmax(0,0.9fr)_minmax(0,1fr)_auto] lg:items-end">
                   <div className="min-w-0">
                     <label className="mb-1 block text-xs font-semibold text-slate-600" htmlFor="urs-email-to">Email the URS form to a client</label>
                     <input id="urs-email-to" name="clientEmail" type="email" required maxLength={254} className={fieldClass} placeholder="client@example.com" />
@@ -1906,6 +1914,8 @@ export function PlatformDashboard() {
                       <button type="button" className={secondaryButtonClass} onClick={() => void copyValue(ursLink.url, 'urs-link', 'Client form link copied to clipboard.')}>{copiedKey === 'urs-link' ? <Check size={14} className="text-teal-600" /> : <Copy size={14} />}{copiedKey === 'urs-link' ? 'Copied' : 'Copy link'}</button>
                     </div>
                   </div>
+                )}
+                </div>
                 )}
               </section>
 
