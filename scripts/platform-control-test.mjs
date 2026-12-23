@@ -4,7 +4,7 @@ import { readFile } from 'node:fs/promises';
 import { createPlatformControl, createTenantScope, withTenantTransaction } from '../backend/platform-control.mjs';
 import { ensurePlatformAdminPasswordResetSchema } from '../backend/platform-admin-password-reset-migration.mjs';
 import { ensurePharmacyIdSchema } from '../backend/pharmacy-id-migration.mjs';
-import { formatPharmacyId, isValidPharmacyId, normalizePharmacyPrefix, pharmacyPrefixFromName } from '../backend/pharmacy-ids.mjs';
+import { formatPharmacyId, isValidPharmacyId, normalizePharmacyPrefix, pharmacyNumberFromId, pharmacyPrefixFromName, PHARMACY_ID_NUMBER_LOCK } from '../backend/pharmacy-ids.mjs';
 import { createOwnerInviteMailer } from '../backend/owner-invitation-email.mjs';
 import { createReleasePublisher, deployedVersion } from '../backend/release-publisher.mjs';
 import { createTenantBusinessStore } from '../backend/tenant-business-store.mjs';
@@ -458,10 +458,13 @@ assert.equal(isValidPharmacyId('epl-0001'), true, 'short pharmacy IDs are accept
 assert.equal(isValidPharmacyId('PH-0123456789ABCDEF'), true, 'legacy PH-... IDs remain valid during rollout');
 assert.equal(isValidPharmacyId('EPL-001'), false, 'short pharmacy IDs need at least four digits');
 assert.equal(isValidPharmacyId('TOOLONG-0001'), false, 'short pharmacy IDs use exactly three letters');
+assert.equal(pharmacyNumberFromId('EPL-0001'), 1);
+assert.equal(pharmacyNumberFromId('epl-0012'), 12, 'pharmacy ID numbers are read case-insensitively');
+assert.equal(pharmacyNumberFromId('PH-0123456789ABCDEF'), 0, 'legacy IDs have no sequence number');
+assert.equal(pharmacyNumberFromId(''), 0);
 
 const createdTenantQueries = [];
-let nextTenantNumber = 6;
-let tenantNumberingUnavailable = false;
+let highestTenantNumber = 5;
 const tenantCreatePool = {
   query: async (sql) => {
     if (sql.includes('FROM platform_admin_sessions')) return { rows: [{ id: 'admin-1', email: 'admin@example.com' }] };
@@ -471,15 +474,13 @@ const tenantCreatePool = {
     query: async (sql, params = []) => {
       createdTenantQueries.push({ sql, params });
       if (['BEGIN', 'COMMIT', 'ROLLBACK'].includes(sql)) return { rows: [], rowCount: 0 };
-      if (sql.includes("nextval('pharmacy_tenant_number_seq')")) {
-        if (tenantNumberingUnavailable) {
-          throw Object.assign(new Error('relation "pharmacy_tenant_number_seq" does not exist'), { code: '42P01' });
-        }
-        const number = nextTenantNumber;
-        nextTenantNumber += 1;
-        return { rows: [{ number: String(number) }], rowCount: 1 };
+      if (sql.includes('pg_advisory_xact_lock')) return { rows: [], rowCount: 1 };
+      if (sql.includes('AS max_number')) {
+        return { rows: [{ max_number: String(highestTenantNumber) }], rowCount: 1 };
       }
       if (sql.startsWith('INSERT INTO pharmacy_tenants')) {
+        const number = Number(params[0].split('-').pop());
+        if (number > highestTenantNumber) highestTenantNumber = number;
         return {
           rows: [{
             id: `33333333-3333-4333-8333-33333333333${params[0].at(-1)}`,
@@ -512,7 +513,12 @@ const createdTenant = await platformWithTenants.handle({
   body: { name: 'Eclat Pharmacy Ltd', slug: 'eclat', prefix: 'epl' },
 });
 assert.equal(createdTenant.status, 201);
-assert.equal(createdTenant.body.tenant.pharmacy_id, 'EPL-0006', 'registration uses the admin-edited prefix and the global next number');
+assert.equal(createdTenant.body.tenant.pharmacy_id, 'EPL-0006', 'registration uses the admin-edited prefix and the next number above the highest existing short ID');
+const lockIndex = createdTenantQueries.findIndex(({ sql, params }) => sql.includes('pg_advisory_xact_lock') && params[0] === PHARMACY_ID_NUMBER_LOCK);
+const maxIndex = createdTenantQueries.findIndex(({ sql }) => sql.includes('AS max_number'));
+const insertIndex = createdTenantQueries.findIndex(({ sql }) => sql.startsWith('INSERT INTO pharmacy_tenants'));
+assert.ok(lockIndex >= 0 && lockIndex < maxIndex && maxIndex < insertIndex,
+  'registration locks number assignment before reading the highest number and inserting');
 const createdTenantAudit = createdTenantQueries.find(({ sql }) => sql.startsWith('INSERT INTO platform_activity'));
 assert.equal(createdTenantAudit.params[2], 'tenant_created');
 assert.equal(JSON.parse(createdTenantAudit.params[3]).pharmacyId, 'EPL-0006');
@@ -532,7 +538,7 @@ const overriddenTenant = await platformWithTenants.handle({
 });
 assert.equal(overriddenTenant.status, 201);
 assert.equal(overriddenTenant.body.tenant.pharmacy_id, 'XYZ-0008', 'different pharmacies share the global ascending number sequence');
-const nextvalCallsBeforeInvalidPrefix = createdTenantQueries.filter(({ sql }) => sql.includes('nextval')).length;
+const tenantCreateQueriesBeforeInvalidPrefix = createdTenantQueries.length;
 const invalidPrefix = await platformWithTenants.handle({
   method: 'POST',
   route: '/api/platform/tenants',
@@ -541,18 +547,8 @@ const invalidPrefix = await platformWithTenants.handle({
 });
 assert.equal(invalidPrefix.status, 400);
 assert.match(invalidPrefix.body.error, /3-letter pharmacy ID prefix/);
-assert.equal(createdTenantQueries.filter(({ sql }) => sql.includes('nextval')).length, nextvalCallsBeforeInvalidPrefix,
-  'an invalid prefix is rejected before consuming a number');
-tenantNumberingUnavailable = true;
-const missingNumbering = await platformWithTenants.handle({
-  method: 'POST',
-  route: '/api/platform/tenants',
-  headers: tenantCreateHeaders,
-  body: { name: 'Eclat Pharmacy Ltd', slug: 'eclat-five', prefix: 'EPL' },
-});
-assert.equal(missingNumbering.status, 503);
-assert.match(missingNumbering.body.error, /migration 009_short_pharmacy_ids\.sql/);
-tenantNumberingUnavailable = false;
+assert.equal(createdTenantQueries.length, tenantCreateQueriesBeforeInvalidPrefix,
+  'an invalid prefix is rejected before starting a registration transaction');
 
 const resetAdminId = '22222222-2222-4222-8222-222222222222';
 const resetRows = new Map();
@@ -1197,60 +1193,102 @@ assert.match(businessMigration, /current_setting\('app\.tenant_id', true\)/);
 const categoryMigration = await readFile(new URL('../migrations/004_tenant_category_uniqueness.sql', import.meta.url), 'utf8');
 assert.match(categoryMigration, /tenant_id,[\s\S]*lower\(regexp_replace/);
 assert.match(categoryMigration, /WHERE record_type = 'categories'/);
-const shortPharmacyIdMigration = await readFile(new URL('../migrations/009_short_pharmacy_ids.sql', import.meta.url), 'utf8');
-assert.match(shortPharmacyIdMigration, /CREATE SEQUENCE IF NOT EXISTS pharmacy_tenant_number_seq/);
-assert.match(shortPharmacyIdMigration, /CREATE OR REPLACE FUNCTION pharmacy_tenant_prefix/);
-assert.match(shortPharmacyIdMigration, /ORDER BY created_at ASC, id ASC/);
-assert.match(shortPharmacyIdMigration, /ALTER COLUMN pharmacy_id DROP DEFAULT/);
-assert.match(shortPharmacyIdMigration, /setval\('pharmacy_tenant_number_seq'/);
-assert.match(shortPharmacyIdMigration, /sequence_last > next_number/);
-const readyPharmacyIdSchema = {
-  table_exists: true,
-  sequence_exists: true,
-  prefix_function_exists: true,
-  default_removed: true,
-  ids_ready: true,
-};
-let pharmacyIdSchemaChecks = 0;
-assert.equal(await ensurePharmacyIdSchema({
-  query: async () => {
-    pharmacyIdSchemaChecks += 1;
-    return { rows: [readyPharmacyIdSchema] };
-  },
-}), false, 'an existing short pharmacy ID schema is not migrated again');
-assert.equal(pharmacyIdSchemaChecks, 1, 'a ready short pharmacy ID schema only needs one check');
-const pharmacyIdMigrationQueries = [];
-let migratedPharmacyIdSchema = false;
-assert.equal(await ensurePharmacyIdSchema({
-  query: async (sql) => {
-    pharmacyIdMigrationQueries.push(sql);
-    if (sql.startsWith('SELECT')) {
+function createPharmacyIdMigrationPool(tenants, { failUpdate = false, skipUpdate = false } = {}) {
+  let connectCalls = 0;
+  let releaseCalls = 0;
+  const queries = [];
+  const isShortId = (pharmacyId) => /^[A-Z]{3}-[0-9]{4,}$/.test(pharmacyId || '');
+  const pool = {
+    query: async (sql) => {
+      queries.push({ scope: 'pool', sql, params: [] });
+      if (sql.includes('pending_count')) {
+        return { rows: [{ pending_count: tenants.filter((tenant) => !isShortId(tenant.pharmacy_id)).length }] };
+      }
+      throw new Error(`Unexpected migration pool query: ${sql}`);
+    },
+    connect: async () => {
+      connectCalls += 1;
       return {
-        rows: [migratedPharmacyIdSchema ? readyPharmacyIdSchema : {
-          table_exists: true,
-          sequence_exists: false,
-          prefix_function_exists: false,
-          default_removed: false,
-          ids_ready: false,
-        }],
+        query: async (sql, params = []) => {
+          queries.push({ scope: 'client', sql, params });
+          if (['BEGIN', 'COMMIT', 'ROLLBACK'].includes(sql)) return { rows: [], rowCount: 0 };
+          if (sql.includes('pg_advisory_xact_lock')) return { rows: [], rowCount: 1 };
+          if (sql.startsWith('SELECT id, name, pharmacy_id')) {
+            return {
+              rows: [...tenants]
+                .sort((a, b) => a.created_at.localeCompare(b.created_at) || a.id.localeCompare(b.id))
+                .map((tenant) => ({ id: tenant.id, name: tenant.name, pharmacy_id: tenant.pharmacy_id })),
+              rowCount: tenants.length,
+            };
+          }
+          if (sql.startsWith('UPDATE pharmacy_tenants SET pharmacy_id')) {
+            if (failUpdate) throw new Error('update failed');
+            if (!skipUpdate) {
+              const tenant = tenants.find((item) => item.id === params[1]);
+              if (tenant) tenant.pharmacy_id = params[0];
+            }
+            return { rows: [], rowCount: skipUpdate ? 0 : 1 };
+          }
+          throw new Error(`Unexpected migration client query: ${sql}`);
+        },
+        release: () => { releaseCalls += 1; },
       };
-    }
-    migratedPharmacyIdSchema = sql.includes('CREATE SEQUENCE IF NOT EXISTS pharmacy_tenant_number_seq')
-      && sql.includes('CREATE OR REPLACE FUNCTION pharmacy_tenant_prefix')
-      && sql.includes('ALTER COLUMN pharmacy_id DROP DEFAULT');
-    return { rows: [] };
-  },
-}), true, 'the missing short pharmacy ID schema is created and verified');
-assert.equal(pharmacyIdMigrationQueries.length, 3, 'short pharmacy ID migration checks before and after the schema change');
-await assert.rejects(ensurePharmacyIdSchema({
-  query: async () => ({
-    rows: [{
-      table_exists: true,
-      sequence_exists: false,
-      prefix_function_exists: false,
-      default_removed: false,
-      ids_ready: false,
-    }],
-  }),
-}), /still missing after migration/, 'a short pharmacy ID migration that does not create its schema is reported as a failure');
+    },
+  };
+  return {
+    pool,
+    queries,
+    get connectCalls() { return connectCalls; },
+    get releaseCalls() { return releaseCalls; },
+  };
+}
+
+const readyPharmacyIdPool = createPharmacyIdMigrationPool([
+  { id: 'a', name: 'Eclat Pharmacy Ltd', pharmacy_id: 'EPL-0001', created_at: '2026-01-01' },
+  { id: 'b', name: 'Northside Pharmacy', pharmacy_id: 'NPO-0002', created_at: '2026-01-02' },
+]);
+assert.equal(await ensurePharmacyIdSchema(readyPharmacyIdPool.pool), false, 'tenants that already have short pharmacy IDs are not migrated again');
+assert.equal(readyPharmacyIdPool.connectCalls, 0, 'a ready pharmacy ID migration only checks for legacy rows');
+
+const legacyPharmacyIdPool = createPharmacyIdMigrationPool([
+  { id: 'a', name: 'Zebra Late Pharmacy', pharmacy_id: 'PH-AAAAAAAAAAAAAAAA', created_at: '2026-03-01' },
+  { id: 'b', name: 'Eclat Pharmacy Ltd', pharmacy_id: 'PH-BBBBBBBBBBBBBBBB', created_at: '2026-01-01' },
+  { id: 'c', name: 'Northside Pharmacy', pharmacy_id: 'PH-CCCCCCCCCCCCCCCC', created_at: '2026-02-01' },
+  { id: 'd', name: 'Existing Short Pharmacy', pharmacy_id: 'EXS-0005', created_at: '2025-12-01' },
+]);
+assert.equal(await ensurePharmacyIdSchema(legacyPharmacyIdPool.pool), true, 'legacy PH-... tenants are migrated to short IDs');
+const legacyUpdates = legacyPharmacyIdPool.queries.filter(({ sql }) => sql.startsWith('UPDATE pharmacy_tenants SET pharmacy_id'));
+assert.deepEqual(
+  legacyUpdates.map(({ params }) => params),
+  [['EPL-0006', 'b'], ['NPO-0007', 'c'], ['ZLP-0008', 'a']],
+  'legacy tenants are numbered in creation order above existing short IDs',
+);
+const migrationSql = legacyPharmacyIdPool.queries.map(({ sql }) => sql);
+const migrationLockIndex = migrationSql.findIndex((sql) => sql.includes('pg_advisory_xact_lock'));
+const migrationSelectIndex = migrationSql.findIndex((sql) => sql.startsWith('SELECT id, name, pharmacy_id'));
+const migrationFirstUpdateIndex = migrationSql.findIndex((sql) => sql.startsWith('UPDATE pharmacy_tenants SET pharmacy_id'));
+assert.ok(migrationSql.indexOf('BEGIN') < migrationLockIndex
+  && migrationLockIndex < migrationSelectIndex
+  && migrationSelectIndex < migrationFirstUpdateIndex
+  && migrationFirstUpdateIndex < migrationSql.indexOf('COMMIT'),
+'the migration locks number assignment before reading and updating tenants in one transaction');
+assert.equal(legacyPharmacyIdPool.queries[migrationLockIndex].params[0], PHARMACY_ID_NUMBER_LOCK,
+  'migration and registration share the same numbering lock');
+assert.equal(legacyPharmacyIdPool.releaseCalls, 1);
+assert.equal(await ensurePharmacyIdSchema(legacyPharmacyIdPool.pool), false, 'migrated tenants are not reassigned on the next startup');
+assert.equal(legacyPharmacyIdPool.connectCalls, 1);
+
+const failingPharmacyIdPool = createPharmacyIdMigrationPool([
+  { id: 'a', name: 'Eclat Pharmacy Ltd', pharmacy_id: 'PH-AAAAAAAAAAAAAAAA', created_at: '2026-01-01' },
+], { failUpdate: true });
+await assert.rejects(ensurePharmacyIdSchema(failingPharmacyIdPool.pool), /update failed/);
+assert.ok(failingPharmacyIdPool.queries.some(({ sql }) => sql === 'ROLLBACK'), 'a failed short pharmacy ID migration rolls back');
+assert.equal(failingPharmacyIdPool.releaseCalls, 1);
+
+const incompletePharmacyIdPool = createPharmacyIdMigrationPool([
+  { id: 'a', name: 'Eclat Pharmacy Ltd', pharmacy_id: 'PH-AAAAAAAAAAAAAAAA', created_at: '2026-01-01' },
+], { skipUpdate: true });
+await assert.rejects(ensurePharmacyIdSchema(incompletePharmacyIdPool.pool), /still do not have a short pharmacy ID/,
+  'a migration that leaves legacy IDs in place is reported as a failure');
+assert.equal(incompletePharmacyIdPool.releaseCalls, 1);
 console.log('PASS platform control: tenant membership isolation, scoped tenant-record storage contracts, independent platform auth, short pharmacy IDs, and RLS migrations.');

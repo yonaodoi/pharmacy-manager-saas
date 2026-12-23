@@ -1,9 +1,18 @@
 export const PHARMACY_ID_PATTERN = /^[A-Z]{3}-[0-9]{4,}$/;
 export const LEGACY_PHARMACY_ID_PATTERN = /^PH-[0-9A-F]{16}$/;
 export const PHARMACY_PREFIX_PATTERN = /^[A-Z]{3}$/;
+export const PHARMACY_ID_NUMBER_LOCK = 'pharmacy_tenant_number_lock';
+const PHARMACY_ID_NUMBER_PATTERN = /^[A-Z]{3}-([0-9]{4,})$/;
 
 export function normalizePharmacyId(value) {
   return String(value || '').trim().toUpperCase();
+}
+
+export function pharmacyNumberFromId(value) {
+  const match = PHARMACY_ID_NUMBER_PATTERN.exec(normalizePharmacyId(value));
+  if (!match) return 0;
+  const number = Number(match[1]);
+  return Number.isSafeInteger(number) && number > 0 ? number : 0;
 }
 
 export function normalizePharmacyPrefix(value) {

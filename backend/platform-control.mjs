@@ -1,7 +1,7 @@
 import crypto from 'node:crypto';
 import { parseDeployHook } from './release-publisher.mjs';
 import { createUrsAssistant } from './urs-assistant.mjs';
-import { formatPharmacyId, normalizePharmacyPrefix, pharmacyPrefixFromName } from './pharmacy-ids.mjs';
+import { formatPharmacyId, normalizePharmacyPrefix, pharmacyPrefixFromName, PHARMACY_ID_NUMBER_LOCK } from './pharmacy-ids.mjs';
 
 const SESSION_TTL_MS = 12 * 60 * 60 * 1000;
 const PASSWORD_RESET_TTL_MS = 30 * 60 * 1000;
@@ -706,8 +706,15 @@ export function createPlatformControl({ pool, bootstrapSecret, ownerInviteMailer
         const planCode = String(body.planCode || 'trial').trim().slice(0, 40);
         const subscriptionStatus = String(body.subscriptionStatus || 'trial').trim().slice(0, 40);
         const created = await transaction(async (client) => {
-          const next = await client.query("SELECT nextval('pharmacy_tenant_number_seq') AS number");
-          const pharmacyId = formatPharmacyId(prefix, next.rows[0]?.number);
+          // Serialize number assignment across concurrent registrations.
+          await client.query('SELECT pg_advisory_xact_lock(hashtext($1)::bigint)', [PHARMACY_ID_NUMBER_LOCK]);
+          const highest = await client.query(
+            `SELECT COALESCE(MAX(substring(pharmacy_id FROM '^[A-Z]{3}-([0-9]{4,})$')::bigint), 0) AS max_number
+             FROM pharmacy_tenants
+             WHERE pharmacy_id ~ '^[A-Z]{3}-[0-9]{4,}$'`,
+          );
+          const nextNumber = Number(highest.rows[0]?.max_number || 0) + 1;
+          const pharmacyId = formatPharmacyId(prefix, nextNumber);
           const result = await client.query(
             `INSERT INTO pharmacy_tenants (pharmacy_id, name, slug, status, plan_code, subscription_status)
              VALUES ($1, $2, $3, 'provisioning', $4, $5)
@@ -995,10 +1002,6 @@ export function createPlatformControl({ pool, bootstrapSecret, ownerInviteMailer
     } catch (error) {
       if (error?.code === 'owner_invite_email_delivery_failed') return apiError(502, error.message);
       if (error?.code === 'urs_email_delivery_failed') return apiError(502, error.message);
-      if ((error?.code === '42P01' || error?.code === '42883')
-        && /pharmacy_tenant_number_seq|nextval/.test(String(error?.message || ''))) {
-        return apiError(503, 'Pharmacy ID numbering is not configured. Apply migration 009_short_pharmacy_ids.sql.');
-      }
       if (error?.code === '23505') return apiError(409, 'That email, tenant slug, or account already exists.');
       console.error('Platform control request failed:', error.message);
       return apiError(500, 'Platform control request failed.');

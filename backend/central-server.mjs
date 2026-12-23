@@ -140,7 +140,7 @@ if (platformPool) {
       : 'Short pharmacy ID schema is already present.');
   } catch (error) {
     console.error(
-      'Short pharmacy ID schema migration failed; registering new pharmacies is unavailable until it is applied:',
+      'Short pharmacy ID migration failed; existing tenant IDs were not updated:',
       error.code || error.message,
     );
   }
