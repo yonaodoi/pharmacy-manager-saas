@@ -53,8 +53,7 @@ export function UrsForm() {
 
   useEffect(() => {
     if (!token) {
-      setPhase('invalid');
-      setError('Open the form link that Nayotec Solutions sent you.');
+      setPhase('ready');
       return;
     }
     tenantRequest<{ ok: boolean; expiresAt: string; fixedPriority?: string | null; fixedNeededBy?: string | null; aiAssist?: boolean }>(`/api/urs/${token}`, '')
@@ -119,7 +118,7 @@ export function UrsForm() {
     const data = new FormData(event.currentTarget);
     setSubmitting(true); setError('');
     try {
-      await tenantRequest(`/api/urs/${token}`, '', {
+      await tenantRequest(token ? `/api/urs/${token}` : '/api/urs/public', '', {
         clientName: data.get('clientName'),
         organization: data.get('organization'),
         email: data.get('email'),
@@ -149,7 +148,7 @@ export function UrsForm() {
             <span className="flex h-11 w-11 items-center justify-center rounded-2xl bg-brand-50 text-brand-700 ring-1 ring-brand-100"><ClipboardList size={22} /></span>
             <div>
               <div className="font-semibold tracking-tight text-slate-950">Nayotec Solutions</div>
-              <div className="text-xs text-slate-500">Client requirement form (URS)</div>
+              <div className="text-xs text-slate-500">Client requirement form</div>
             </div>
           </div>
           <p className="mt-4 max-w-xl text-sm leading-6 text-slate-600">Tell us what you need and how to reach you. Your request goes straight to the Nayotec Solutions team.</p>

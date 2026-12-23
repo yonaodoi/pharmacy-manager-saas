@@ -117,6 +117,8 @@ export function createPlatformControl({ pool, bootstrapSecret, ownerInviteMailer
   const assistantUsage = new Map();
   const ASSISTANT_LIMIT = 20;
   const ASSISTANT_WINDOW_MS = 60 * 60 * 1000;
+  const PUBLIC_URS_LIMIT = 5;
+  const publicUrsUsage = new Map();
   const readAdmin = async (headers) => {
     const token = String(headers.authorization || '').replace(/^Bearer\s+/i, '');
     if (!token) return null;
@@ -258,6 +260,45 @@ export function createPlatformControl({ pool, bootstrapSecret, ownerInviteMailer
 
   const handleUrs = async ({ method, route, body }) => {
     if (!pool) return apiError(503, 'Client order intake is not configured.');
+    if (route === '/api/urs/public') {
+      if (method === 'GET') return { status: 200, body: { ok: true, expiresAt: null, fixedPriority: null, fixedNeededBy: null, aiAssist: false } };
+      if (method !== 'POST') return apiError(405, 'Use GET or POST with the requirement form.');
+      try {
+        const source = body && typeof body === 'object' && !Array.isArray(body) ? body : {};
+        if (String(source.website || '').trim()) return { status: 201, body: { ok: true } };
+        const key = hashToken(`${String(source.email || '').trim().toLowerCase()}|${String(source.phone || '').trim()}`);
+        const now = Date.now();
+        const recent = (publicUrsUsage.get(key) || []).filter((time) => now - time < ASSISTANT_WINDOW_MS);
+        if (recent.length >= PUBLIC_URS_LIMIT) return apiError(429, 'Too many requests. Try again later.');
+        publicUrsUsage.set(key, [...recent, now]);
+        const validated = validateClientOrder(source);
+        if (validated.error) return apiError(400, validated.error);
+        const timestamp = new Date().toISOString();
+        const order = {
+          ...validated.order,
+          id: crypto.randomUUID(),
+          status: 'new',
+          source: 'website',
+          createdAt: timestamp,
+          updatedAt: timestamp,
+          createdBy: null,
+          updatedBy: null,
+        };
+        await transaction(async (client) => {
+          await client.query(
+            `INSERT INTO platform_activity (admin_id, action, details) VALUES ($1, $2, $3::jsonb)`,
+            [null, CLIENT_ORDER_EVENTS[0], JSON.stringify(order)],
+          );
+        });
+        if (ownerInviteMailer?.sendOrderNotification) {
+          await emailPlatformAdmins((adminEmail) => ownerInviteMailer.sendOrderNotification({ email: adminEmail, order }));
+        }
+        return { status: 201, body: { ok: true } };
+      } catch (error) {
+        console.error('Public requirement submission failed:', error.message);
+        return apiError(500, 'The request could not be submitted. Please try again.');
+      }
+    }
     const match = /^\/api\/urs\/([A-Za-z0-9_-]{43})(\/assist)?$/.exec(route);
     if (!match) return apiError(404, 'Client order route not found.');
     try {

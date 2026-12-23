@@ -1283,6 +1283,22 @@ const eventsBeforeHoneypot = clientOrderEvents.length;
 const honeypotResult = await platformWithOrders.handleUrs({ method: 'POST', route: `/api/urs/${honeypotLink.body.token}`, body: { clientName: 'Bot', service: 'Spam', website: 'https://spam.example' } });
 assert.equal(honeypotResult.status, 201);
 assert.equal(clientOrderEvents.length, eventsBeforeHoneypot, 'honeypot submissions save nothing');
+const publicFormInfo = await platformWithOrders.handleUrs({ method: 'GET', route: '/api/urs/public', body: {} });
+assert.equal(publicFormInfo.status, 200, 'the public requirement form is available without a one-time token');
+assert.equal(publicFormInfo.body.aiAssist, false);
+const eventsBeforePublic = clientOrderEvents.length;
+const publicHoneypot = await platformWithOrders.handleUrs({ method: 'POST', route: '/api/urs/public', body: { clientName: 'Bot', service: 'Spam', website: 'https://spam.example' } });
+assert.equal(publicHoneypot.status, 201);
+assert.equal(clientOrderEvents.length, eventsBeforePublic, 'the public form keeps the honeypot');
+const publicOrder = await platformWithOrders.handleUrs({
+  method: 'POST', route: '/api/urs/public',
+  body: { clientName: 'Public Client', organization: 'Public Clinic', email: 'public@example.com', phone: '+256 700 111222', service: 'Software enquiry', quantity: 1, priority: 'normal', neededBy: '2027-02-01', notes: 'From the website.' },
+});
+assert.equal(publicOrder.status, 201, 'a website visitor can submit requirements');
+const publicEvent = clientOrderEvents.at(-1);
+assert.equal(publicEvent.action, 'client_order_recorded');
+assert.equal(publicEvent.details.source, 'website');
+assert.equal(publicEvent.details.clientName, 'Public Client');
 const expiredToken = 'b'.repeat(43);
 clientOrderEvents.push({ action: 'urs_link_issued', details: { tokenHash: crypto.createHash('sha256').update(expiredToken).digest('hex'), expiresAt: '2020-01-01T00:00:00.000Z' } });
 const expiredLink = await platformWithOrders.handleUrs({ method: 'GET', route: `/api/urs/${expiredToken}`, body: {} });
