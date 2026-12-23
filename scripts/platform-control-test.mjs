@@ -1600,4 +1600,38 @@ assert.deepEqual(cleanTenantSettingsPatch({ edition: 'invalid', session_timeout_
   'invalid edition and timeout values are dropped');
 assert.deepEqual(cleanTenantSettingsPatch({ edition: null, efris_branch_id: '' }), { edition: null, efris_branch_id: null },
   'clearing a setting stores null');
+
+const activityQueries = [];
+const activityPool = {
+  query: async (sql, params = []) => {
+    activityQueries.push({ sql, params });
+    if (sql.includes('FROM platform_admin_sessions')) return { rows: [{ id: 'admin-1', email: 'admin@example.com' }] };
+    if (sql.startsWith('SELECT id, action, tenant_id, created_at')) {
+      return { rows: [{ id: 5, action: 'tenant_created', tenant_id: null, created_at: '2026-12-23T09:00:00.000Z' }], rowCount: 1 };
+    }
+    if (sql.startsWith('DELETE FROM platform_activity')) return { rows: [{ id: 5 }], rowCount: 1 };
+    throw new Error(`Unexpected activity pool query: ${sql}`);
+  },
+};
+const platformWithActivity = createPlatformControl({ pool: activityPool, bootstrapSecret: '', ownerInviteMailer: null });
+const listedActivity = await platformWithActivity.handle({ method: 'GET', route: '/api/platform/activity', headers: tenantCreateHeaders });
+assert.equal(listedActivity.status, 200);
+assert.equal(listedActivity.body.activity[0].id, 5);
+const listedQuery = activityQueries.find(({ sql }) => sql.startsWith('SELECT id, action, tenant_id, created_at'));
+assert.deepEqual(listedQuery.params[0], ['platform_setting_saved', 'platform_setting_removed', 'client_order_recorded', 'client_order_updated'],
+  'the activity list hides functional setting and order events');
+const deletedActivity = await platformWithActivity.handle({ method: 'DELETE', route: '/api/platform/activity', headers: tenantCreateHeaders, body: { ids: [5, 'bad'] } });
+assert.equal(deletedActivity.status, 200);
+assert.equal(deletedActivity.body.deleted, 1);
+const deleteQuery = activityQueries.find(({ sql }) => sql.startsWith('DELETE FROM platform_activity'));
+assert.deepEqual(deleteQuery.params[0], [5], 'only valid activity IDs are deleted');
+for (const protectedAction of ['platform_setting_saved', 'client_order_recorded', 'subscription_reminder_sent', 'subscription_expiry_notified']) {
+  assert.ok(deleteQuery.params[1].includes(protectedAction), `${protectedAction} records are protected from deletion`);
+}
+const deletedAll = await platformWithActivity.handle({ method: 'DELETE', route: '/api/platform/activity', headers: tenantCreateHeaders, body: { all: true } });
+assert.equal(deletedAll.status, 200);
+assert.deepEqual(activityQueries.filter(({ sql }) => sql.startsWith('DELETE FROM platform_activity')).at(-1).params[0], [],
+  'delete all uses an empty ID list with the all flag');
+const missingActivitySelection = await platformWithActivity.handle({ method: 'DELETE', route: '/api/platform/activity', headers: tenantCreateHeaders, body: {} });
+assert.equal(missingActivitySelection.status, 400);
 console.log('PASS platform control: tenant membership isolation, scoped tenant-record storage contracts, independent platform auth, short pharmacy IDs, and RLS migrations.');

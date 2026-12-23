@@ -1,7 +1,7 @@
 import { FormEvent, ReactNode, useCallback, useEffect, useState } from 'react';
 import {
   Activity, ArrowRight, Ban, Building2, CalendarDays, Check, CheckCheck, CheckCircle2, ChevronDown, CircleAlert, ClipboardList, Copy, Database, GitBranch, KeyRound, Layers, LayoutDashboard, Loader2,
-  LogOut, Link2, Mail, Phone, Plus, PlayCircle, RefreshCw, Rocket, ShieldCheck, Sparkles, UserRound, Users, XCircle,
+  LogOut, Link2, Mail, Phone, Plus, PlayCircle, RefreshCw, Rocket, ShieldCheck, Sparkles, Trash2, UserRound, Users, XCircle,
 } from 'lucide-react';
 import { SearchInput } from '@/components/ui';
 import { pharmacyPrefixFromName } from '@/lib/pharmacy-id';
@@ -32,6 +32,16 @@ type Overview = {
   usage: { tracked: boolean };
   emailNotifications?: boolean;
   subscriptionReminders?: { autoSuspend: boolean };
+};
+type ActivityRecord = Overview['activity'][number];
+type ActivityCategory = 'all' | 'tenant' | 'owner' | 'subscription' | 'release' | 'settings' | 'other';
+const activityCategoryOf = (action: string): Exclude<ActivityCategory, 'all'> => {
+  if (action.startsWith('owner_')) return 'owner';
+  if (action.startsWith('subscription_') || action.startsWith('tenant_plan') || action.startsWith('tenant_auto')) return 'subscription';
+  if (action.startsWith('release_')) return 'release';
+  if (action.startsWith('platform_setting') || action.startsWith('tenant_business') || action.startsWith('tenant_integration') || action.startsWith('tenant_owner_account')) return 'settings';
+  if (action.startsWith('tenant_')) return 'tenant';
+  return 'other';
 };
 type PlatformToken = {
   id: string;
@@ -577,6 +587,10 @@ export function PlatformDashboard() {
   const [tokens, setTokens] = useState<PlatformToken[]>([]);
   const [admins, setAdmins] = useState<PlatformAdmin[]>([]);
   const [overview, setOverview] = useState<Overview | null>(null);
+  const [activityRecords, setActivityRecords] = useState<ActivityRecord[]>([]);
+  const [activityQuery, setActivityQuery] = useState('');
+  const [activityCategory, setActivityCategory] = useState<ActivityCategory>('all');
+  const [deletingActivity, setDeletingActivity] = useState(false);
   const [autoSuspend, setAutoSuspend] = useState(false);
   const [savingAutoSuspend, setSavingAutoSuspend] = useState(false);
   const [adminOpen, setAdminOpen] = useState(false);
@@ -618,21 +632,25 @@ export function PlatformDashboard() {
   const [pharmacyQuery, setPharmacyQuery] = useState('');
   const [pharmacyFilter, setPharmacyFilter] = useState<PharmacyFilter>('all');
   const [orderFilter, setOrderFilter] = useState<OrderFilter>('all');
+  const [expandedOrderIds, setExpandedOrderIds] = useState<string[]>([]);
+  const toggleOrderExpanded = (orderId: string) => setExpandedOrderIds((ids) => ids.includes(orderId) ? ids.filter((id) => id !== orderId) : [...ids, orderId]);
 
   const load = useCallback(async (sessionToken: string) => {
-    const [tenantResult, summary, tokenResult, adminResult, releaseResult, orderResult] = await Promise.all([
+    const [tenantResult, summary, tokenResult, adminResult, releaseResult, orderResult, activityResult] = await Promise.all([
       request<{ tenants: Tenant[] }>('/api/platform/tenants', sessionToken),
       request<Overview>('/api/platform/overview', sessionToken),
       request<{ tokens: PlatformToken[] }>('/api/platform/tokens', sessionToken).catch(() => ({ tokens: [] })),
       request<{ admins: PlatformAdmin[] }>('/api/platform/admins', sessionToken).catch(() => ({ admins: [] })),
       request<{ release: ReleaseInfo | null }>('/api/platform/release', sessionToken).catch(() => ({ release: null })),
       request<{ orders: ClientOrder[] }>('/api/platform/client-orders', sessionToken).catch(() => ({ orders: [] })),
+      request<{ activity: ActivityRecord[] }>('/api/platform/activity', sessionToken).catch(() => ({ activity: [] })),
     ]);
     setTenants(tenantResult.tenants);
     setTokens(tokenResult.tokens);
     setAdmins(adminResult.admins);
     setRelease(releaseResult.release);
     setClientOrders(orderResult.orders);
+    setActivityRecords(activityResult.activity);
     setOverview(summary);
     setAutoSuspend(Boolean(summary.subscriptionReminders?.autoSuspend));
   }, []);
@@ -1217,6 +1235,28 @@ export function PlatformDashboard() {
   const suspendedCount = tenants.filter((tenant) => tenant.status === 'suspended').length;
   const ownersAwaitingCount = tenants.filter((tenant) => tenant.owner_status !== 'active').length;
   const recentActivity = overview?.activity || [];
+  const activitySearch = activityQuery.trim().toLowerCase();
+  const visibleActivity = activityRecords.filter((item) => (
+    (activityCategory === 'all' || activityCategoryOf(item.action) === activityCategory)
+    && (!activitySearch || item.action.toLowerCase().includes(activitySearch))
+  ));
+  const clearActivityFilters = () => { setActivityQuery(''); setActivityCategory('all'); };
+  const deleteActivity = async (mode: 'shown' | 'all') => {
+    const ids = visibleActivity.map((item) => item.id);
+    if (mode === 'shown' && !ids.length) return;
+    if (!window.confirm(mode === 'all'
+      ? 'Delete all activity records? Platform settings, client orders and subscription reminders are kept because the system still needs them.'
+      : `Delete the ${ids.length} activity record${ids.length === 1 ? '' : 's'} currently shown? This cannot be undone.`)) return;
+    setDeletingActivity(true); setError(''); setNotice('');
+    try {
+      const result = await request<{ deleted: number; kept: number }>(
+        '/api/platform/activity', token, mode === 'all' ? { all: true } : { ids }, 'DELETE',
+      );
+      setNotice(`${result.deleted} activity record${result.deleted === 1 ? '' : 's'} deleted${result.kept ? `; ${result.kept} protected record${result.kept === 1 ? '' : 's'} kept` : ''}.`);
+      await load(token);
+    } catch (cause) { setError(cause instanceof Error ? cause.message : String(cause)); }
+    finally { setDeletingActivity(false); }
+  };
   const attentionItems = [
     { key: 'suspended', label: 'Suspended pharmacies', detail: 'Review access before reactivating a workspace.', count: suspendedCount, tone: 'bg-red-50 text-red-700', onClick: () => { setPharmacyFilter('suspended'); navigate('pharmacies'); } },
     { key: 'owners', label: 'Owners not yet active', detail: 'Invite or reinvite owners so they can sign in.', count: ownersAwaitingCount, tone: 'bg-amber-50 text-amber-700', onClick: () => { setPharmacyFilter('all'); navigate('pharmacies'); } },
@@ -1787,52 +1827,67 @@ export function PlatformDashboard() {
                     ))}
                   </div>
                   <div className="mt-4 space-y-3">
-                    {visibleOrders.map((order) => (
-                      <article key={order.id} className="rounded-xl border border-slate-200 bg-white p-4 shadow-sm">
-                        <div className="flex flex-wrap items-start justify-between gap-2">
-                          <div>
-                            <div className="font-semibold text-slate-900">{order.clientName}{order.organization && <span className="font-normal text-slate-500"> · {order.organization}</span>}</div>
-                            <div className="mt-0.5 text-xs text-slate-500">{order.service} · Qty {order.quantity}</div>
-                          </div>
-                          <div className="flex flex-wrap items-center gap-1.5">
+                    {visibleOrders.map((order) => {
+                      const expanded = expandedOrderIds.includes(order.id);
+                      const priority = URS_PRIORITIES.find((option) => option.value === order.priority);
+                      return (
+                      <article key={order.id} className="overflow-hidden rounded-xl border border-slate-200 bg-white shadow-sm">
+                        <button
+                          type="button"
+                          aria-expanded={expanded}
+                          aria-controls={`order-details-${order.id}`}
+                          onClick={() => toggleOrderExpanded(order.id)}
+                          className="flex w-full flex-nowrap items-center gap-2 px-4 py-3 text-left transition hover:bg-slate-50"
+                        >
+                          <ChevronDown size={14} className={`shrink-0 text-slate-400 transition-transform ${expanded ? 'rotate-180' : ''}`} />
+                          <span className="min-w-0 flex-1 truncate text-sm font-semibold text-slate-900">{order.clientName}{order.organization && <span className="hidden font-normal text-slate-500 sm:inline"> · {order.organization}</span>}</span>
+                          <span className="hidden shrink-0 text-xs text-slate-500 md:inline">{order.service} · Qty {order.quantity}</span>
+                          <span className={`shrink-0 rounded-full px-2 py-0.5 text-[11px] font-semibold ring-1 ring-inset ${order.priority === 'urgent' ? 'bg-red-50 text-red-700 ring-red-200' : order.priority === 'high' ? 'bg-amber-50 text-amber-800 ring-amber-200' : 'bg-slate-100 text-slate-600 ring-slate-200'}`}>{priority?.label || label(order.priority)}</span>
+                          <span className={`shrink-0 rounded-full px-2 py-0.5 text-[11px] font-semibold ring-1 ring-inset ${order.status === 'completed' ? 'bg-emerald-50 text-emerald-700 ring-emerald-200' : order.status === 'cancelled' ? 'bg-slate-100 text-slate-600 ring-slate-200' : order.status === 'in_progress' ? 'bg-amber-50 text-amber-800 ring-amber-200' : 'bg-sky-50 text-sky-700 ring-sky-200'}`}>{label(order.status)}</span>
+                        </button>
+                        {expanded && (
+                        <div id={`order-details-${order.id}`} className="border-t border-slate-100 p-4">
+                          <div className="flex flex-wrap items-start justify-between gap-2">
+                            <div className="text-xs text-slate-500">{order.service} · Qty {order.quantity}</div>
                             <select
                               aria-label={`Priority for ${order.clientName}`}
-                              title={URS_PRIORITIES.find((priority) => priority.value === order.priority)?.timeline}
+                              title={priority?.timeline}
                               value={order.priority}
                               onChange={(event) => void updateOrderPriority(order, event.target.value)}
                               disabled={updatingOrderId === order.id}
                               className={`cursor-pointer rounded-full border-0 px-2 py-0.5 text-[11px] font-semibold outline-none ring-1 ring-inset ring-transparent transition focus:ring-teal-300 disabled:opacity-60 ${order.priority === 'urgent' ? 'bg-red-50 text-red-700' : order.priority === 'high' ? 'bg-amber-50 text-amber-800' : 'bg-slate-100 text-slate-600'}`}
                             >
-                              {URS_PRIORITIES.map((priority) => <option key={priority.value} value={priority.value}>{priority.label}</option>)}
+                              {URS_PRIORITIES.map((option) => <option key={option.value} value={option.value}>{option.label}</option>)}
                             </select>
-                            <span className={`rounded-full px-2 py-0.5 text-[11px] font-semibold ring-1 ring-inset ${order.status === 'completed' ? 'bg-emerald-50 text-emerald-700 ring-emerald-200' : order.status === 'cancelled' ? 'bg-slate-100 text-slate-600 ring-slate-200' : order.status === 'in_progress' ? 'bg-amber-50 text-amber-800 ring-amber-200' : 'bg-sky-50 text-sky-700 ring-sky-200'}`}>{label(order.status)}</span>
+                          </div>
+                          <div className="mt-2 flex flex-wrap gap-x-4 gap-y-1 text-xs text-slate-500">
+                            {order.email && <a href={`mailto:${order.email}`} className="flex items-center gap-1 hover:text-teal-700"><Mail size={12} />{order.email}</a>}
+                            {order.phone && <a href={`tel:${order.phone}`} className="flex items-center gap-1 hover:text-teal-700"><Phone size={12} />{order.phone}</a>}
+                            {order.neededBy && <span className="flex items-center gap-1"><CalendarDays size={12} />Needed by {formatDay(order.neededBy)}</span>}
+                          </div>
+                          {order.notes && <p className="mt-2 rounded-lg bg-slate-50 p-2.5 text-xs leading-5 text-slate-600">{order.notes}</p>}
+                          <div className="mt-3 flex flex-wrap items-center justify-between gap-2 border-t border-slate-100 pt-3">
+                            <span className="text-[11px] text-slate-400">Updated {new Date(order.updatedAt).toLocaleString()}{order.updatedBy ? ` · ${order.updatedBy}` : ''}</span>
+                            <div className="flex items-center gap-1.5">
+                              {(order.status === 'new' || order.status === 'in_progress') && (
+                                <button type="button" className={secondaryButtonClass} onClick={() => void updateClientOrder(order, order.status === 'new' ? 'in_progress' : 'completed')} disabled={updatingOrderId === order.id}>
+                                  {updatingOrderId === order.id ? <Loader2 size={13} className="animate-spin" /> : order.status === 'new' ? <PlayCircle size={13} /> : <CheckCheck size={13} />}
+                                  {order.status === 'new' ? 'Start' : 'Complete'}
+                                </button>
+                              )}
+                              {(order.status === 'new' || order.status === 'in_progress') && (
+                                <button type="button" className="inline-flex items-center justify-center gap-1.5 rounded-lg border border-red-200 bg-white px-3 py-2 text-xs font-semibold text-red-700 shadow-sm transition hover:bg-red-50 disabled:cursor-not-allowed disabled:opacity-50" onClick={() => void updateClientOrder(order, 'cancelled')} disabled={updatingOrderId === order.id}><XCircle size={13} />Cancel</button>
+                              )}
+                              {order.status === 'cancelled' && (
+                                <button type="button" className={secondaryButtonClass} onClick={() => void updateClientOrder(order, 'new')} disabled={updatingOrderId === order.id}><RefreshCw size={13} />Reopen</button>
+                              )}
+                            </div>
                           </div>
                         </div>
-                        <div className="mt-2 flex flex-wrap gap-x-4 gap-y-1 text-xs text-slate-500">
-                          {order.email && <a href={`mailto:${order.email}`} className="flex items-center gap-1 hover:text-teal-700"><Mail size={12} />{order.email}</a>}
-                          {order.phone && <a href={`tel:${order.phone}`} className="flex items-center gap-1 hover:text-teal-700"><Phone size={12} />{order.phone}</a>}
-                          {order.neededBy && <span className="flex items-center gap-1"><CalendarDays size={12} />Needed by {formatDay(order.neededBy)}</span>}
-                        </div>
-                        {order.notes && <p className="mt-2 rounded-lg bg-slate-50 p-2.5 text-xs leading-5 text-slate-600">{order.notes}</p>}
-                        <div className="mt-3 flex flex-wrap items-center justify-between gap-2 border-t border-slate-100 pt-3">
-                          <span className="text-[11px] text-slate-400">Updated {new Date(order.updatedAt).toLocaleString()}{order.updatedBy ? ` · ${order.updatedBy}` : ''}</span>
-                          <div className="flex items-center gap-1.5">
-                            {(order.status === 'new' || order.status === 'in_progress') && (
-                              <button type="button" className={secondaryButtonClass} onClick={() => void updateClientOrder(order, order.status === 'new' ? 'in_progress' : 'completed')} disabled={updatingOrderId === order.id}>
-                                {updatingOrderId === order.id ? <Loader2 size={13} className="animate-spin" /> : order.status === 'new' ? <PlayCircle size={13} /> : <CheckCheck size={13} />}
-                                {order.status === 'new' ? 'Start' : 'Complete'}
-                              </button>
-                            )}
-                            {(order.status === 'new' || order.status === 'in_progress') && (
-                              <button type="button" className="inline-flex items-center justify-center gap-1.5 rounded-lg border border-red-200 bg-white px-3 py-2 text-xs font-semibold text-red-700 shadow-sm transition hover:bg-red-50 disabled:cursor-not-allowed disabled:opacity-50" onClick={() => void updateClientOrder(order, 'cancelled')} disabled={updatingOrderId === order.id}><XCircle size={13} />Cancel</button>
-                            )}
-                            {order.status === 'cancelled' && (
-                              <button type="button" className={secondaryButtonClass} onClick={() => void updateClientOrder(order, 'new')} disabled={updatingOrderId === order.id}><RefreshCw size={13} />Reopen</button>
-                            )}
-                          </div>
-                        </div>
+                        )}
                       </article>
-                    ))}
+                      );
+                    })}
                     {!visibleOrders.length && <p className="rounded-xl border border-dashed border-slate-200 p-6 text-center text-sm text-slate-500">{clientOrders.length ? 'No orders match this status filter.' : 'No client orders yet. Share the client intake form above to receive the first one.'}</p>}
                   </div>
               </section>
@@ -2062,23 +2117,41 @@ export function PlatformDashboard() {
 
               <div className="grid gap-4 xl:grid-cols-[minmax(0,1.15fr)_minmax(0,0.85fr)]">
                 <section className="rounded-2xl border border-slate-200/80 bg-white p-4 shadow-sm sm:p-5">
-                  <div className="mb-3 flex items-start justify-between gap-3">
+                  <div className="mb-3 flex flex-wrap items-start justify-between gap-3">
                     <div>
                       <h2 className="flex items-center gap-2 text-base font-bold tracking-tight text-slate-950"><Activity size={17} className="text-teal-700" />Recent control activity</h2>
                       <p className="mt-0.5 text-xs text-slate-500">Changes made by platform administrators.</p>
                     </div>
-                    <span className="rounded-full bg-slate-100 px-2.5 py-1 text-[11px] font-semibold text-slate-600">{recentActivity.length} event{recentActivity.length === 1 ? '' : 's'}</span>
+                    <span className="rounded-full bg-slate-100 px-2.5 py-1 text-[11px] font-semibold text-slate-600">{visibleActivity.length} of {activityRecords.length} event{activityRecords.length === 1 ? '' : 's'}</span>
                   </div>
-                  {recentActivity.length ? (
+                  <div className="mb-3 flex flex-wrap items-center gap-2">
+                    <SearchInput value={activityQuery} onChange={setActivityQuery} placeholder="Filter activity" className="min-w-[180px] flex-1" />
+                    <select aria-label="Filter activity by type" value={activityCategory} onChange={(event) => setActivityCategory(event.currentTarget.value as ActivityCategory)} className={`${fieldClass} w-auto min-w-[140px]`}>
+                      <option value="all">All types</option>
+                      <option value="tenant">Tenants</option>
+                      <option value="owner">Owners</option>
+                      <option value="subscription">Subscriptions</option>
+                      <option value="release">Releases</option>
+                      <option value="settings">Settings</option>
+                      <option value="other">Other</option>
+                    </select>
+                    {(activityQuery || activityCategory !== 'all') && (
+                      <button type="button" className={secondaryButtonClass} onClick={clearActivityFilters}><XCircle size={13} />Clear filter</button>
+                    )}
+                    <button type="button" className={`${secondaryButtonClass} border-red-200 text-red-700 hover:border-red-300 hover:bg-red-50`} onClick={() => void deleteActivity('shown')} disabled={!visibleActivity.length || deletingActivity}><Trash2 size={13} />Delete shown</button>
+                    <button type="button" className={`${secondaryButtonClass} border-red-200 text-red-700 hover:border-red-300 hover:bg-red-50`} onClick={() => void deleteActivity('all')} disabled={deletingActivity || !activityRecords.length}><Trash2 size={13} />Delete all</button>
+                  </div>
+                  {visibleActivity.length ? (
                     <ul className="divide-y divide-slate-100">
-                      {recentActivity.map((item) => (
+                      {visibleActivity.map((item) => (
                         <li key={item.id} className="flex flex-wrap items-center justify-between gap-x-4 gap-y-1 py-3 text-sm">
                           <span className="font-medium text-slate-700">{label(item.action)}</span>
                           <time className="shrink-0 text-xs text-slate-500">{new Date(item.created_at).toLocaleString()}</time>
                         </li>
                       ))}
                     </ul>
-                  ) : <p className="rounded-xl border border-dashed border-slate-200 p-6 text-center text-sm text-slate-500">No platform activity recorded yet.</p>}
+                  ) : <p className="rounded-xl border border-dashed border-slate-200 p-6 text-center text-sm text-slate-500">{activityRecords.length ? 'No activity records match this filter.' : 'No platform activity recorded yet.'}</p>}
+                  <p className="mt-3 text-[11px] leading-5 text-slate-500">Service health is live status, not a stored record. Deleting activity never removes platform settings, client orders or subscription reminders that the system still needs.</p>
                 </section>
 
                 <section className="rounded-2xl border border-slate-200/80 bg-white p-4 shadow-sm sm:p-5">

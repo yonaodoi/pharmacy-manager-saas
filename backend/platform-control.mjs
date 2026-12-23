@@ -8,6 +8,9 @@ import { readTenantAdminSettings, updateTenantAdminSettings, updateTenantProfile
 
 const SESSION_TTL_MS = 12 * 60 * 60 * 1000;
 const PASSWORD_RESET_TTL_MS = 30 * 60 * 1000;
+const HIDDEN_ACTIVITY_ACTIONS = ['platform_setting_saved', 'platform_setting_removed', 'client_order_recorded', 'client_order_updated'];
+// Records that back live settings, orders or reminder de-duplication cannot be deleted from the activity view.
+const PROTECTED_ACTIVITY_ACTIONS = [...HIDDEN_ACTIVITY_ACTIONS, 'subscription_reminder_sent', 'subscription_expiry_notified'];
 const hashToken = (token) => crypto.createHash('sha256').update(String(token)).digest('hex');
 const safeEqual = (left, right) => {
   const a = Buffer.from(String(left || ''));
@@ -667,6 +670,34 @@ export function createPlatformControl({ pool, bootstrapSecret, ownerInviteMailer
           return inserted.rows[0];
         });
         return { status: 201, body: { admin: created } };
+      }
+
+      if (route === '/api/platform/activity' && method === 'GET') {
+        const records = await pool.query(
+          `SELECT id, action, tenant_id, created_at
+           FROM platform_activity
+           WHERE action <> ALL($1::text[])
+           ORDER BY created_at DESC, id DESC
+           LIMIT 200`,
+          [HIDDEN_ACTIVITY_ACTIONS],
+        );
+        return { status: 200, body: { activity: records.rows } };
+      }
+
+      if (route === '/api/platform/activity' && method === 'DELETE') {
+        const ids = Array.isArray(body.ids)
+          ? body.ids.map((id) => Number(id)).filter((id) => Number.isSafeInteger(id) && id > 0).slice(0, 500)
+          : [];
+        const all = body.all === true;
+        if (!ids.length && !all) return apiError(400, 'Choose the activity records to delete.');
+        const deleted = await pool.query(
+          `DELETE FROM platform_activity
+           WHERE ($1::bigint[] = '{}'::bigint[] OR id = ANY($1::bigint[]))
+             AND action <> ALL($2::text[])
+           RETURNING id`,
+          [ids, PROTECTED_ACTIVITY_ACTIONS],
+        );
+        return { status: 200, body: { deleted: deleted.rowCount, kept: ids.length ? Math.max(0, ids.length - deleted.rowCount) : 0 } };
       }
 
       if (route === '/api/platform/overview' && method === 'GET') {
