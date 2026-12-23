@@ -33,6 +33,7 @@ import { ensurePlatformAdminPasswordResetSchema } from './platform-admin-passwor
 import { ensurePlatformSubscriptionSchema } from './platform-subscription-migration.mjs';
 import { ensureTenantOwnerPasswordResetSchema } from './tenant-owner-password-reset-migration.mjs';
 import { ensurePharmacyIdSchema } from './pharmacy-id-migration.mjs';
+import { ensureSubscriptionPlanSchema } from './subscription-plan-migration.mjs';
 import { createOwnerInviteMailer } from './owner-invitation-email.mjs';
 import { createReleasePublisher, deployedVersion } from './release-publisher.mjs';
 import { createTenantAuth } from './tenant-auth.mjs';
@@ -141,6 +142,17 @@ if (platformPool) {
   } catch (error) {
     console.error(
       'Short pharmacy ID migration failed; existing tenant IDs were not updated:',
+      error.code || error.message,
+    );
+  }
+  try {
+    const migrated = await ensureSubscriptionPlanSchema(platformPool);
+    console.info(migrated
+      ? 'Consolidated legacy tenant packages into the Complete package.'
+      : 'Tenant packages already use Trial and Complete.');
+  } catch (error) {
+    console.error(
+      'Subscription plan migration failed; legacy package labels may remain until it is applied:',
       error.code || error.message,
     );
   }

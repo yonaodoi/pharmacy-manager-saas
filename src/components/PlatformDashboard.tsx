@@ -99,77 +99,41 @@ type ClientOrder = {
   updatedBy?: string | null;
 };
 
-const PLAN_OPTIONS: PlanOption[] = [
-  {
-    value: 'trial',
-    label: 'Trial',
-    tagline: 'Evaluate the core pharmacy workflow.',
-    accent: 'border-t-slate-400',
-    badge: 'bg-slate-100 text-slate-700',
-    covers: [
-      'Point of Sale & receipts',
-      'Products, batches & expiry alerts',
-      'Customers & credit sales',
-      'Daily sales & stock dashboard',
-    ],
-  },
-  {
-    value: 'basic',
-    label: 'Basic',
-    tagline: 'Daily sales and stock control for one pharmacy.',
-    accent: 'border-t-sky-500',
-    badge: 'bg-sky-50 text-sky-700',
-    covers: [
-      'Everything in Trial',
-      'Purchases, suppliers & receiving',
-      'Stocktake & stock adjustments',
-      'Expenses tracking',
-      'Core sales, stock & expiry reports',
-    ],
-  },
-  {
-    value: 'standard',
-    label: 'Standard',
-    tagline: 'Complete day-to-day pharmacy operations.',
-    accent: 'border-t-teal-500',
-    badge: 'bg-teal-50 text-teal-700',
-    covers: [
-      'Everything in Basic',
-      'Full reports library & exports',
-      'Retail & Wholesale modes',
-      'Staff accounts & permissions',
-      'Audit trail & archived records',
-    ],
-  },
-  {
-    value: 'premium',
-    label: 'Premium',
-    tagline: 'Full operational and financial control.',
-    accent: 'border-t-indigo-500',
-    badge: 'bg-indigo-50 text-indigo-700',
-    covers: [
-      'Everything in Standard',
-      'Accounting & bookkeeping',
-      'Profit & loss, balance sheet & cash flow',
-      'Net profit & reconciliation reports',
-      'Priority support',
-    ],
-  },
-  {
-    value: 'enterprise',
-    label: 'Enterprise',
-    tagline: 'Tailored rollout for larger pharmacy groups.',
-    accent: 'border-t-amber-500',
-    badge: 'bg-amber-50 text-amber-800',
-    covers: [
-      'Everything in Premium',
-      'Multi-pharmacy or group rollout',
-      'Dedicated onboarding & training',
-      'Data migration assistance',
-      'Integrations (Glovo, EFRIS) & custom setup',
-    ],
-  },
-];
+const TRIAL_PLAN: PlanOption = {
+  value: 'trial',
+  label: 'Trial',
+  tagline: 'Try the core pharmacy workflow before choosing Complete.',
+  accent: 'border-t-slate-400',
+  badge: 'bg-slate-100 text-slate-700',
+  covers: [
+    'Point of Sale & receipts',
+    'Products, batches & expiry alerts',
+    'Customers & credit sales',
+    'Daily sales & stock dashboard',
+  ],
+};
+const COMPLETE_PLAN: PlanOption = {
+  value: 'complete',
+  label: 'Complete',
+  tagline: 'Every Pharmacy Manager feature included — one package with no limits.',
+  accent: 'border-t-teal-500',
+  badge: 'bg-teal-50 text-teal-700',
+  covers: [
+    'Everything in Trial',
+    'Purchases, suppliers & receiving',
+    'Stocktake & stock adjustments',
+    'Expenses & bookkeeping',
+    'Accounting, P&L, balance sheet & cash flow',
+    'Net profit & reconciliation reports',
+    'Full reports library & exports',
+    'Retail & wholesale modes',
+    'Staff accounts, permissions & audit trail',
+    'Multi-pharmacy or group rollout',
+    'Onboarding, training & data migration',
+    'Integrations (Glovo, EFRIS) & custom setup',
+  ],
+};
+const PLAN_OPTIONS: PlanOption[] = [TRIAL_PLAN, COMPLETE_PLAN];
 
 const SUBSCRIPTION_STATUS_OPTIONS = ['trial', 'active', 'past_due', 'expired', 'cancelled'];
 
@@ -192,8 +156,7 @@ const request = async <T,>(route: string, token: string, body?: unknown, method?
   return result as T;
 };
 const label = (value: string) => value.replace(/_/g, ' ').replace(/\b\w/g, (letter: string) => letter.toUpperCase());
-const planFor = (value: string): PlanOption => PLAN_OPTIONS.find((plan) => plan.value === value)
-  || { value, label: label(value), tagline: 'Custom package coverage.', accent: 'border-t-slate-400', badge: 'bg-slate-100 text-slate-700', covers: ['Custom coverage — confirm details with the platform administrator.'] };
+const planFor = (value: string): PlanOption => (String(value || '').trim().toLowerCase() === 'trial' ? TRIAL_PLAN : COMPLETE_PLAN);
 const tenantSlugFromName = (name: string) => name
   .normalize('NFKD')
   .replace(/[\u0300-\u036f]/g, '')
@@ -323,8 +286,7 @@ const PlanSettingsForm = ({ tenant, saving, onSubmit }: {
     <form onSubmit={(event) => void onSubmit(event, tenant)} className="border-t border-slate-100 p-4">
       <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-[minmax(0,0.95fr)_minmax(0,1fr)_minmax(0,1.25fr)_minmax(0,1.05fr)_auto] lg:items-end">
         <label className="block min-w-0 text-xs font-medium text-slate-600">Package
-          <select aria-label={`${tenant.name} plan`} name="plan" defaultValue={tenant.plan_code} className={`${fieldClass} mt-1`}>
-            {!PLAN_OPTIONS.some((option) => option.value === tenant.plan_code) && <option value={tenant.plan_code}>{label(tenant.plan_code)}</option>}
+          <select aria-label={`${tenant.name} plan`} name="plan" defaultValue={planFor(tenant.plan_code).value} className={`${fieldClass} mt-1`}>
             {PLAN_OPTIONS.map((option) => <option key={option.value} value={option.value}>{option.label}</option>)}
           </select>
         </label>
@@ -948,7 +910,8 @@ export function PlatformDashboard() {
   const platformDashboardUrl = new URL('/platform', window.location.origin).toString();
   const ownerActivationUrl = new URL('/tenant', window.location.origin).toString();
   const planCounts = tenants.reduce<Record<string, number>>((counts, tenant) => {
-    counts[tenant.plan_code] = (counts[tenant.plan_code] || 0) + 1;
+    const planCode = planFor(tenant.plan_code).value;
+    counts[planCode] = (counts[planCode] || 0) + 1;
     return counts;
   }, {});
   const openOrders = clientOrders.filter((order) => order.status === 'new' || order.status === 'in_progress').length;
@@ -964,10 +927,7 @@ export function PlatformDashboard() {
     { title: 'Suspended tenants', value: overview?.tenants.suspended ?? '—', hint: 'Access paused by an admin', Icon: CircleAlert, tone: 'bg-red-50 text-red-700', onClick: () => { setPharmacyFilter('suspended'); navigate('pharmacies'); } },
     { title: 'Owner accounts', value: `${overview?.owners.active ?? 0} active · ${overview?.owners.invited ?? 0} invited`, hint: 'Owner sign-in readiness', Icon: Users, tone: 'bg-sky-50 text-sky-700', onClick: () => { setPharmacyFilter('all'); navigate('pharmacies'); } },
   ];
-  const planMix = [
-    ...PLAN_OPTIONS.map((plan) => ({ ...plan, count: planCounts[plan.value] || 0 })),
-    ...Object.keys(planCounts).filter((code) => !PLAN_OPTIONS.some((plan) => plan.value === code)).map((code) => ({ ...planFor(code), count: planCounts[code] })),
-  ];
+  const planMix = PLAN_OPTIONS.map((plan) => ({ ...plan, count: planCounts[plan.value] || 0 }));
   const pharmacyStatusOptions: Array<{ id: PharmacyFilter; label: string; count: number }> = [
     { id: 'all', label: 'All', count: tenants.length },
     { id: 'active', label: 'Active', count: tenants.filter((tenant) => tenant.status === 'active').length },
@@ -978,7 +938,7 @@ export function PlatformDashboard() {
   const visibleTenants = tenants.filter((tenant) => {
     if (pharmacyFilter !== 'all' && tenant.status !== pharmacyFilter) return false;
     if (!pharmacySearch) return true;
-    return [tenant.name, tenant.pharmacy_id, tenant.slug, tenant.plan_code, tenant.owner_email, tenant.owner_display_name, tenant.owner_username]
+    return [tenant.name, tenant.pharmacy_id, tenant.slug, planFor(tenant.plan_code).value, planFor(tenant.plan_code).label, tenant.owner_email, tenant.owner_display_name, tenant.owner_username]
       .some((value) => String(value || '').toLowerCase().includes(pharmacySearch));
   });
   const orderCounts: Record<OrderFilter, number> = {
@@ -1266,7 +1226,7 @@ export function PlatformDashboard() {
                     <span className="flex h-9 w-9 shrink-0 items-center justify-center rounded-lg bg-teal-50 text-teal-700"><Layers size={17} /></span>
                     <div>
                       <h2 className="text-sm font-bold text-slate-950">What each package covers</h2>
-                      <p className="mt-0.5 text-xs text-slate-500">Package coverage guide — compare the features included at each level.</p>
+                      <p className="mt-0.5 text-xs text-slate-500">Start with Trial, then unlock every feature with Complete.</p>
                     </div>
                   </div>
                   <div className="flex items-center gap-2">
@@ -1276,7 +1236,7 @@ export function PlatformDashboard() {
                 </summary>
                 <div className="border-t border-slate-100 p-4 sm:p-5">
                   <p className="mb-4 text-xs text-slate-500 md:hidden">Coverage guide only — billing and limits are not enforced yet</p>
-                  <div className="grid gap-3 md:grid-cols-2 xl:grid-cols-5">
+                  <div className="grid gap-3 md:grid-cols-2">
                     {PLAN_OPTIONS.map((plan) => {
                       const inUse = planCounts[plan.value] || 0;
                       return (

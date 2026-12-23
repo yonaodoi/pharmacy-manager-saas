@@ -2,6 +2,7 @@ import crypto from 'node:crypto';
 import { parseDeployHook } from './release-publisher.mjs';
 import { createUrsAssistant } from './urs-assistant.mjs';
 import { formatPharmacyId, normalizePharmacyPrefix, pharmacyPrefixFromName, PHARMACY_ID_NUMBER_LOCK } from './pharmacy-ids.mjs';
+import { normalizeSubscriptionPlan } from './subscription-plans.mjs';
 
 const SESSION_TTL_MS = 12 * 60 * 60 * 1000;
 const PASSWORD_RESET_TTL_MS = 30 * 60 * 1000;
@@ -712,7 +713,7 @@ export function createPlatformControl({ pool, bootstrapSecret, ownerInviteMailer
         const prefix = suppliedPrefix ? normalizePharmacyPrefix(suppliedPrefix) : pharmacyPrefixFromName(name);
         if (name.length < 2 || !validSlug(slug)) return apiError(400, 'Enter a tenant name and a valid URL-safe slug.');
         if (!prefix) return apiError(400, 'Enter a 3-letter pharmacy ID prefix.');
-        const planCode = String(body.planCode || 'trial').trim().slice(0, 40);
+        const planCode = normalizeSubscriptionPlan(body.planCode || 'trial');
         const subscriptionStatus = String(body.subscriptionStatus || 'trial').trim().slice(0, 40);
         const created = await transaction(async (client) => {
           // Serialize number assignment across concurrent registrations.
@@ -762,9 +763,10 @@ export function createPlatformControl({ pool, bootstrapSecret, ownerInviteMailer
           return { status: 200, body: { tenant: updated } };
         }
         if (method === 'PATCH' && !action) {
-          const planCode = String(body.planCode || '').trim().slice(0, 40);
+          const requestedPlanCode = String(body.planCode || '').trim().slice(0, 40);
           const subscriptionStatus = String(body.subscriptionStatus || '').trim().slice(0, 40);
-          if (!planCode || !subscriptionStatus) return apiError(400, 'Plan and subscription status are required.');
+          if (!requestedPlanCode || !subscriptionStatus) return apiError(400, 'Plan and subscription status are required.');
+          const planCode = normalizeSubscriptionPlan(requestedPlanCode);
           const hasPeriodField = Object.prototype.hasOwnProperty.call(body, 'subscriptionPeriod');
           const requestedPeriod = hasPeriodField ? String(body.subscriptionPeriod || '').trim().toLowerCase() : '';
           if (requestedPeriod && !SUBSCRIPTION_PERIODS.includes(requestedPeriod)) {

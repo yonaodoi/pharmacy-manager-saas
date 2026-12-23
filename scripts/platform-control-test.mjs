@@ -4,6 +4,7 @@ import { readFile } from 'node:fs/promises';
 import { createPlatformControl, createTenantScope, withTenantTransaction } from '../backend/platform-control.mjs';
 import { ensurePlatformAdminPasswordResetSchema } from '../backend/platform-admin-password-reset-migration.mjs';
 import { ensurePharmacyIdSchema } from '../backend/pharmacy-id-migration.mjs';
+import { ensureSubscriptionPlanSchema } from '../backend/subscription-plan-migration.mjs';
 import { formatPharmacyId, isValidPharmacyId, normalizePharmacyPrefix, pharmacyNumberFromId, pharmacyPrefixFromName, PHARMACY_ID_NUMBER_LOCK } from '../backend/pharmacy-ids.mjs';
 import { createOwnerInviteMailer } from '../backend/owner-invitation-email.mjs';
 import { createReleasePublisher, deployedVersion } from '../backend/release-publisher.mjs';
@@ -514,6 +515,8 @@ const createdTenant = await platformWithTenants.handle({
 });
 assert.equal(createdTenant.status, 201);
 assert.equal(createdTenant.body.tenant.pharmacy_id, 'EPL-0006', 'registration uses the admin-edited prefix and the next number above the highest existing short ID');
+assert.equal(createdTenant.body.tenant.plan_code, 'trial', 'new pharmacies start on the Trial package');
+assert.equal(createdTenant.body.tenant.subscription_status, 'trial');
 const lockIndex = createdTenantQueries.findIndex(({ sql, params }) => sql.includes('pg_advisory_xact_lock') && params[0] === PHARMACY_ID_NUMBER_LOCK);
 const maxIndex = createdTenantQueries.findIndex(({ sql }) => sql.includes('AS max_number'));
 const insertIndex = createdTenantQueries.findIndex(({ sql }) => sql.startsWith('INSERT INTO pharmacy_tenants'));
@@ -593,16 +596,18 @@ const savedPlan = await platformWithPlans.handle({
   route: `/api/platform/tenants/${planTenantId}`,
   headers: tenantCreateHeaders,
   body: {
-    planCode: 'standard',
+    planCode: 'complete',
     subscriptionStatus: 'active',
     subscriptionPeriod: 'quarterly',
     subscriptionExpiresAt: '2027-04-01T20:59:59.000Z',
   },
 });
 assert.equal(savedPlan.status, 200);
+assert.equal(savedPlan.body.tenant.plan_code, 'complete', 'the Complete package is saved as the all-feature package');
 assert.equal(savedPlan.body.tenant.subscription_period, 'quarterly', 'a saved renewal period is returned with the tenant');
 const planAudit = planUpdateQueries.find(({ sql }) => sql.startsWith('INSERT INTO platform_activity'));
 assert.equal(planAudit.params[2], 'tenant_plan_updated');
+assert.equal(JSON.parse(planAudit.params[3]).planCode, 'complete');
 assert.equal(JSON.parse(planAudit.params[3]).subscriptionPeriod, 'quarterly');
 assert.equal(planUpdateQueries.some(({ sql }) => sql.startsWith("SELECT details->>'subscriptionPeriod'")), false,
   'an explicit renewal period does not need to read the previous one');
@@ -613,15 +618,17 @@ const preservedPlan = await platformWithPlans.handle({
   body: { planCode: 'standard', subscriptionStatus: 'active', subscriptionExpiresAt: '2027-05-01T20:59:59.000Z' },
 });
 assert.equal(preservedPlan.status, 200);
+assert.equal(preservedPlan.body.tenant.plan_code, 'complete', 'legacy package codes are normalized to Complete');
 assert.equal(preservedPlan.body.tenant.subscription_period, 'monthly', 'omitting the renewal period keeps the previous one');
 const preservedAudit = planUpdateQueries.filter(({ sql }) => sql.startsWith('INSERT INTO platform_activity')).at(-1);
+assert.equal(JSON.parse(preservedAudit.params[3]).planCode, 'complete');
 assert.equal(JSON.parse(preservedAudit.params[3]).subscriptionPeriod, 'monthly');
 const planQueriesBeforeInvalid = planUpdateQueries.length;
 const invalidPeriod = await platformWithPlans.handle({
   method: 'PATCH',
   route: `/api/platform/tenants/${planTenantId}`,
   headers: tenantCreateHeaders,
-  body: { planCode: 'standard', subscriptionStatus: 'active', subscriptionPeriod: 'every_decade' },
+  body: { planCode: 'complete', subscriptionStatus: 'active', subscriptionPeriod: 'every_decade' },
 });
 assert.equal(invalidPeriod.status, 400);
 assert.match(invalidPeriod.body.error, /valid renewal period/);
@@ -630,7 +637,7 @@ const clearedPlan = await platformWithPlans.handle({
   method: 'PATCH',
   route: `/api/platform/tenants/${planTenantId}`,
   headers: tenantCreateHeaders,
-  body: { planCode: 'standard', subscriptionStatus: 'active', subscriptionPeriod: null },
+  body: { planCode: 'complete', subscriptionStatus: 'active', subscriptionPeriod: null },
 });
 assert.equal(clearedPlan.status, 200);
 assert.equal(clearedPlan.body.tenant.subscription_period, null, 'clearing the renewal period stores no period');
@@ -1376,4 +1383,22 @@ const incompletePharmacyIdPool = createPharmacyIdMigrationPool([
 await assert.rejects(ensurePharmacyIdSchema(incompletePharmacyIdPool.pool), /still do not have a short pharmacy ID/,
   'a migration that leaves legacy IDs in place is reported as a failure');
 assert.equal(incompletePharmacyIdPool.releaseCalls, 1);
+
+const subscriptionPlanQueries = [];
+let subscriptionPlanRows = 2;
+const subscriptionPlanPool = {
+  query: async (sql, params = []) => {
+    subscriptionPlanQueries.push({ sql, params });
+    return { rows: [], rowCount: subscriptionPlanRows };
+  },
+};
+assert.equal(await ensureSubscriptionPlanSchema(subscriptionPlanPool), true,
+  'legacy package codes are consolidated into the Complete package at startup');
+assert.deepEqual(subscriptionPlanQueries[0].params, ['complete', 'trial']);
+assert.match(subscriptionPlanQueries[0].sql, /^UPDATE pharmacy_tenants/);
+assert.doesNotMatch(subscriptionPlanQueries[0].sql, /\b(ALTER|CREATE|DROP)\b/i,
+  'package consolidation needs only ordinary row updates');
+subscriptionPlanRows = 0;
+assert.equal(await ensureSubscriptionPlanSchema(subscriptionPlanPool), false,
+  'tenants already on Trial or Complete are not updated again');
 console.log('PASS platform control: tenant membership isolation, scoped tenant-record storage contracts, independent platform auth, short pharmacy IDs, and RLS migrations.');
