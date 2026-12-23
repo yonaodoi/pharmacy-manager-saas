@@ -217,7 +217,7 @@ if (!TENANT_SAAS_MODE) {
 const SHARED_TABLES = new Set(['profiles', 'local_users', 'products', 'batches', 'categories', 'suppliers', 'stock_ledger', 'stocktakes', 'stocktake_items', 'till_devices', 'glovo_orders']);
 const INVENTORY_TABLES = ['categories', 'suppliers', 'products', 'batches', 'stock_ledger', 'stocktakes', 'stocktake_items'];
 /* Settings that belong to the whole system, not to one mode (kept in the Retail settings). */
-const SYSTEM_SETTING_KEYS = ['preferred_lan_ip', 'update_url', 'wholesale_enabled', 'app_name', 'edition', 'backup_time', 'backup_folder', 'session_timeout_minutes', 'hide_owner_account', 'hide_glovo_sales_card', 'report_watermark', 'feedback_sounds', 'pharmacy_id'];
+const SYSTEM_SETTING_KEYS = ['preferred_lan_ip', 'update_url', 'wholesale_enabled', 'app_name', 'edition', 'backup_time', 'backup_folder', 'session_timeout_minutes', 'hide_owner_account', 'hide_glovo_sales_card', 'hide_efris', 'report_watermark', 'feedback_sounds', 'pharmacy_id'];
 function makeStore(name, dir) {
   return { name, dir, dbFile: path.join(dir, 'pharmacy-manager.json'), logFile: path.join(dir, 'pharmacy-manager.log'), backupDir: path.join(dir, 'backups'), tables: new Map(), revision: 0, logFd: null, logLines: 0, lastAutoBackup: null, ready: false };
 }
@@ -1144,6 +1144,7 @@ const OWNER_AREAS = { wholesale_page: 'Retail & Wholesale page', updates: 'Updat
 const hasOwnerArea = (auth) => isOwner(auth);
 function assertOwnerArea(auth, area) { if (!hasOwnerArea(auth)) fail(`Only the main administrator may use ${OWNER_AREAS[area] || 'Main Admin controls'}.`); }
 function assertEfrisVisible(auth) {
+  if (byId('settings', 1)?.hide_efris === true) fail('EFRIS is hidden for this pharmacy by the platform administrator.');
   const staffAllowed = !isAdmin(auth) && can(auth, 'can_submit_efris');
   if (!staffAllowed && (!isAdmin(auth) || (!isOwner(auth) && auth?.profile?.efris_visible !== true))) {
     fail('The main administrator has not granted you access to EFRIS.');

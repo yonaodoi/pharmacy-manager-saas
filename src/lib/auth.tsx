@@ -165,7 +165,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
   // Host-only areas (program updates, Retail & Wholesale administration, test data) are
   // managed by the platform in hosted mode, not by a tenant owner.
   const ownerArea = (area: OwnerArea) => isOwner && !(hosted && (area === 'updates' || area === 'wholesale_page' || area === 'test_data'));
-  const canViewEfris = !hosted && (isOwner || (profile?.role === 'admin' && profile.active !== false && profile.efris_visible === true)
+  const canViewEfris = settings?.hide_efris !== true && !hosted && (isOwner || (profile?.role === 'admin' && profile.active !== false && profile.efris_visible === true)
     || (profile?.role === 'dispenser' && profile.active !== false && !isBlocked(staffPermsFor(profile, 'can_submit_efris'), 'can_submit_efris')));
   const canViewGlovo = !hosted && (isOwner || (profile?.role === 'admin' && profile.active !== false && profile.glovo_visible === true)
     || (profile?.role === 'dispenser' && profile.active !== false && !isBlocked(staffPermsFor(profile, 'can_process_glovo_orders'), 'can_process_glovo_orders')));

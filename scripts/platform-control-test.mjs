@@ -1589,11 +1589,12 @@ assert.deepEqual(
     edition: 'both',
     wholesale_enabled: true,
     hide_owner_account: false,
+    hide_efris: true,
     session_timeout_minutes: 99999,
     efris_branch_id: '  BR-1  ',
     not_a_setting: 'ignored',
   }),
-  { edition: 'both', wholesale_enabled: true, hide_owner_account: false, session_timeout_minutes: 1440, efris_branch_id: 'BR-1' },
+  { edition: 'both', wholesale_enabled: true, hide_owner_account: false, hide_efris: true, session_timeout_minutes: 1440, efris_branch_id: 'BR-1' },
   'tenant settings accept only known keys and normalize values',
 );
 assert.deepEqual(cleanTenantSettingsPatch({ edition: 'invalid', session_timeout_minutes: 'abc' }), {},

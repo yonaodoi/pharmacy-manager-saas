@@ -419,7 +419,10 @@ const TenantAdminSettings = ({ tenant, token }: { tenant: Tenant; token: string 
   const saveEfris = (event: FormEvent<HTMLFormElement>) => {
     event.preventDefault();
     const form = new FormData(event.currentTarget);
-    const patch: Record<string, unknown> = { efris_invoice_kind: String(form.get('efris_invoice_kind') || '') };
+    const patch: Record<string, unknown> = {
+      efris_invoice_kind: String(form.get('efris_invoice_kind') || ''),
+      hide_efris: form.get('hide_efris') === 'on',
+    };
     for (const field of TENANT_EFRIS_FIELDS) patch[field.key] = String(form.get(field.key) || '');
     void savePatch('efris', patch, 'EFRIS settings saved.');
   };
@@ -500,6 +503,10 @@ const TenantAdminSettings = ({ tenant, token }: { tenant: Tenant; token: string 
           <h5 className="flex items-center gap-2 text-sm font-bold text-slate-900"><KeyRound size={15} className="text-teal-700" />EFRIS</h5>
           <p className="mt-0.5 text-xs leading-5 text-slate-500">URA invoice configuration for this pharmacy. The EFRIS certificate file stays in the protected store on the pharmacy host.</p>
           <form onSubmit={saveEfris} className="mt-3">
+            <label className="mb-3 flex items-center gap-2 rounded-lg border border-slate-200 bg-slate-50 px-3 py-2 text-sm text-slate-700">
+              <input name="hide_efris" type="checkbox" defaultChecked={settings.hide_efris === true} className="h-4 w-4 accent-teal-700" />
+              Hide EFRIS from this pharmacy (screens and submission actions)
+            </label>
             <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-3">
               <label className="block text-xs font-medium text-slate-600">EFRIS invoice kind
                 <select name="efris_invoice_kind" defaultValue={String(settings.efris_invoice_kind || '')} className={`${fieldClass} mt-1`}>

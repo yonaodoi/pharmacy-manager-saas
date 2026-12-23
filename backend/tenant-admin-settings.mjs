@@ -1,12 +1,12 @@
 const SETTING_KEYS = [
-  'edition', 'wholesale_enabled', 'hide_owner_account', 'hide_glovo_sales_card', 'session_timeout_minutes',
+  'edition', 'wholesale_enabled', 'hide_owner_account', 'hide_glovo_sales_card', 'hide_efris', 'session_timeout_minutes',
   'efris_mode', 'efris_branch_id', 'efris_branch_name', 'efris_device_no', 'efris_device_mac',
   'efris_taxpayer_id', 'efris_user_name', 'efris_legal_name', 'efris_business_name', 'efris_buyer_type',
   'efris_buyer_citizenship', 'efris_buyer_sector', 'efris_invoice_industry_code', 'efris_invoice_kind',
   'efris_walkin_buyer_name', 'efris_payment_cash_code', 'efris_payment_mobile_money_code',
   'efris_payment_bank_code', 'efris_payment_card_code', 'efris_payment_credit_code',
 ];
-const BOOLEAN_SETTING_KEYS = new Set(['wholesale_enabled', 'hide_owner_account', 'hide_glovo_sales_card']);
+const BOOLEAN_SETTING_KEYS = new Set(['wholesale_enabled', 'hide_owner_account', 'hide_glovo_sales_card', 'hide_efris']);
 const EDITIONS = ['retail', 'wholesale', 'both'];
 
 const pickSettings = (data = {}) => Object.fromEntries(SETTING_KEYS.map((key) => [key, data[key] ?? null]));

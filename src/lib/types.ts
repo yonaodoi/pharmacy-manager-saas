@@ -172,6 +172,8 @@ export interface Settings {
   hide_settings_from_dispenser?: boolean;
   /** Hides the Glovo sales dashboard card for every user when enabled by an administrator. */
   hide_glovo_sales_card?: boolean;
+  /** Hides EFRIS screens and actions for this pharmacy when enabled by the platform administrator. */
+  hide_efris?: boolean;
   /** Hides the main administrator from ordinary staff lists while keeping audit attribution. */
   hide_owner_account?: boolean;
   /** Sends detected tampering incidents to the configured security notification service (default on). */
