@@ -31,6 +31,7 @@ type Overview = {
   activity: Array<{ id: number; action: string; tenant_id: string | null; created_at: string }>;
   usage: { tracked: boolean };
   emailNotifications?: boolean;
+  subscriptionReminders?: { autoSuspend: boolean };
 };
 type PlatformToken = {
   id: string;
@@ -338,6 +339,8 @@ export function PlatformDashboard() {
   const [tokens, setTokens] = useState<PlatformToken[]>([]);
   const [admins, setAdmins] = useState<PlatformAdmin[]>([]);
   const [overview, setOverview] = useState<Overview | null>(null);
+  const [autoSuspend, setAutoSuspend] = useState(false);
+  const [savingAutoSuspend, setSavingAutoSuspend] = useState(false);
   const [adminOpen, setAdminOpen] = useState(false);
   const [inviteTenant, setInviteTenant] = useState<Tenant | null>(null);
   const [inviteEmail, setInviteEmail] = useState('');
@@ -393,6 +396,7 @@ export function PlatformDashboard() {
     setRelease(releaseResult.release);
     setClientOrders(orderResult.orders);
     setOverview(summary);
+    setAutoSuspend(Boolean(summary.subscriptionReminders?.autoSuspend));
   }, []);
 
   useEffect(() => {
@@ -450,6 +454,22 @@ export function PlatformDashboard() {
       setError(cause instanceof Error ? cause.message : String(cause));
     } finally {
       setLoading(false);
+    }
+  };
+
+  const updateAutoSuspend = async (next: boolean) => {
+    setSavingAutoSuspend(true);
+    setError('');
+    try {
+      const result = await request<{ subscriptionReminders: { autoSuspend: boolean } }>(
+        '/api/platform/subscription-settings', token, { autoSuspend: next }, 'PATCH',
+      );
+      setAutoSuspend(result.subscriptionReminders.autoSuspend);
+      setOverview((current) => current ? { ...current, subscriptionReminders: result.subscriptionReminders } : current);
+    } catch (cause) {
+      setError(cause instanceof Error ? cause.message : String(cause));
+    } finally {
+      setSavingAutoSuspend(false);
     }
   };
 
@@ -1166,6 +1186,34 @@ export function PlatformDashboard() {
                       <button type="button" onClick={() => navigate('releases')} className={secondaryButtonClass}><Rocket size={14} />Manage releases</button>
                       <button type="button" onClick={() => navigate('activity')} className={secondaryButtonClass}><Activity size={14} />Service health</button>
                     </div>
+                  </section>
+
+                  <section className="rounded-2xl border border-slate-200/80 bg-white p-4 shadow-sm sm:p-5">
+                    <div className="flex items-start justify-between gap-3">
+                      <div>
+                        <h2 className="flex items-center gap-2 text-base font-bold tracking-tight text-slate-950"><CalendarDays size={17} className="text-teal-700" />Subscription reminders</h2>
+                        <p className="mt-0.5 text-xs text-slate-500">Owners are emailed 7, 3 and 1 day before expiry. You are emailed on expiry day.</p>
+                      </div>
+                      <span className={`shrink-0 rounded-full px-2.5 py-1 text-[11px] font-semibold ring-1 ring-inset ${autoSuspend ? 'bg-teal-50 text-teal-700 ring-teal-200' : 'bg-slate-100 text-slate-600 ring-slate-200'}`}>{autoSuspend ? 'Auto-suspend on' : 'Manual review'}</span>
+                    </div>
+                    <div className="mt-4 flex items-center justify-between gap-3 rounded-xl border border-slate-200 bg-slate-50/60 p-3">
+                      <div className="min-w-0">
+                        <div className="text-sm font-semibold text-slate-900">Suspend pharmacies when their subscription expires</div>
+                        <p className="mt-0.5 text-xs leading-5 text-slate-500">Signs out the owner and blocks the workspace at expiry. Leave it off to review each expiry yourself.</p>
+                      </div>
+                      <button
+                        type="button"
+                        role="switch"
+                        aria-checked={autoSuspend}
+                        aria-label="Suspend pharmacies automatically when their subscription expires"
+                        disabled={savingAutoSuspend}
+                        onClick={() => void updateAutoSuspend(!autoSuspend)}
+                        className={`relative inline-flex h-6 w-11 shrink-0 items-center rounded-full transition focus:outline-none focus:ring-2 focus:ring-teal-300 focus:ring-offset-2 disabled:opacity-60 ${autoSuspend ? 'bg-teal-600' : 'bg-slate-300'}`}
+                      >
+                        <span className={`inline-block h-5 w-5 transform rounded-full bg-white shadow transition ${autoSuspend ? 'translate-x-5' : 'translate-x-0.5'}`} />
+                      </button>
+                    </div>
+                    <p className="mt-2 text-[11px] leading-5 text-slate-500">Reminders are checked while the hosted server is running. Each reminder and the expiry notice are sent once per expiry date; renewing the date starts a new set.</p>
                   </section>
 
                   <section className="rounded-2xl border border-slate-200/80 bg-white p-4 shadow-sm sm:p-5">

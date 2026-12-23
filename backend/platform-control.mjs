@@ -3,6 +3,7 @@ import { parseDeployHook } from './release-publisher.mjs';
 import { createUrsAssistant } from './urs-assistant.mjs';
 import { formatPharmacyId, normalizePharmacyPrefix, pharmacyPrefixFromName, PHARMACY_ID_NUMBER_LOCK } from './pharmacy-ids.mjs';
 import { normalizeSubscriptionPlan } from './subscription-plans.mjs';
+import { readAutoSuspendSetting, SUBSCRIPTION_AUTO_SUSPEND_SETTING_KEY } from './subscription-reminders.mjs';
 
 const SESSION_TTL_MS = 12 * 60 * 60 * 1000;
 const PASSWORD_RESET_TTL_MS = 30 * 60 * 1000;
@@ -668,7 +669,7 @@ export function createPlatformControl({ pool, bootstrapSecret, ownerInviteMailer
       }
 
       if (route === '/api/platform/overview' && method === 'GET') {
-        const [tenants, activity, owners] = await Promise.all([
+        const [tenants, activity, owners, autoSuspend] = await Promise.all([
           pool.query(`SELECT count(*)::int AS total,
                       count(*) FILTER (WHERE status = 'active')::int AS active,
                       count(*) FILTER (WHERE status = 'suspended')::int AS suspended
@@ -680,8 +681,22 @@ export function createPlatformControl({ pool, bootstrapSecret, ownerInviteMailer
           pool.query(`SELECT count(*) FILTER (WHERE status = 'invited')::int AS invited,
                       count(*) FILTER (WHERE status = 'active')::int AS active
                       FROM tenant_memberships WHERE role = 'owner'`),
+          readAutoSuspendSetting(pool),
         ]);
-        return { status: 200, body: { tenants: tenants.rows[0], owners: owners.rows[0], activity: activity.rows, usage: { tracked: false }, emailNotifications: Boolean(ownerInviteMailer?.sendOrderNotification) } };
+        return { status: 200, body: { tenants: tenants.rows[0], owners: owners.rows[0], activity: activity.rows, usage: { tracked: false }, emailNotifications: Boolean(ownerInviteMailer?.sendOrderNotification), subscriptionReminders: { autoSuspend } } };
+      }
+
+      if (route === '/api/platform/subscription-settings' && method === 'PATCH') {
+        const autoSuspend = body.autoSuspend === true;
+        await transaction(async (client) => {
+          await client.query(
+            `INSERT INTO platform_activity (admin_id, action, details)
+             VALUES ($1, 'platform_setting_saved', $2::jsonb)`,
+            [admin.id, JSON.stringify({ key: SUBSCRIPTION_AUTO_SUSPEND_SETTING_KEY, value: autoSuspend ? 'true' : 'false' })],
+          );
+          await audit(client, admin.id, 'subscription_reminders_updated', null, { autoSuspend });
+        });
+        return { status: 200, body: { subscriptionReminders: { autoSuspend } } };
       }
 
       if (route === '/api/platform/tenants' && method === 'GET') {

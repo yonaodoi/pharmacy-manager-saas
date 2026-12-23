@@ -5,6 +5,7 @@ import { createPlatformControl, createTenantScope, withTenantTransaction } from 
 import { ensurePlatformAdminPasswordResetSchema } from '../backend/platform-admin-password-reset-migration.mjs';
 import { ensurePharmacyIdSchema } from '../backend/pharmacy-id-migration.mjs';
 import { ensureSubscriptionPlanSchema } from '../backend/subscription-plan-migration.mjs';
+import { createSubscriptionReminderService, readAutoSuspendSetting, SUBSCRIPTION_AUTO_SUSPEND_SETTING_KEY } from '../backend/subscription-reminders.mjs';
 import { formatPharmacyId, isValidPharmacyId, normalizePharmacyPrefix, pharmacyNumberFromId, pharmacyPrefixFromName, PHARMACY_ID_NUMBER_LOCK } from '../backend/pharmacy-ids.mjs';
 import { createOwnerInviteMailer } from '../backend/owner-invitation-email.mjs';
 import { createReleasePublisher, deployedVersion } from '../backend/release-publisher.mjs';
@@ -232,6 +233,8 @@ const partialBrevoMailer = createOwnerInviteMailer({
 assert.equal(partialBrevoMailer.send, null, 'partial Brevo configuration fails closed');
 assert.equal(partialBrevoMailer.sendUrsLink, null, 'URS email delivery fails closed without full email settings');
 assert.equal(partialBrevoMailer.sendOrderNotification, null, 'order notifications fail closed without full email settings');
+assert.equal(partialBrevoMailer.sendSubscriptionReminder, null, 'subscription reminders fail closed without full email settings');
+assert.equal(partialBrevoMailer.sendSubscriptionExpiryNotice, null, 'expiry notices fail closed without full email settings');
 assert.equal(partialBrevoMailer.sendTenantPasswordReset, null, 'owner password reset emails fail closed without full email settings');
 assert.match(partialBrevoMailer.error, /BREVO_API_KEY/);
 
@@ -354,6 +357,34 @@ assert.equal(clientNoticeMail.body.to, 'admin@example.com');
 assert.match(clientNoticeMail.body.subject, /URS form link sent to grace@example\.com/);
 assert.match(clientNoticeMail.body.text, /Client email: grace@example\.com/);
 assert.match(clientNoticeMail.body.html, /Open the platform dashboard/);
+await configuredMailer.sendSubscriptionReminder({
+  email: 'owner@example.com',
+  ownerName: 'Nancy',
+  pharmacyName: 'North Pharmacy',
+  pharmacyId: 'NPO-0002',
+  expiresAt: '2027-01-15T23:59:59.000Z',
+  daysLeft: 7,
+});
+const reminderMail = resendRequests.at(-1);
+assert.equal(reminderMail.body.to, 'owner@example.com');
+assert.match(reminderMail.body.subject, /subscription expires in 7 days/i);
+assert.match(reminderMail.body.text, /North Pharmacy \(NPO-0002\) expires on 2027-01-15/);
+assert.match(reminderMail.body.text, /https:\/\/pharmacy-manager\.example\/tenant/);
+assert.match(reminderMail.body.html, /Sign in to Pharmacy Manager/);
+await configuredMailer.sendSubscriptionExpiryNotice({
+  email: 'admin@example.com',
+  pharmacyName: 'North Pharmacy',
+  pharmacyId: 'NPO-0002',
+  ownerEmail: 'owner@example.com',
+  expiresAt: '2027-01-15T23:59:59.000Z',
+  autoSuspend: true,
+});
+const expiryMail = resendRequests.at(-1);
+assert.equal(expiryMail.body.to, 'admin@example.com');
+assert.match(expiryMail.body.subject, /Subscription expires today: North Pharmacy/);
+assert.match(expiryMail.body.text, /Suspend the pharmacy automatically/);
+assert.match(expiryMail.body.text, /https:\/\/pharmacy-manager\.example\/platform#pharmacies/);
+assert.match(expiryMail.body.html, /Open the pharmacies dashboard/);
 
 const rejectedMailer = createOwnerInviteMailer({
   PUBLIC_APP_URL: 'https://pharmacy-manager.example',
@@ -641,6 +672,35 @@ const clearedPlan = await platformWithPlans.handle({
 });
 assert.equal(clearedPlan.status, 200);
 assert.equal(clearedPlan.body.tenant.subscription_period, null, 'clearing the renewal period stores no period');
+
+const settingQueries = [];
+const settingPool = {
+  query: async (sql) => {
+    if (sql.includes('FROM platform_admin_sessions')) return { rows: [{ id: 'admin-1', email: 'admin@example.com' }] };
+    throw new Error(`Unexpected subscription setting pool query: ${sql}`);
+  },
+  connect: async () => ({
+    query: async (sql, params = []) => {
+      settingQueries.push({ sql, params });
+      if (['BEGIN', 'COMMIT', 'ROLLBACK'].includes(sql)) return { rows: [], rowCount: 0 };
+      if (sql.startsWith('INSERT INTO platform_activity')) return { rows: [], rowCount: 1 };
+      throw new Error(`Unexpected subscription setting transaction query: ${sql}`);
+    },
+    release: () => undefined,
+  }),
+};
+const platformWithSettings = createPlatformControl({ pool: settingPool, bootstrapSecret: '', ownerInviteMailer: null });
+const savedSetting = await platformWithSettings.handle({
+  method: 'PATCH',
+  route: '/api/platform/subscription-settings',
+  headers: tenantCreateHeaders,
+  body: { autoSuspend: true },
+});
+assert.equal(savedSetting.status, 200);
+assert.equal(savedSetting.body.subscriptionReminders.autoSuspend, true);
+const settingInsert = settingQueries.find(({ sql }) => sql.startsWith('INSERT INTO platform_activity'));
+assert.equal(JSON.parse(settingInsert.params[1]).key, SUBSCRIPTION_AUTO_SUSPEND_SETTING_KEY);
+assert.equal(JSON.parse(settingInsert.params[1]).value, 'true', 'the auto-suspend choice is stored as a platform setting event');
 
 const resetAdminId = '22222222-2222-4222-8222-222222222222';
 const resetRows = new Map();
@@ -1401,4 +1461,125 @@ assert.doesNotMatch(subscriptionPlanQueries[0].sql, /\b(ALTER|CREATE|DROP)\b/i,
 subscriptionPlanRows = 0;
 assert.equal(await ensureSubscriptionPlanSchema(subscriptionPlanPool), false,
   'tenants already on Trial or Complete are not updated again');
+
+const DAY = 24 * 60 * 60 * 1000;
+const reminderNow = new Date('2026-12-23T09:00:00.000Z');
+const fromNow = (ms) => new Date(reminderNow.getTime() + ms).toISOString();
+const reminderTenants = [
+  { id: 'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa', name: 'Eclat Pharmacy Ltd', pharmacy_id: 'EPL-0001', status: 'active', plan_code: 'complete', subscription_status: 'active', subscription_expires_at: fromNow(6 * DAY), owner_email: 'owner@example.com', owner_display_name: 'Nancy Owner' },
+  { id: 'bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb', name: 'Expiry Pharmacy', pharmacy_id: 'EXP-0002', status: 'active', plan_code: 'complete', subscription_status: 'active', subscription_expires_at: fromNow(12 * 60 * 60 * 1000), owner_email: 'expiry@example.com', owner_display_name: 'Expiry Owner' },
+  { id: 'cccccccc-cccc-4ccc-8ccc-cccccccccccc', name: 'Expired Pharmacy', pharmacy_id: 'EXP-0003', status: 'active', plan_code: 'complete', subscription_status: 'active', subscription_expires_at: fromNow(-60 * 60 * 1000), owner_email: 'expired@example.com', owner_display_name: 'Expired Owner' },
+];
+const reminderEvents = [];
+const reminderMails = [];
+let autoSuspendSetting = null;
+const reminderQueries = [];
+const reminderPool = {
+  query: async (sql, params = []) => {
+    reminderQueries.push({ sql, params });
+    if (sql.startsWith('SELECT action, details')) {
+      return {
+        rows: autoSuspendSetting === null
+          ? []
+          : [{ action: 'platform_setting_saved', details: { key: params[0], value: autoSuspendSetting ? 'true' : 'false' } }],
+        rowCount: autoSuspendSetting === null ? 0 : 1,
+      };
+    }
+    if (sql.startsWith('SELECT t.id, t.pharmacy_id')) return { rows: reminderTenants, rowCount: reminderTenants.length };
+    if (sql.startsWith('SELECT tenant_id, action, details')) {
+      return {
+        rows: reminderEvents
+          .filter((event) => params[0].includes(event.tenant_id) && params[1].includes(event.action))
+          .map(({ tenant_id, action, details }) => ({ tenant_id, action, details })),
+        rowCount: reminderEvents.length,
+      };
+    }
+    if (sql.startsWith('SELECT email FROM platform_admins')) return { rows: [{ email: 'admin@example.com' }], rowCount: 1 };
+    if (sql.startsWith('INSERT INTO platform_activity')) {
+      reminderEvents.push({ tenant_id: params[0], action: params[1], details: JSON.parse(params[2]) });
+      return { rows: [], rowCount: 1 };
+    }
+    throw new Error(`Unexpected reminder pool query: ${sql}`);
+  },
+  connect: async () => ({
+    query: async (sql, params = []) => {
+      reminderQueries.push({ sql, params });
+      if (sql.includes('pg_try_advisory_lock')) return { rows: [{ locked: true }], rowCount: 1 };
+      if (sql.includes('pg_advisory_unlock')) return { rows: [{}], rowCount: 1 };
+      if (['BEGIN', 'COMMIT', 'ROLLBACK'].includes(sql)) return { rows: [], rowCount: 0 };
+      if (sql.startsWith('UPDATE pharmacy_tenants')) {
+        const tenant = reminderTenants.find((item) => item.id === params[0] && item.status === 'active');
+        if (!tenant) return { rows: [], rowCount: 0 };
+        tenant.status = 'suspended';
+        tenant.subscription_status = 'expired';
+        return { rows: [{ id: tenant.id }], rowCount: 1 };
+      }
+      if (sql.startsWith('DELETE FROM tenant_owner_sessions')) return { rows: [], rowCount: 1 };
+      if (sql.startsWith('INSERT INTO platform_activity')) {
+        reminderEvents.push({ tenant_id: params[0], action: params[1], details: JSON.parse(params[2]) });
+        return { rows: [], rowCount: 1 };
+      }
+      throw new Error(`Unexpected reminder transaction query: ${sql}`);
+    },
+    release: () => undefined,
+  }),
+};
+const reminderMailer = {
+  sendSubscriptionReminder: async (message) => { reminderMails.push({ kind: 'owner', ...message }); },
+  sendSubscriptionExpiryNotice: async (message) => { reminderMails.push({ kind: 'admin', ...message }); },
+};
+const reminderLogger = { warn: () => undefined, error: () => undefined };
+const reminderService = createSubscriptionReminderService({
+  pool: reminderPool,
+  mailer: reminderMailer,
+  logger: reminderLogger,
+  now: () => reminderNow,
+});
+const firstReminderRun = await reminderService.run();
+assert.equal(firstReminderRun.remindersSent, 2, 'owners are reminded inside the 7-day and 1-day windows');
+assert.equal(firstReminderRun.expiryNoticesSent, 2, 'admins are notified for tenants on expiry day and already expired');
+assert.equal(firstReminderRun.autoSuspended, 0, 'nothing is suspended while the automatic setting is off');
+const ownerReminder = reminderMails.find((mail) => mail.kind === 'owner' && mail.email === 'owner@example.com');
+assert.ok(ownerReminder, 'the owner reminder goes to the tenant owner');
+assert.equal(ownerReminder.pharmacyId, 'EPL-0001');
+assert.equal(ownerReminder.daysLeft, 6);
+const expiryNotice = reminderMails.find((mail) => mail.kind === 'admin' && mail.pharmacyName === 'Expiry Pharmacy');
+assert.equal(expiryNotice.email, 'admin@example.com', 'the expiry notice goes to active platform admins');
+assert.equal(expiryNotice.autoSuspend, false);
+assert.equal(reminderTenants[2].status, 'active', 'an expired tenant is kept active for manual review by default');
+
+const mailCountAfterFirstRun = reminderMails.length;
+const secondReminderRun = await reminderService.run();
+assert.deepEqual(
+  { remindersSent: secondReminderRun.remindersSent, expiryNoticesSent: secondReminderRun.expiryNoticesSent, autoSuspended: secondReminderRun.autoSuspended },
+  { remindersSent: 0, expiryNoticesSent: 0, autoSuspended: 0 },
+  'a second run does not repeat reminders or expiry notices for the same expiry date',
+);
+assert.equal(reminderMails.length, mailCountAfterFirstRun);
+
+autoSuspendSetting = true;
+assert.equal(await readAutoSuspendSetting(reminderPool), true, 'the automatic suspension setting is read from the latest platform setting event');
+const autoSuspendRun = await reminderService.run();
+assert.equal(autoSuspendRun.autoSuspended, 1, 'an expired tenant is suspended when automatic suspension is enabled');
+assert.equal(reminderTenants[2].status, 'suspended');
+assert.equal(reminderTenants[2].subscription_status, 'expired');
+assert.ok(reminderEvents.some((event) => event.tenant_id === reminderTenants[2].id && event.action === 'tenant_auto_suspended'),
+  'automatic suspension is recorded in platform activity');
+assert.ok(reminderQueries.some(({ sql }) => sql.startsWith('DELETE FROM tenant_owner_sessions')),
+  'automatic suspension signs out owner sessions');
+const afterAutoSuspend = await reminderService.run();
+assert.equal(afterAutoSuspend.autoSuspended, 0, 'an already suspended tenant is not suspended again');
+
+reminderTenants[0].subscription_expires_at = fromNow(30 * DAY);
+const renewedRun = await reminderService.run();
+assert.equal(renewedRun.remindersSent, 0, 'a renewed subscription far from expiry gets no reminder');
+reminderTenants[0].subscription_expires_at = fromNow(2 * DAY);
+const renewedSoonRun = await reminderService.run();
+assert.equal(renewedSoonRun.remindersSent, 1, 'a new expiry date starts a new reminder sequence');
+assert.equal(reminderMails.filter((mail) => mail.kind === 'owner' && mail.email === 'owner@example.com').length, 2);
+
+autoSuspendSetting = false;
+assert.equal(await readAutoSuspendSetting(reminderPool), false);
+autoSuspendSetting = null;
+assert.equal(await readAutoSuspendSetting(reminderPool, true), true, 'the fallback applies when no setting has been saved');
 console.log('PASS platform control: tenant membership isolation, scoped tenant-record storage contracts, independent platform auth, short pharmacy IDs, and RLS migrations.');

@@ -34,6 +34,7 @@ import { ensurePlatformSubscriptionSchema } from './platform-subscription-migrat
 import { ensureTenantOwnerPasswordResetSchema } from './tenant-owner-password-reset-migration.mjs';
 import { ensurePharmacyIdSchema } from './pharmacy-id-migration.mjs';
 import { ensureSubscriptionPlanSchema } from './subscription-plan-migration.mjs';
+import { createSubscriptionReminderService } from './subscription-reminders.mjs';
 import { createOwnerInviteMailer } from './owner-invitation-email.mjs';
 import { createReleasePublisher, deployedVersion } from './release-publisher.mjs';
 import { createTenantAuth } from './tenant-auth.mjs';
@@ -169,6 +170,10 @@ const platformControl = createPlatformControl({
   releasePublisher,
 });
 const tenantAuth = createTenantAuth({ pool: platformPool, ownerInviteMailer });
+// Hosted subscription reminders run on the control-plane database: owners are
+// emailed before expiry, admins on expiry day, and expired pharmacies can be
+// suspended automatically when that setting is enabled.
+if (platformPool) createSubscriptionReminderService({ pool: platformPool, mailer: ownerInviteMailer }).start();
 const tenantBusinessStore = platformPool ? createTenantBusinessStore(platformPool) : null;
 const tenantBusinessApi = tenantBusinessStore ? createTenantBusinessApi(tenantBusinessStore) : null;
 const tenantRecordStore = platformPool && TENANT_SAAS_MODE ? createTenantRecordStore(platformPool) : null;

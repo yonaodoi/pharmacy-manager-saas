@@ -39,7 +39,7 @@ const escapeHtml = (value) => String(value).replace(/[&<>"']/g, (character) => (
 })[character]);
 
 function unconfigured(error) {
-  return { error, send: null, sendPasswordReset: null, sendTenantPasswordReset: null, sendUrsLink: null, sendOrderNotification: null, sendClientEmailNotice: null };
+  return { error, send: null, sendPasswordReset: null, sendTenantPasswordReset: null, sendUrsLink: null, sendOrderNotification: null, sendClientEmailNotice: null, sendSubscriptionReminder: null, sendSubscriptionExpiryNotice: null };
 }
 
 function parseSender(value) {
@@ -332,6 +332,62 @@ export function createOwnerInviteMailer(env = process.env, fetchImpl = globalThi
           `<table cellpadding="6" style="border-collapse:collapse">${rows.map(([label, value]) => `<tr><td style="vertical-align:top;color:#64748b"><strong>${escapeHtml(label)}</strong></td><td>${escapeHtml(value)}</td></tr>`).join('')}</table>`,
           '<p>The client received a one-time link to fill in the Nayotec Solutions requirement form.</p>',
           `<p><a href="${escapeHtml(dashboardUrl)}">Open the platform dashboard</a></p>`,
+        ].join('\n'),
+      });
+    },
+    sendSubscriptionReminder: async ({ email, ownerName, pharmacyName, pharmacyId, expiresAt, daysLeft }) => {
+      const tenantUrl = new URL('/tenant', appUrl).toString();
+      const name = String(ownerName || '').trim().slice(0, 120);
+      const greeting = name ? `Hello ${name},` : 'Hello,';
+      const expiry = expiresAt ? new Date(expiresAt).toISOString().slice(0, 10) : '';
+      const days = Math.max(1, Number(daysLeft) || 1);
+      await send({
+        email,
+        subject: `Your Pharmacy Manager subscription expires in ${days} day${days === 1 ? '' : 's'}`,
+        text: [
+          greeting,
+          '',
+          `The subscription for ${pharmacyName} (${pharmacyId}) expires on ${expiry}.`,
+          'Renew before that date to keep access to your pharmacy workspace.',
+          '',
+          `Sign in: ${tenantUrl}`,
+          'If you have already renewed, you can ignore this reminder.',
+        ].join('\n'),
+        html: [
+          `<p>${escapeHtml(greeting)}</p>`,
+          `<p>The subscription for <strong>${escapeHtml(pharmacyName)}</strong> (${escapeHtml(pharmacyId)}) expires on <strong>${escapeHtml(expiry)}</strong>.</p>`,
+          '<p>Renew before that date to keep access to your pharmacy workspace.</p>',
+          `<p><a href="${escapeHtml(tenantUrl)}">Sign in to Pharmacy Manager</a></p>`,
+          '<p>If you have already renewed, you can ignore this reminder.</p>',
+        ].join('\n'),
+      });
+    },
+    sendSubscriptionExpiryNotice: async ({ email, pharmacyName, pharmacyId, ownerEmail, expiresAt, autoSuspend }) => {
+      const dashboardUrl = new URL('/platform#pharmacies', appUrl).toString();
+      const expiry = expiresAt ? new Date(expiresAt).toISOString().slice(0, 10) : '';
+      const rows = [
+        ['Pharmacy', pharmacyName],
+        ['Pharmacy ID', pharmacyId],
+        ['Owner email', ownerEmail],
+        ['Expires', expiry],
+        ['On expiry', autoSuspend ? 'Suspend the pharmacy automatically' : 'Remind only — suspend manually'],
+      ].filter(([, value]) => String(value || '').trim());
+      await send({
+        email,
+        subject: `Subscription expires today: ${String(pharmacyName || 'pharmacy').slice(0, 100)}`,
+        text: [
+          'A pharmacy subscription reaches its expiry date today.',
+          '',
+          ...rows.map(([label, value]) => `${label}: ${value}`),
+          '',
+          'Review it and disconnect the pharmacy if it should not keep access:',
+          dashboardUrl,
+        ].join('\n'),
+        html: [
+          '<p>A pharmacy subscription reaches its expiry date today.</p>',
+          `<table cellpadding="6" style="border-collapse:collapse">${rows.map(([label, value]) => `<tr><td style="vertical-align:top;color:#64748b"><strong>${escapeHtml(label)}</strong></td><td>${escapeHtml(value)}</td></tr>`).join('')}</table>`,
+          '<p>Review it and disconnect the pharmacy if it should not keep access:</p>',
+          `<p><a href="${escapeHtml(dashboardUrl)}">Open the pharmacies dashboard</a></p>`,
         ].join('\n'),
       });
     },
