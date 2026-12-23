@@ -737,6 +737,7 @@ export function PlatformDashboard() {
   const [pharmacyQuery, setPharmacyQuery] = useState('');
   const [pharmacyFilter, setPharmacyFilter] = useState<PharmacyFilter>('all');
   const [orderFilter, setOrderFilter] = useState<OrderFilter>('all');
+  const [accessSections, setAccessSections] = useState<Record<'admins' | 'links', boolean>>({ admins: true, links: true });
   const [expandedPharmacyIds, setExpandedPharmacyIds] = useState<string[]>([]);
   const togglePharmacyExpanded = (tenantId: string) => setExpandedPharmacyIds((ids) => ids.includes(tenantId) ? ids.filter((id) => id !== tenantId) : [...ids, tenantId]);
   const [expandedOrderIds, setExpandedOrderIds] = useState<string[]>([]);
@@ -1291,8 +1292,12 @@ export function PlatformDashboard() {
   }
 
 
-  const platformDashboardUrl = new URL('/platform', window.location.origin).toString();
-  const ownerActivationUrl = new URL('/tenant', window.location.origin).toString();
+  // Keep copied portal links on the public custom domain even when an admin is
+  // working from the underlying onrender.com address.
+  const publicAppOrigin = (import.meta.env.VITE_PUBLIC_APP_URL as string | undefined)?.replace(/\/$/, '')
+    || (window.location.hostname.endsWith('.onrender.com') ? 'https://pharmacy-manager.nayotecsolutions.com' : window.location.origin);
+  const platformDashboardUrl = new URL('/platform', publicAppOrigin).toString();
+  const ownerActivationUrl = new URL('/tenant', publicAppOrigin).toString();
   const planCounts = tenants.reduce<Record<string, number>>((counts, tenant) => {
     const planCode = planFor(tenant.plan_code).value;
     counts[planCode] = (counts[planCode] || 0) + 1;
@@ -2198,12 +2203,16 @@ export function PlatformDashboard() {
               <div className="grid gap-4 xl:grid-cols-[minmax(0,1.15fr)_minmax(0,0.85fr)]">
                 <section className="rounded-2xl border border-slate-200/80 bg-white p-4 shadow-sm sm:p-5">
                   <div className="mb-4 flex flex-wrap items-start justify-between gap-3">
-                    <div>
-                      <h2 className="text-base font-bold tracking-tight text-slate-950">Platform administrators</h2>
-                      <p className="mt-0.5 text-sm text-slate-500">Accounts that can sign in here to manage pharmacies and platform admins.</p>
-                    </div>
+                    <button type="button" onClick={() => setAccessSections((current) => ({ ...current, admins: !current.admins }))} aria-expanded={accessSections.admins} className="flex min-w-0 flex-1 items-start gap-2 text-left">
+                      <ChevronDown size={16} className={`mt-1 shrink-0 text-slate-400 transition-transform ${accessSections.admins ? 'rotate-180' : ''}`} />
+                      <span className="min-w-0">
+                        <h2 className="text-base font-bold tracking-tight text-slate-950">Platform administrators</h2>
+                        <p className="mt-0.5 text-sm text-slate-500">Accounts that can sign in here to manage pharmacies and platform admins.</p>
+                      </span>
+                    </button>
                     <button type="button" className={buttonClass} onClick={() => { setAdminError(''); setError(''); setNotice(''); setAdminOpen(true); }}><Plus size={16} />Create admin</button>
                   </div>
+                  {accessSections.admins && (
                   <div className="overflow-x-auto rounded-xl border border-slate-200">
                     <table className="w-full min-w-[520px] text-left text-sm">
                       <thead className="border-b border-slate-200 bg-slate-50 text-xs uppercase tracking-wide text-slate-500"><tr><th className="px-4 py-3">Administrator</th><th className="px-4 py-3">Role</th><th className="px-4 py-3">Status</th><th className="px-4 py-3">Created</th></tr></thead>
@@ -2213,13 +2222,20 @@ export function PlatformDashboard() {
                       </tbody>
                     </table>
                   </div>
+                  )}
                 </section>
 
                 <section className="rounded-2xl border border-slate-200/80 bg-white p-4 shadow-sm sm:p-5">
                   <div className="mb-4">
-                    <h2 className="text-base font-bold tracking-tight text-slate-950">Account links</h2>
-                    <p className="mt-0.5 text-sm text-slate-500">Copy and share the right portal link for each audience.</p>
+                    <button type="button" onClick={() => setAccessSections((current) => ({ ...current, links: !current.links }))} aria-expanded={accessSections.links} className="flex w-full items-start gap-2 text-left">
+                      <ChevronDown size={16} className={`mt-1 shrink-0 text-slate-400 transition-transform ${accessSections.links ? 'rotate-180' : ''}`} />
+                      <span>
+                        <h2 className="text-base font-bold tracking-tight text-slate-950">Account links</h2>
+                        <p className="mt-0.5 text-sm text-slate-500">Copy and share the right portal link for each audience.</p>
+                      </span>
+                    </button>
                   </div>
+                  {accessSections.links && (<>
                   <div className="grid gap-3">
                     <article className="rounded-xl border border-slate-200 bg-slate-50/60 p-4">
                       <div className="flex flex-wrap items-start justify-between gap-2">
@@ -2243,6 +2259,7 @@ export function PlatformDashboard() {
                     </article>
                   </div>
                   <p className="mt-3 rounded-xl bg-slate-50 p-3 text-xs leading-5 text-slate-600"><strong>Workflow:</strong> Register the pharmacy, review its package coverage, then use <strong>Email owner invite</strong> or <strong>Reinvite owner</strong>. The owner receives their pharmacy ID and a one-time activation link by email.</p>
+                  </>)}
                 </section>
               </div>
             </div>
