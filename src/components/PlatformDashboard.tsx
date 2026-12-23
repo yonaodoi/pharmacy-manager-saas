@@ -372,7 +372,7 @@ const TenantAdminDetails = ({ tenant, token }: { tenant: Tenant; token: string }
 type CardNotice = { kind: 'success' | 'error'; message: string } | null;
 
 const PlatformSettingCard = ({
-  title, description, icon, summary, open, onToggle, editing, onEdit, onCancel, onDelete, deleting, notice, view, children,
+  title, description, icon, summary, open, onToggle, editing, onEdit, onCancel, notice, view, children,
 }: {
   title: string;
   description: string;
@@ -383,8 +383,6 @@ const PlatformSettingCard = ({
   editing: boolean;
   onEdit?: () => void;
   onCancel?: () => void;
-  onDelete?: () => void;
-  deleting?: boolean;
   notice?: CardNotice;
   view?: ReactNode;
   children?: ReactNode;
@@ -402,7 +400,6 @@ const PlatformSettingCard = ({
       <div className="flex shrink-0 items-center gap-1.5">
         {open && !editing && onEdit && <button type="button" onClick={onEdit} className={secondaryButtonClass}><Pencil size={12} />Edit</button>}
         {open && editing && onCancel && <button type="button" onClick={onCancel} className={secondaryButtonClass}>Cancel</button>}
-        {open && editing && onDelete && <button type="button" onClick={onDelete} disabled={deleting} className="inline-flex items-center justify-center gap-1.5 rounded-lg border border-red-200 bg-white px-3 py-2 text-xs font-semibold text-red-700 shadow-sm transition hover:bg-red-50 disabled:cursor-not-allowed disabled:opacity-50"><Trash2 size={12} />Delete</button>}
         <button type="button" onClick={onToggle} aria-label={open ? `Collapse ${title}` : `Expand ${title}`} className="rounded-lg border border-slate-200 bg-white p-1.5 text-slate-500 shadow-sm transition hover:bg-slate-50"><ChevronDown size={14} className={`transition-transform ${open ? 'rotate-180' : ''}`} /></button>
       </div>
     </div>
@@ -465,10 +462,6 @@ const TenantAdminSettings = ({ tenant, token }: { tenant: Tenant; token: string 
     const edition = String(new FormData(event.currentTarget).get('edition') || 'retail');
     if (await savePatch('edition', 'edition', { edition, wholesale_enabled: edition !== 'retail' }, 'Business edition saved.')) setEditingCard(null);
   };
-  const deleteEdition = async () => {
-    if (!window.confirm('Reset this pharmacy to Retail only?')) return;
-    if (await savePatch('edition', 'edition', { edition: null, wholesale_enabled: false }, 'Business edition reset to Retail only.')) setEditingCard(null);
-  };
   const saveSessions = async (event: FormEvent<HTMLFormElement>) => {
     event.preventDefault();
     const form = new FormData(event.currentTarget);
@@ -487,20 +480,10 @@ const TenantAdminSettings = ({ tenant, token }: { tenant: Tenant; token: string 
     for (const field of TENANT_EFRIS_FIELDS) patch[field.key] = String(form.get(field.key) || '');
     if (await savePatch('efris', 'efris', patch, 'EFRIS settings saved.')) setEditingCard(null);
   };
-  const deleteEfris = async () => {
-    if (!window.confirm('Clear all saved EFRIS configuration for this pharmacy?')) return;
-    const patch: Record<string, unknown> = { efris_invoice_kind: '', hide_efris: false };
-    for (const field of TENANT_EFRIS_FIELDS) patch[field.key] = '';
-    if (await savePatch('efris', 'efris', patch, 'EFRIS configuration cleared.')) setEditingCard(null);
-  };
   const saveGlovo = async (event: FormEvent<HTMLFormElement>) => {
     event.preventDefault();
     const form = new FormData(event.currentTarget);
     if (await savePatch('glovo', 'glovo', { hide_glovo_sales_card: form.get('hide_glovo_sales_card') === 'on' }, 'Glovo display settings saved.')) setEditingCard(null);
-  };
-  const deleteGlovo = async () => {
-    if (!window.confirm('Reset the Glovo display setting?')) return;
-    if (await savePatch('glovo', 'glovo', { hide_glovo_sales_card: false }, 'Glovo display setting reset.')) setEditingCard(null);
   };
   const saveOwner = async (event: FormEvent<HTMLFormElement>) => {
     event.preventDefault();
@@ -547,7 +530,7 @@ const TenantAdminSettings = ({ tenant, token }: { tenant: Tenant; token: string 
         title="Business edition" description="Retail only, Wholesale only, or both sides with a switch." icon={<Layers size={15} />}
         summary={editionLabel} open={isOpen('edition')} onToggle={() => toggleCard('edition')}
         editing={editingCard === 'edition'} onEdit={() => setEditingCard('edition')} onCancel={() => setEditingCard(null)}
-        onDelete={() => void deleteEdition()} deleting={saving === 'edition'} notice={noticeFor('edition')}
+        notice={noticeFor('edition')}
         view={<p className="text-xs leading-5 text-slate-600">This pharmacy uses <strong className="font-semibold text-slate-800">{editionLabel}</strong>.</p>}
       >
         <form onSubmit={(event) => void saveEdition(event)} className="flex flex-wrap items-end gap-3">
@@ -584,7 +567,7 @@ const TenantAdminSettings = ({ tenant, token }: { tenant: Tenant; token: string 
         summary={`${settings.hide_efris === true ? 'Hidden' : 'Visible'} · ${efrisSavedCount} value${efrisSavedCount === 1 ? '' : 's'} saved`}
         open={isOpen('efris')} onToggle={() => toggleCard('efris')}
         editing={editingCard === 'efris'} onEdit={() => setEditingCard('efris')} onCancel={() => setEditingCard(null)}
-        onDelete={() => void deleteEfris()} deleting={saving === 'efris'} notice={noticeFor('efris')}
+        notice={noticeFor('efris')}
         view={(
           <div>
             <p className="mb-3 text-xs leading-5 text-slate-600">EFRIS is <strong className="font-semibold text-slate-800">{settings.hide_efris === true ? 'hidden from this pharmacy' : 'available to this pharmacy'}</strong>.</p>
@@ -627,7 +610,7 @@ const TenantAdminSettings = ({ tenant, token }: { tenant: Tenant; token: string 
         summary={settings.hide_glovo_sales_card === true ? 'Sales card hidden' : 'Sales card shown'}
         open={isOpen('glovo')} onToggle={() => toggleCard('glovo')}
         editing={editingCard === 'glovo'} onEdit={() => setEditingCard('glovo')} onCancel={() => setEditingCard(null)}
-        onDelete={() => void deleteGlovo()} deleting={saving === 'glovo'} notice={noticeFor('glovo')}
+        notice={noticeFor('glovo')}
         view={<p className="text-xs leading-5 text-slate-600">The Glovo sales card is <strong className="font-semibold text-slate-800">{settings.hide_glovo_sales_card === true ? 'hidden' : 'shown'}</strong> on the dashboard.</p>}
       >
         <form onSubmit={(event) => void saveGlovo(event)} className="flex flex-wrap items-center justify-between gap-3">

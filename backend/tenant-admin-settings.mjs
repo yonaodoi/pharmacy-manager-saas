@@ -95,7 +95,15 @@ export async function updateTenantAdminSettings(pool, tenantId, input) {
   if (!Object.keys(patch).length) return null;
   return withTenant(pool, tenantId, async (client) => {
     const settings = await readSettingsRow(client);
-    if (!settings) throw new Error('This pharmacy has no saved business settings yet.');
+    if (!settings) {
+      const data = { id: '1', ...patch };
+      await client.query(
+        `INSERT INTO tenant_business_records (tenant_id, record_type, record_id, data)
+         VALUES (current_setting('app.tenant_id', true)::uuid, 'settings', '1', $1::jsonb)`,
+        [JSON.stringify(data)],
+      );
+      return pickSettings(data);
+    }
     const data = { ...settings.data, ...patch };
     await client.query(
       `UPDATE tenant_business_records
