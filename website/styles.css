@@ -47,8 +47,9 @@ a { color: inherit; }
   transition: transform 0.08s linear;
 }
 .header-inner { display: flex; align-items: center; gap: 24px; min-height: 60px; }
-.brand { display: inline-flex; align-items: center; text-decoration: none; }
-.brand-logo { display: block; height: 28px; width: auto; }
+.brand { display: inline-flex; align-items: center; gap: 10px; text-decoration: none; font-weight: 700; letter-spacing: -0.02em; }
+.brand-mark-img { display: block; height: 34px; width: auto; }
+.brand-text strong { color: var(--orange); }
 .nav { display: flex; gap: 22px; margin-left: auto; font-size: 14px; color: var(--muted); }
 .nav a { text-decoration: none; }
 .nav a:hover, .nav a.active { color: var(--orange); }
@@ -185,8 +186,8 @@ h3 { margin: 0; font-size: 18px; font-weight: 700; }
 .contact-card .button { margin-top: 18px; width: 100%; }
 
 .site-footer { background: #071519; color: rgba(255, 255, 255, 0.7); padding: 22px 0; }
-.brand-footer { color: #fff; }
-.footer-inner { display: grid; gap: 4px; }
+.brand-footer { color: #fff; justify-content: center; }
+.footer-inner { display: grid; gap: 8px; justify-items: center; text-align: center; }
 .footer-inner p { margin: 0; font-size: 12px; }
 .footer-meta a { color: #99f6e4; text-decoration: none; }
 
