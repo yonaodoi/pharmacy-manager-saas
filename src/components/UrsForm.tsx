@@ -212,14 +212,14 @@ export function UrsForm() {
                   {fixedPriority ? (
                     <>
                       <div id="urs-priority" className="rounded-xl border border-slate-200 bg-slate-100 px-3.5 py-2.5 text-sm text-slate-700">
-                        {URS_PRIORITIES.find((option) => option.value === fixedPriority)?.label} — {URS_PRIORITIES.find((option) => option.value === fixedPriority)?.timeline.toLowerCase()}
+                        {URS_PRIORITIES.find((option) => option.value === fixedPriority) - {URS_PRIORITIES.find((option) => option.value === fixedPriority)?.timeline.toLowerCase()}
                       </div>
                       <p className="mt-1.5 text-xs text-slate-500">Set by Nayotec Solutions for your request.</p>
                     </>
                   ) : (
                     <>
                       <select id="urs-priority" name="priority" value={priority} onChange={(event) => { setPriority(event.target.value); setNeededBy(ursNeededByDate(event.target.value)); }} className={fieldClass}>
-                        {URS_PRIORITIES.map((option) => <option key={option.value} value={option.value}>{option.label} — {option.timeline.toLowerCase()}</option>)}
+                        {URS_PRIORITIES.map((option) => <option key={option.value} value={option.value}> - {option.timeline.toLowerCase()}</option>)}
                       </select>
                       <p className="mt-1.5 text-xs text-slate-500">Choose Urgent only if you cannot keep working until this is solved.</p>
                     </>
@@ -239,7 +239,7 @@ export function UrsForm() {
                       {polishing ? <Loader2 size={13} className="animate-spin" /> : <Wand2 size={13} />}
                       {polishing ? 'Improving…' : aiAssist ? 'Improve with AI' : 'Tidy up'}
                     </button>
-                    <span className="text-[11px] text-slate-400">{aiAssist ? 'AI help is available for this form.' : 'Works from your answers; AI is not configured.'}</span>
+                    <span className="text-[11px] text-slate-400">{aiAssist ? 'AI help is available for this form.' : 'You can complete this form manually.'}</span>
                   </div>
                   {assistError && <p className="mt-1 text-xs text-amber-700">{assistError}</p>}
                 </div>
