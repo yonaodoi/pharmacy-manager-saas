@@ -1955,7 +1955,7 @@ export function PlatformDashboard() {
                     <label className="mb-1 block text-xs font-semibold text-slate-600" htmlFor="urs-email-priority">Fix priority level (optional)</label>
                     <select id="urs-email-priority" name="priority" defaultValue="" className={fieldClass}>
                       <option value="">Client chooses</option>
-                      {URS_PRIORITIES.map((priority) => <option key={priority.value} value={priority.value}> - {priority.timeline.toLowerCase()}</option>)}
+                      {URS_PRIORITIES.map((priority) => <option key={priority.value} value={priority.value}>{priority.label} - {priority.timeline.toLowerCase()}</option>)}
                     </select>
                   </div>
                   <button type="submit" className={`${secondaryButtonClass} h-[38px] px-4`} disabled={sendingUrsLink}>
