@@ -2,19 +2,23 @@ services:
   - type: web
     name: pharmacy-manager
     runtime: node
-    plan: free
+    plan: starter
     branch: main
     autoDeployTrigger: commit
     buildCommand: npm ci && npm run build
     startCommand: npm start
     healthCheckPath: /api/health
+    disk:
+      name: pharmacy-data
+      mountPath: /var/data
+      sizeGB: 1
     envVars:
       - key: PHARMACY_SAAS_MODE
         value: "1"
       - key: PHARMACY_HOST
         value: 0.0.0.0
       - key: PHARMACY_DATA_DIR
-        value: /tmp/pharmacy-data
+        value: /var/data
       - key: PHARMACY_TIMEZONE
         value: Africa/Kampala
       - key: PHARMACY_SESSION_DAYS
