@@ -167,9 +167,13 @@ export function createTenantAuth({ pool, ownerInviteMailer = null }) {
          VALUES ($1, $2, $3)`,
         [owner.membership_id, salt, passwordDigest],
       );
+      // Keep invite_token_hash after activation (status becomes 'active'): it lets
+      // invite-preview recognise a link that was already activated and forward the
+      // owner to sign in instead of showing a dead activation form. Redemption itself
+      // still requires status = 'invited', so the token cannot be used twice.
       await client.query(
         `UPDATE tenant_memberships
-         SET username = $2, status = 'active', invite_token_hash = NULL, invite_expires_at = NULL
+         SET username = $2, status = 'active', invite_expires_at = NULL
          WHERE id = $1`,
         [owner.membership_id, username],
       );
@@ -187,7 +191,7 @@ export function createTenantAuth({ pool, ownerInviteMailer = null }) {
 
   async function invitePreview(body) {
     const inviteToken = String(body.inviteToken || '').trim();
-    const empty = { suggestions: [], pharmacyName: null, tenantStatus: null };
+    const empty = { suggestions: [], pharmacyName: null, tenantStatus: null, inviteStatus: 'invalid' };
     if (!/^[A-Za-z0-9_-]{40,64}$/.test(inviteToken)) return { status: 200, body: empty };
     const result = await pool.query(
       `SELECT m.display_name, m.email, m.status, m.invite_expires_at > now() AS invite_valid,
@@ -198,10 +202,22 @@ export function createTenantAuth({ pool, ownerInviteMailer = null }) {
       [hashToken(inviteToken)],
     );
     const row = result.rows[0];
-    if (!row || row.status !== 'invited' || !row.invite_valid) return { status: 200, body: empty };
+    if (!row) return { status: 200, body: empty };
+    if (row.status !== 'invited') {
+      return {
+        status: 200,
+        body: { suggestions: [], pharmacyName: row.pharmacy_name, tenantStatus: row.tenant_status, inviteStatus: 'already_activated' },
+      };
+    }
+    if (!row.invite_valid) {
+      return {
+        status: 200,
+        body: { suggestions: [], pharmacyName: row.pharmacy_name, tenantStatus: row.tenant_status, inviteStatus: 'expired' },
+      };
+    }
     return {
       status: 200,
-      body: { suggestions: usernameSuggestions(row.display_name, row.email), pharmacyName: row.pharmacy_name, tenantStatus: row.tenant_status },
+      body: { suggestions: usernameSuggestions(row.display_name, row.email), pharmacyName: row.pharmacy_name, tenantStatus: row.tenant_status, inviteStatus: 'valid' },
     };
   }
 

@@ -135,12 +135,10 @@ const pool = {
           }
           owner.username = params[1];
           membershipStatus = 'active';
-          inviteHash = null;
           return { rows: [], rowCount: 1 };
         }
         if (sql.startsWith('UPDATE tenant_memberships')) {
           membershipStatus = 'active';
-          inviteHash = null;
           return { rows: [], rowCount: 1 };
         }
         if (sql.startsWith('INSERT INTO tenant_owner_sessions')) {
@@ -258,6 +256,13 @@ const expiredInvite = await auth.handle({
 });
 assert.equal(expiredInvite.status, 400, 'expired invitations are refused');
 assert.match(expiredInvite.body.error, /expired/i);
+const expiredPreview = await auth.handle({
+  method: 'POST',
+  route: '/api/tenant-auth/invite-preview',
+  headers: {},
+  body: { inviteToken },
+});
+assert.equal(expiredPreview.body.inviteStatus, 'expired');
 inviteValid = true;
 const duplicateUsername = await auth.handle({
   method: 'POST',
@@ -287,6 +292,15 @@ const repeated = await auth.handle({
   body: { inviteToken, username: 'ownerone', password: 'another-secure-password' },
 });
 assert.equal(repeated.status, 400, 'an invitation cannot be redeemed twice');
+const redeemedPreview = await auth.handle({
+  method: 'POST',
+  route: '/api/tenant-auth/invite-preview',
+  headers: {},
+  body: { inviteToken },
+});
+assert.equal(redeemedPreview.status, 200);
+assert.equal(redeemedPreview.body.inviteStatus, 'already_activated', 'reopening an activation link recognises the already-activated account instead of showing a dead form');
+assert.deepEqual(redeemedPreview.body.suggestions, []);
 
 const session = await auth.handle({
   method: 'GET',

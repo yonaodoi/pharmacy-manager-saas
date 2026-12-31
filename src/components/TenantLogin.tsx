@@ -53,7 +53,14 @@ export function TenantLogin({ activation = false }: { activation?: boolean }) {
     const inviteToken = value.trim();
     if (!/^[A-Za-z0-9_-]{40,64}$/.test(inviteToken)) return;
     try {
-      const result = await request<{ suggestions?: string[] }>('/api/tenant-auth/invite-preview', '', { inviteToken });
+      const result = await request<{ suggestions?: string[]; inviteStatus?: string }>('/api/tenant-auth/invite-preview', '', { inviteToken });
+      if (result.inviteStatus === 'already_activated') {
+        // The invitation was already used to activate the account. Never leave the
+        // owner on a dead activation form: send them to the /tenant sign-in page.
+        window.location.replace('/tenant?activated=1');
+        return;
+      }
+      if (result.inviteStatus === 'expired') setError('This invitation has expired. Ask your platform administrator to reinvite you.');
       const suggestions = Array.isArray(result.suggestions) ? result.suggestions.filter((entry) => typeof entry === 'string') : [];
       setInviteSuggestions(suggestions);
       setRedeemUsername((current) => current || suggestions[0] || '');
