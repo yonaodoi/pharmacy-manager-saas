@@ -5,45 +5,49 @@ import { tenantRequest as request } from '@/lib/tenant-api';
 import { setTenantSessionToken, tenantSessionToken } from '@/lib/local-db';
 import { PHARMACY_ID_INPUT_PATTERN, PHARMACY_ID_PLACEHOLDER } from '@/lib/pharmacy-id';
 
-const INVITE_REDEEMED_KEY = 'pharmacy-tenant-invite-redeemed';
-const REDEEMED_INVITE_TOKEN_KEY = 'pharmacy-tenant-redeemed-token';
+const ACTIVATED_USERNAME_KEY = 'pharmacy-tenant-activated-username';
 
 const fieldClass = 'w-full rounded-xl border border-slate-300 bg-slate-50/70 px-3.5 py-2.5 text-sm text-slate-900 outline-none transition placeholder:text-slate-400 focus:border-brand-500 focus:bg-white focus:ring-4 focus:ring-brand-100/80';
 const buttonClass = 'inline-flex w-full items-center justify-center gap-2 rounded-xl bg-brand-700 px-4 py-3.5 text-sm font-semibold text-white shadow-lg shadow-brand-900/20 transition hover:bg-brand-800 disabled:cursor-not-allowed disabled:opacity-60';
 
 type Mode = 'signin' | 'redeem' | 'forgot' | 'reset';
 
-export function TenantLogin() {
-  const resetToken = window.location.pathname.match(/^\/tenant\/reset\/([A-Za-z0-9_-]{43})\/?$/)?.[1] || '';
-  const inviteFromUrl = new URLSearchParams(window.location.search).get('invite') || '';
+export function TenantLogin({ activation = false }: { activation?: boolean }) {
+  const query = new URLSearchParams(window.location.search);
+  const resetToken = activation ? '' : window.location.pathname.match(/^\/tenant\/reset\/([A-Za-z0-9_-]{43})\/?$/)?.[1] || '';
+  const inviteFromUrl = activation ? query.get('invite') || '' : '';
+  const activated = !activation && query.get('activated') === '1';
   const [token, setToken] = useState(() => tenantSessionToken() || '');
-  // Remembers on this browser that an invite token was already redeemed (or the owner
-  // already signed in) so the redeem section disappears and only sign-in remains.
-  const [inviteRedeemed, setInviteRedeemed] = useState(() => {
-    try { return localStorage.getItem(INVITE_REDEEMED_KEY) === '1'; } catch { return false; }
-  });
-  const [redeemedInviteToken, setRedeemedInviteToken] = useState(() => {
-    try { return localStorage.getItem(REDEEMED_INVITE_TOKEN_KEY) || ''; } catch { return ''; }
-  });
-  // A fresh invite link (with a token that was not redeemed yet) opens the redeem form directly,
-  // and a password-reset link opens the new-password form.
-  const [mode, setMode] = useState<Mode>(() => (resetToken ? 'reset' : inviteFromUrl && (!inviteRedeemed || inviteFromUrl !== redeemedInviteToken) ? 'redeem' : 'signin'));
+  // /tenant-activate is activation only; /tenant is sign-in only (plus password reset/help).
+  const [mode, setMode] = useState<Mode>(() => (activation ? 'redeem' : resetToken ? 'reset' : 'signin'));
   const [inviteSuggestions, setInviteSuggestions] = useState<string[]>([]);
   const [redeemUsername, setRedeemUsername] = useState('');
+  const [activatedUsername] = useState(() => {
+    if (!activated) return '';
+    try { const name = sessionStorage.getItem(ACTIVATED_USERNAME_KEY) || ''; sessionStorage.removeItem(ACTIVATED_USERNAME_KEY); return name; } catch { return ''; }
+  });
   const [error, setError] = useState('');
-  const [notice, setNotice] = useState('');
+  const [notice, setNotice] = useState(() => (activated ? 'Your account is activated. Sign in with your username and password.' : ''));
   const [loading, setLoading] = useState(false);
+
+  // Invitations that still point to the old /tenant?invite=... address are forwarded to
+  // the dedicated activation page so old emails keep working.
+  useEffect(() => {
+    if (activation) return;
+    const invite = new URLSearchParams(window.location.search).get('invite');
+    if (invite) window.location.replace(`/tenant-activate?invite=${encodeURIComponent(invite)}`);
+  }, [activation]);
 
   useEffect(() => {
     // A reset link must stay usable even if this browser still holds an owner session.
-    if (!token || resetToken) return;
+    if (activation || !token || resetToken) return;
     setLoading(true);
     // A stored owner session opens the full Pharmacy Manager app.
     request('/api/tenant-auth/session', token)
       .then(() => { window.location.assign('/'); })
       .catch(() => { setTenantSessionToken(null); setToken(''); })
       .finally(() => setLoading(false));
-  }, [token, resetToken]);
+  }, [activation, token, resetToken]);
 
   const previewInvite = useCallback(async (value: string) => {
     const inviteToken = value.trim();
@@ -64,21 +68,16 @@ export function TenantLogin() {
     const data = new FormData(event.currentTarget);
     setLoading(true); setError(''); setNotice('');
     try {
-      const result = await request<{ token: string }>('/api/tenant-auth/redeem', '', {
+      await request<{ token: string }>('/api/tenant-auth/redeem', '', {
         inviteToken: data.get('inviteToken'),
         username: data.get('username'),
         password: data.get('password'),
       });
-      const usedInviteToken = String(data.get('inviteToken') || '').trim();
-      try {
-        localStorage.setItem(INVITE_REDEEMED_KEY, '1');
-        localStorage.setItem(REDEEMED_INVITE_TOKEN_KEY, usedInviteToken);
-      } catch { /* storage may be blocked (for example Safari private browsing) */ }
-      setInviteRedeemed(true);
-      setRedeemedInviteToken(usedInviteToken);
-      try { if (window.location.search) window.history.replaceState({}, '', window.location.pathname); } catch { /* keep the invite query if history is restricted */ }
-      setTenantSessionToken(result.token);
-      window.location.assign('/');
+      // Activation does not sign the owner in: it sends them to the /tenant sign-in
+      // page with their new username filled in.
+      setTenantSessionToken(null);
+      try { sessionStorage.setItem(ACTIVATED_USERNAME_KEY, String(data.get('username') || '')); } catch { /* storage may be blocked */ }
+      window.location.assign('/tenant?activated=1');
     } catch (cause) { setError(cause instanceof Error ? cause.message : String(cause)); }
     finally { setLoading(false); }
   };
@@ -93,9 +92,6 @@ export function TenantLogin() {
         username: data.get('username'),
         password: data.get('password'),
       });
-      // A successful sign-in means the owner already activated their account.
-      try { localStorage.setItem(INVITE_REDEEMED_KEY, '1'); } catch { /* storage may be blocked */ }
-      setInviteRedeemed(true);
       setTenantSessionToken(result.token);
       window.location.assign('/');
     } catch (cause) { setError(cause instanceof Error ? cause.message : String(cause)); }
@@ -136,7 +132,8 @@ export function TenantLogin() {
     finally { setLoading(false); }
   };
 
-  const eyebrow = mode === 'signin' ? 'Welcome back' : mode === 'redeem' ? 'Getting started' : mode === 'forgot' ? 'Account help' : 'Password recovery';
+  const eyebrow = mode === 'signin' ? 'Welcome back' : mode === 'redeem' ? 'Activate your account' : mode === 'forgot' ? 'Account help' : 'Password recovery';
+  const heading = mode === 'redeem' ? 'Activate your owner account' : 'Pharmacy owner portal';
   const description = mode === 'signin'
     ? 'Sign in with your pharmacy ID, username, and password.'
     : mode === 'redeem'
@@ -186,22 +183,16 @@ export function TenantLogin() {
             </div>
             <div className="mb-7">
               <p className="inline-flex items-center gap-1.5 text-xs font-semibold uppercase tracking-[0.18em] text-brand-700">{eyebrow}</p>
-              <h1 className="mt-2.5 text-3xl font-bold tracking-tight text-slate-950">Pharmacy owner portal</h1>
+              <h1 className="mt-2.5 text-3xl font-bold tracking-tight text-slate-950">{heading}</h1>
               <p className="mt-2.5 text-sm leading-6 text-slate-500">{description}</p>
             </div>
-            {(mode === 'signin' || mode === 'redeem') && (!inviteRedeemed || mode === 'redeem') && (
-              <div className="mb-5 grid grid-cols-2 gap-1 rounded-xl border border-slate-200 bg-slate-50 p-1">
-                <button type="button" onClick={() => { setMode('signin'); setError(''); setNotice(''); }} className={`rounded-lg px-3 py-2 text-sm font-semibold transition ${mode === 'signin' ? 'bg-white text-brand-800 shadow-sm ring-1 ring-slate-200/70' : 'text-slate-600 hover:text-slate-900'}`}>Sign in</button>
-                <button type="button" onClick={() => { setMode('redeem'); setError(''); setNotice(''); }} className={`rounded-lg px-3 py-2 text-sm font-semibold transition ${mode === 'redeem' ? 'bg-white text-brand-800 shadow-sm ring-1 ring-slate-200/70' : 'text-slate-600 hover:text-slate-900'}`}>Redeem invite</button>
-              </div>
-            )}
             <form onSubmit={mode === 'signin' ? signIn : mode === 'redeem' ? redeem : mode === 'forgot' ? requestReset : confirmReset} className="space-y-4">
               {error && <div role="alert" className="flex items-start gap-2.5 rounded-xl border border-red-200 bg-red-50 px-3.5 py-3 text-sm text-red-700"><AlertCircle size={17} className="mt-0.5 shrink-0" /><span>{error}</span></div>}
               {notice && <div role="status" className="flex items-start gap-2.5 rounded-xl border border-emerald-200 bg-emerald-50 px-3.5 py-3 text-sm text-emerald-800"><CheckCircle2 size={17} className="mt-0.5 shrink-0" /><span>{notice}</span></div>}
               {mode === 'signin' && (
                 <>
                   <div><label className="mb-1.5 block text-sm font-medium text-slate-700" htmlFor="tenant-pharmacy-id">Pharmacy ID</label><input id="tenant-pharmacy-id" className={`${fieldClass} font-mono uppercase tracking-wide`} name="pharmacyId" autoComplete="organization" required pattern={PHARMACY_ID_INPUT_PATTERN} placeholder={PHARMACY_ID_PLACEHOLDER} /></div>
-                  <div><label className="mb-1.5 block text-sm font-medium text-slate-700" htmlFor="tenant-username">Username</label><input id="tenant-username" className={fieldClass} name="username" autoComplete="off" required minLength={3} maxLength={30} pattern="[A-Za-z0-9][A-Za-z0-9._-]{2,29}" placeholder="Your pharmacy username" /></div>
+                  <div><label className="mb-1.5 block text-sm font-medium text-slate-700" htmlFor="tenant-username">Username</label><input id="tenant-username" className={fieldClass} name="username" autoComplete="off" defaultValue={activatedUsername} required minLength={3} maxLength={30} pattern="[A-Za-z0-9][A-Za-z0-9._-]{2,29}" placeholder="Your pharmacy username" /></div>
                   <div><label className="mb-1.5 block text-sm font-medium text-slate-700" htmlFor="tenant-password">Password</label><input id="tenant-password" className={fieldClass} name="password" type="password" autoComplete="current-password" minLength={6} required placeholder="Enter your account password" /></div>
                   <div className="flex justify-end">
                     <button type="button" onClick={() => { setMode('forgot'); setError(''); setNotice(''); }} className="text-xs font-semibold text-brand-700 underline decoration-brand-200 underline-offset-4 hover:text-brand-900">Forgot password?</button>
@@ -234,6 +225,9 @@ export function TenantLogin() {
             </form>
             {(mode === 'forgot' || mode === 'reset') && (
               <button type="button" onClick={() => { if (resetToken) setTenantSessionToken(null); try { window.history.replaceState({}, '', '/tenant'); } catch { /* ignore */ } setToken(''); setMode('signin'); setError(''); setNotice(''); }} className="mt-4 w-full text-center text-sm font-medium text-slate-600 underline decoration-slate-300 underline-offset-4 hover:text-slate-900">Back to sign in</button>
+            )}
+            {mode === 'signin' && (
+              <p className="mt-5 text-center text-sm text-slate-500">Have an invitation? <a href="/tenant-activate" className="font-semibold text-brand-700 hover:text-brand-900">Activate your account</a></p>
             )}
             <VendorCredit className="mt-6 text-center lg:hidden" />
           </div>

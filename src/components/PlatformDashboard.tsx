@@ -1301,7 +1301,7 @@ export function PlatformDashboard() {
   const publicAppOrigin = (import.meta.env.VITE_PUBLIC_APP_URL as string | undefined)?.replace(/\/$/, '')
     || (window.location.hostname.endsWith('.onrender.com') ? 'https://pharmacy-manager.nayotecsolutions.com' : window.location.origin);
   const platformDashboardUrl = new URL('/platform', publicAppOrigin).toString();
-  const ownerActivationUrl = new URL('/tenant', publicAppOrigin).toString();
+  const ownerActivationUrl = new URL('/tenant-activate', publicAppOrigin).toString();
   const planCounts = tenants.reduce<Record<string, number>>((counts, tenant) => {
     const planCode = planFor(tenant.plan_code).value;
     counts[planCode] = (counts[planCode] || 0) + 1;

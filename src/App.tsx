@@ -116,6 +116,7 @@ function MainApp() {
 export default function App() {
   if (window.location.pathname === '/urs' || window.location.pathname.startsWith('/urs/')) return <UrsForm />;
   if (window.location.pathname === '/platform' || window.location.pathname.startsWith('/platform/')) return <PlatformDashboard />;
+  if (window.location.pathname === '/tenant-activate' || window.location.pathname.startsWith('/tenant-activate/')) return <TenantLogin activation />;
   if (window.location.pathname === '/tenant' || window.location.pathname.startsWith('/tenant/')) return <TenantLogin />;
   return <PharmacyApp />;
 }

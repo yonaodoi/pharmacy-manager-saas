@@ -171,7 +171,7 @@ export function createOwnerInviteMailer(env = process.env, fetchImpl = globalThi
     error: null,
     provider,
     send: async ({ email, displayName, pharmacyId, pharmacyName, inviteToken, expiresInDays }) => {
-      const activationUrl = new URL('/tenant', appUrl);
+      const activationUrl = new URL('/tenant-activate', appUrl);
       activationUrl.searchParams.set('invite', inviteToken);
       const activationLink = activationUrl.toString();
       await send({

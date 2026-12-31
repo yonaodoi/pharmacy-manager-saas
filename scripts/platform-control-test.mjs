@@ -191,10 +191,10 @@ assert.deepEqual(brevoRequests[0].body.sender, { name: 'Pharmacy Manager', email
 assert.deepEqual(brevoRequests[0].body.to, [{ email: 'owner@example.com' }]);
 assert.deepEqual(brevoRequests[0].body.replyTo, { email: 'nayotecsolutions@gmail.com' }, 'replies go to the monitored Gmail address');
 assert.match(brevoRequests[0].body.textContent, /Pharmacy ID: PH123/);
-assert.match(brevoRequests[0].body.textContent, /https:\/\/pharmacy-manager\.example\/tenant\?invite=one_time_test_token/);
+assert.match(brevoRequests[0].body.textContent, /https:\/\/pharmacy-manager\.example\/tenant-activate\?invite=one_time_test_token/);
 assert.doesNotMatch(brevoRequests[0].body.textContent, /Redeem invite/, 'Brevo invitation text does not ask for manual token redemption');
 assert.equal(brevoRequests[0].body.textContent.split('\n').includes('one_time_test_token'), false, 'Brevo invitation text never prints the raw token on its own');
-assert.match(brevoRequests[0].body.htmlContent, /href="https:\/\/pharmacy-manager\.example\/tenant\?invite=one_time_test_token"/);
+assert.match(brevoRequests[0].body.htmlContent, /href="https:\/\/pharmacy-manager\.example\/tenant-activate\?invite=one_time_test_token"/);
 assert.doesNotMatch(brevoRequests[0].body.htmlContent, /Redeem invite|<code[^>]*>one_time_test_token<\/code>/, 'Brevo invitation HTML carries only the activation link, never the raw token');
 assert.match(brevoRequests[0].body.textContent, /Nayotec Solutions[\s\S]*Smart Inventory\. Better Healthcare\./, 'Brevo emails carry the Nayotec signature');
 assert.match(brevoRequests[0].body.textContent, /nayotecsolutions@gmail\.com/);
@@ -291,10 +291,10 @@ assert.equal(resendRequests[0].body.from, 'Pharmacy Manager <no-reply@example.co
 assert.equal(resendRequests[0].body.to, 'owner@example.com');
 assert.equal(resendRequests[0].body.reply_to, 'nayotecsolutions@gmail.com', 'Resend emails also reply to the monitored Gmail address');
 assert.match(resendRequests[0].body.text, /Pharmacy ID: PH123/);
-assert.match(resendRequests[0].body.text, /https:\/\/pharmacy-manager\.example\/tenant\?invite=one_time_test_token/);
+assert.match(resendRequests[0].body.text, /https:\/\/pharmacy-manager\.example\/tenant-activate\?invite=one_time_test_token/);
 assert.doesNotMatch(resendRequests[0].body.text, /Redeem invite/, 'Resend invitation text does not ask for manual token redemption');
 assert.equal(resendRequests[0].body.text.split('\n').includes('one_time_test_token'), false, 'Resend invitation text never prints the raw token on its own');
-assert.match(resendRequests[0].body.html, /href="https:\/\/pharmacy-manager\.example\/tenant\?invite=one_time_test_token"/);
+assert.match(resendRequests[0].body.html, /href="https:\/\/pharmacy-manager\.example\/tenant-activate\?invite=one_time_test_token"/);
 assert.doesNotMatch(resendRequests[0].body.html, /Redeem invite|<code[^>]*>one_time_test_token<\/code>/, 'Resend invitation HTML carries only the activation link, never the raw token');
 assert.match(resendRequests[0].body.text, /Nayotec Solutions[\s\S]*Smart Inventory\. Better Healthcare\./, 'Resend emails carry the Nayotec signature');
 assert.match(resendRequests[0].body.text, /nayotecsolutions@gmail\.com/);
