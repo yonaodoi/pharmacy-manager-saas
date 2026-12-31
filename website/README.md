@@ -18,4 +18,4 @@ npx serve website
 4. Add `nayotecsolutions.com` (and `www`) as custom domains.
 5. In Namecheap, point the domain to the static site using the DNS records Render gives you.
 
-The hosted Pharmacy Manager app stays at `pharmacy-manager.nayotecsolutions.com`.
+The hosted Pharmacy Manager app is served at `app.nayotecsolutions.com` (with `pharmacy-manager.nayotecsolutions.com` kept as an alias). The public requirement form (URS) is `https://app.nayotecsolutions.com/urs`.
