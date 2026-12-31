@@ -61,6 +61,9 @@ export function TenantLogin({ activation = false }: { activation?: boolean }) {
         return;
       }
       if (result.inviteStatus === 'expired') setError('This invitation has expired. Ask your platform administrator to reinvite you.');
+      // Links issued before used invitations were remembered look unknown; point the
+      // owner to sign-in instead of leaving them on a form that cannot succeed.
+      if (result.inviteStatus === 'invalid') setError('This activation link is no longer valid. If your account is already activated, sign in instead.');
       const suggestions = Array.isArray(result.suggestions) ? result.suggestions.filter((entry) => typeof entry === 'string') : [];
       setInviteSuggestions(suggestions);
       setRedeemUsername((current) => current || suggestions[0] || '');
@@ -235,6 +238,9 @@ export function TenantLogin({ activation = false }: { activation?: boolean }) {
             )}
             {mode === 'signin' && (
               <p className="mt-5 text-center text-sm text-slate-500">Have an invitation? <a href="/tenant-activate" className="font-semibold text-brand-700 hover:text-brand-900">Activate your account</a></p>
+            )}
+            {activation && (
+              <p className="mt-5 text-center text-sm text-slate-500">Already activated? <a href="/tenant" className="font-semibold text-brand-700 hover:text-brand-900">Sign in</a></p>
             )}
             <VendorCredit className="mt-6 text-center lg:hidden" />
           </div>
