@@ -1,4 +1,6 @@
 import crypto from 'node:crypto';
+import fs from 'node:fs';
+import os from 'node:os';
 import { parseDeployHook } from './release-publisher.mjs';
 import { createUrsAssistant } from './urs-assistant.mjs';
 import { formatPharmacyId, normalizePharmacyPrefix, pharmacyPrefixFromName, PHARMACY_ID_NUMBER_LOCK } from './pharmacy-ids.mjs';
@@ -76,8 +78,96 @@ function validateClientOrder(input, existing = null) {
   return { order: { clientName, organization, email, phone, service, quantity, priority, status, neededBy, notes } };
 }
 
-function apiError(status, message) {
-  return { status, body: { error: message } };
+function apiError(status, message, code) {
+  return { status, body: { error: message, ...(code ? { code } : {}) } };
+}
+
+const ALERT_THRESHOLD_PERCENT = 50;
+const ALERT_COOLDOWN_MS = 30 * 60 * 1000;
+const lastSystemAlertAt = new Map(); // key -> timestamp
+
+function roundPct(value) {
+  if (!Number.isFinite(value)) return null;
+  return Math.max(0, Math.round(value * 10) / 10);
+}
+
+function diskMetrics() {
+  const paths = [process.env.PHARMACY_DATA_DIR, process.cwd()].filter(Boolean);
+  for (const target of paths) {
+    try {
+      if (typeof fs.statfsSync !== 'function') break;
+      const stat = fs.statfsSync(target);
+      const total = Number(stat.blocks) * Number(stat.bsize);
+      const free = Number(stat.bavail) * Number(stat.bsize);
+      if (!Number.isFinite(total) || total <= 0) continue;
+      const used = Math.max(0, total - free);
+      return { path: target, totalBytes: total, freeBytes: free, usedBytes: used, usedPercent: roundPct((used / total) * 100) };
+    } catch { /* try next */ }
+  }
+  return { path: paths[0] || null, totalBytes: null, freeBytes: null, usedBytes: null, usedPercent: null, note: 'Disk usage unavailable on this host.' };
+}
+
+async function dbMetrics(pool) {
+  try {
+    const [size, conns, max, version] = await Promise.all([
+      pool.query(`SELECT pg_database_size(current_database())::bigint AS bytes, current_database() AS name`),
+      pool.query(`SELECT count(*)::int AS count FROM pg_stat_activity`),
+      pool.query(`SELECT setting::int AS max FROM pg_settings WHERE name = 'max_connections'`),
+      pool.query(`SHOW server_version`),
+    ]);
+    const usedBytes = Number(size.rows[0]?.bytes || 0);
+    const connections = Number(conns.rows[0]?.count || 0);
+    const maxConnections = Number(max.rows[0]?.max || 0);
+    return {
+      name: size.rows[0]?.name || null,
+      version: version.rows?.[0]?.server_version || null,
+      sizeBytes: usedBytes,
+      connections,
+      maxConnections,
+      connectionsPercent: maxConnections > 0 ? roundPct((connections / maxConnections) * 100) : null,
+    };
+  } catch (error) {
+    return { error: error instanceof Error ? error.message : String(error) };
+  }
+}
+
+function serviceMetrics() {
+  const mem = process.memoryUsage();
+  const totalMem = os.totalmem();
+  const freeMem = os.freemem();
+  const systemUsed = Math.max(0, totalMem - freeMem);
+  // Render web service limit is 512MB on Starter; allow env override for accuracy.
+  const limitMb = Number(process.env.WEB_MEMORY_LIMIT_MB || 512);
+  const limitBytes = Number.isFinite(limitMb) && limitMb > 0 ? limitMb * 1024 * 1024 : null;
+  return {
+    uptimeSeconds: Math.round(process.uptime()),
+    nodeVersion: process.version,
+    platform: process.platform,
+    rssBytes: mem.rss,
+    heapUsedBytes: mem.heapUsed,
+    heapTotalBytes: mem.heapTotal,
+    systemTotalBytes: totalMem,
+    systemFreeBytes: freeMem,
+    systemUsedPercent: totalMem > 0 ? roundPct((systemUsed / totalMem) * 100) : null,
+    memoryLimitBytes: limitBytes,
+    memoryUsedPercent: limitBytes ? roundPct((mem.rss / limitBytes) * 100) : null,
+    loadAverage: os.loadavg?.() || [],
+    cpuCount: os.cpus()?.length || null,
+  };
+}
+
+function collectAlerts({ service, disk, db }) {
+  const alerts = [];
+  if (Number.isFinite(service.memoryUsedPercent) && service.memoryUsedPercent >= ALERT_THRESHOLD_PERCENT) {
+    alerts.push({ kind: 'web_memory', message: `Web service memory is at ${service.memoryUsedPercent}% of the configured ${Math.round((service.memoryLimitBytes || 0) / 1024 / 1024)} MB limit.` });
+  }
+  if (Number.isFinite(disk.usedPercent) && disk.usedPercent >= ALERT_THRESHOLD_PERCENT) {
+    alerts.push({ kind: 'disk', message: `Disk usage is at ${disk.usedPercent}% (${disk.path || 'data disk'}).` });
+  }
+  if (Number.isFinite(db.connectionsPercent) && db.connectionsPercent >= ALERT_THRESHOLD_PERCENT) {
+    alerts.push({ kind: 'db_connections', message: `Database connections are at ${db.connectionsPercent}% (${db.connections}/${db.maxConnections}).` });
+  }
+  return alerts;
 }
 
 export function createTenantScope({ findMembership }) {
@@ -1135,6 +1225,54 @@ export function createPlatformControl({ pool, bootstrapSecret, ownerInviteMailer
           await emailPlatformAdmins((adminEmail) => ownerInviteMailer.sendClientEmailNotice({ email: adminEmail, clientEmail: email, clientName, expiresAt }));
         }
         return { status: 201, body: { token, path, expiresAt, emailedTo: wantsEmail ? email : null, fixedPriority, fixedNeededBy } };
+      }
+
+      if ((route === '/api/platform/system-health' || route.startsWith('/api/platform/system-health?')) && method === 'GET') {
+        const [service, disk, db] = await Promise.all([
+          Promise.resolve(serviceMetrics()),
+          Promise.resolve(diskMetrics()),
+          dbMetrics(pool),
+        ]);
+        const alerts = collectAlerts({ service, disk, db });
+        let notification = { requested: false, sent: false, reason: null };
+        if (alerts.length === 0) {
+          notification = { requested: false, sent: false, reason: 'no_alerts' };
+        } else if (!ownerInviteMailer?.sendSystemAlert) {
+          notification = { requested: true, sent: false, reason: ownerInviteMailer?.error || 'email_not_configured' };
+        } else {
+          const now = Date.now();
+          const dueKinds = alerts.filter((a) => now - (lastSystemAlertAt.get(a.kind) || 0) >= ALERT_COOLDOWN_MS);
+          if (dueKinds.length === 0) {
+            notification = { requested: true, sent: false, reason: 'cooldown' };
+          } else {
+            const recipients = [];
+            const adminEmail = normalizeEmail(admin?.email);
+            if (validEmail(adminEmail)) recipients.push(adminEmail);
+            const extra = String(process.env.PLATFORM_ALERT_EMAIL || '').split(',').map(normalizeEmail).filter(validEmail);
+            for (const email of extra) if (!recipients.includes(email)) recipients.push(email);
+            if (recipients.length === 0) {
+              notification = { requested: true, sent: false, reason: 'no_recipients' };
+            } else {
+              try {
+                const appUrl = String(process.env.PUBLIC_APP_URL || '').trim() || 'https://app.nayotecsolutions.com';
+                await Promise.all(recipients.map((email) => ownerInviteMailer.sendSystemAlert({
+                  email,
+                  alerts: dueKinds,
+                  service,
+                  disk,
+                  db,
+                  thresholdPercent: ALERT_THRESHOLD_PERCENT,
+                  appUrl,
+                })));
+                for (const a of dueKinds) lastSystemAlertAt.set(a.kind, now);
+                notification = { requested: true, sent: true, reason: null, recipients, alertedKinds: dueKinds.map((a) => a.kind) };
+              } catch (error) {
+                notification = { requested: true, sent: false, reason: error instanceof Error ? error.message : String(error) };
+              }
+            }
+          }
+        }
+        return { status: 200, body: { ok: true, checkedAt: new Date().toISOString(), thresholdPercent: ALERT_THRESHOLD_PERCENT, service, disk, db, alerts, notification } };
       }
 
       if (route === '/api/platform/tokens' && method === 'GET') {

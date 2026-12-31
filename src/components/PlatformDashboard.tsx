@@ -1,7 +1,7 @@
 import { FormEvent, ReactNode, useCallback, useEffect, useState } from 'react';
 import {
-  Activity, ArrowDown, ArrowRight, ArrowUp, Ban, Building2, CalendarDays, Check, CheckCheck, CheckCircle2, ChevronDown, CircleAlert, ClipboardList, Copy, Database, GitBranch, KeyRound, Layers, LayoutDashboard, Loader2,
-  LogOut, Link2, Mail, Phone, Pencil, Plus, PlayCircle, RefreshCw, Rocket, ShieldCheck, Sparkles, Trash2, UserRound, Users, XCircle,
+  Activity, ArrowDown, ArrowRight, ArrowUp, Ban, Building2, CalendarDays, Check, CheckCheck, CheckCircle2, ChevronDown, CircleAlert, ClipboardList, Copy, Database, GitBranch, HardDrive, KeyRound, Layers, LayoutDashboard, Loader2,
+  LogOut, Link2, Mail, Phone, Pencil, Plus, PlayCircle, RefreshCw, Rocket, Server, ShieldCheck, Sparkles, Trash2, UserRound, Users, XCircle,
 } from 'lucide-react';
 import { SearchInput } from '@/components/ui';
 import { pharmacyPrefixFromName } from '@/lib/pharmacy-id';
@@ -191,7 +191,7 @@ const ModalShell = ({ children, maxWidth = 'max-w-md' }: { children: ReactNode; 
   </div>
 );
 
-type PlatformView = 'overview' | 'pharmacies' | 'orders' | 'releases' | 'tokens' | 'access' | 'activity';
+type PlatformView = 'overview' | 'pharmacies' | 'orders' | 'releases' | 'tokens' | 'performance' | 'access' | 'activity';
 type PharmacyFilter = 'all' | Tenant['status'];
 type PharmacySort = 'created_at' | 'name' | 'pharmacy_id' | 'status' | 'plan_code';
 type SortDirection = 'asc' | 'desc';
@@ -212,6 +212,7 @@ const NAV_GROUPS: Array<{ label: string; items: NavItem[] }> = [
     items: [
       { id: 'releases', label: 'Releases', icon: Rocket },
       { id: 'tokens', label: 'Subscription tokens', icon: KeyRound },
+      { id: 'performance', label: 'Performance', icon: Server },
     ],
   },
   {
@@ -229,6 +230,7 @@ const VIEW_TITLES: Record<PlatformView, string> = {
   orders: 'Client orders',
   releases: 'Releases & publishing',
   tokens: 'Subscription tokens',
+  performance: 'Performance',
   access: 'Admins & links',
   activity: 'Activity & health',
 };
@@ -700,6 +702,9 @@ export function PlatformDashboard() {
   const [deletingActivity, setDeletingActivity] = useState(false);
   const [autoSuspend, setAutoSuspend] = useState(false);
   const [savingAutoSuspend, setSavingAutoSuspend] = useState(false);
+  const [systemHealth, setSystemHealth] = useState<any>(null);
+  const [loadingHealth, setLoadingHealth] = useState(false);
+  const [healthError, setHealthError] = useState('');
   const [adminOpen, setAdminOpen] = useState(false);
   const [inviteTenant, setInviteTenant] = useState<Tenant | null>(null);
   const [inviteEmail, setInviteEmail] = useState('');
@@ -825,6 +830,24 @@ export function PlatformDashboard() {
       setLoading(false);
     }
   };
+
+  const loadSystemHealth = useCallback(async (notify = false) => {
+    if (!token) return;
+    setLoadingHealth(true);
+    setHealthError('');
+    try {
+      const result = await request<any>(`/api/platform/system-health${notify ? '?notify=1' : ''}`, token);
+      setSystemHealth(result);
+    } catch (cause) {
+      setHealthError(cause instanceof Error ? cause.message : String(cause));
+    } finally {
+      setLoadingHealth(false);
+    }
+  }, [token]);
+
+  useEffect(() => {
+    if (view === 'performance' && token) void loadSystemHealth(true);
+  }, [view, token, loadSystemHealth]);
 
   const updateAutoSuspend = async (next: boolean) => {
     setSavingAutoSuspend(true);
@@ -2179,6 +2202,88 @@ export function PlatformDashboard() {
               </div>
             </div>
           )}
+          {view === 'performance' && (() => {
+            const fmtBytes = (n: number | null | undefined) => {
+              const v = Number(n);
+              if (!Number.isFinite(v) || v < 0) return 'n/a';
+              const units = ['B', 'KB', 'MB', 'GB', 'TB'];
+              let i = 0; let x = v;
+              while (x >= 1024 && i < units.length - 1) { x /= 1024; i += 1; }
+              return `${x >= 10 || i === 0 ? x.toFixed(0) : x.toFixed(1)} ${units[i]}`;
+            };
+            const pctColor = (pct: number | null | undefined) => !Number.isFinite(Number(pct)) ? 'bg-slate-300' : Number(pct) >= 80 ? 'bg-rose-500' : Number(pct) >= 50 ? 'bg-amber-500' : 'bg-emerald-500';
+            const pctText = (pct: number | null | undefined) => !Number.isFinite(Number(pct)) ? 'text-slate-500' : Number(pct) >= 80 ? 'text-rose-700' : Number(pct) >= 50 ? 'text-amber-700' : 'text-emerald-700';
+            const MetricCard = ({ icon, title, used, total, pct, detail, note }: { icon: ReactNode; title: string; used: string; total?: string; pct?: number | null; detail?: string; note?: string }) => (
+              <div className="rounded-2xl border border-slate-200 bg-white p-4 shadow-sm">
+                <div className="flex items-start justify-between gap-3">
+                  <div className="flex items-center gap-2 text-sm font-semibold text-slate-800"><span className="text-slate-500">{icon}</span>{title}</div>
+                  <span className={`text-xs font-semibold ${pctText(pct)}`}>{Number.isFinite(Number(pct)) ? `${pct}%` : 'n/a'}</span>
+                </div>
+                <div className="mt-2 text-lg font-bold tracking-tight text-slate-950">{used}{total ? <span className="text-sm font-medium text-slate-400"> / {total}</span> : null}</div>
+                <div className="mt-3 h-2 overflow-hidden rounded-full bg-slate-100"><div className={`h-full rounded-full ${pctColor(pct)}`} style={{ width: `${Math.max(0, Math.min(100, Number(pct) || 0))}%` }} /></div>
+                {detail && <p className="mt-2 text-xs text-slate-500">{detail}</p>}
+                {note && <p className="mt-1 text-[11px] leading-4 text-slate-400">{note}</p>}
+              </div>
+            );
+            const s = systemHealth?.service || {};
+            const d = systemHealth?.disk || {};
+            const db = systemHealth?.db || {};
+            const alerts = (systemHealth?.alerts || []) as Array<{ kind: string; message: string }>;
+            const threshold = Number(systemHealth?.thresholdPercent || 50);
+            return (
+              <div>
+                <div className="mb-4 flex flex-wrap items-end justify-between gap-3">
+                  <div>
+                    <p className="text-xs font-semibold uppercase tracking-[0.16em] text-teal-700">Hosting health</p>
+                    <h1 className="mt-1.5 text-2xl font-bold tracking-tight text-slate-950 sm:text-3xl">Performance</h1>
+                    <p className="mt-1 text-sm text-slate-500">Track web service, disk, and database usage. Alerts trigger when usage goes above {threshold}%.</p>
+                  </div>
+                  <div className="flex items-center gap-2">
+                    {systemHealth?.checkedAt && <span className="text-xs text-slate-400">Checked {new Date(systemHealth.checkedAt).toLocaleString()}</span>}
+                    <button type="button" className={secondaryButtonClass} onClick={() => void loadSystemHealth(true)} disabled={loadingHealth}>
+                      <RefreshCw size={14} className={loadingHealth ? 'animate-spin' : ''} />{loadingHealth ? 'Checking...' : 'Refresh & check'}
+                    </button>
+                  </div>
+                </div>
+
+                {healthError && <div role="alert" className="mb-4 flex items-start gap-2 rounded-xl border border-red-200 bg-red-50 p-3 text-sm text-red-800"><CircleAlert size={16} className="mt-0.5 shrink-0" />{healthError}</div>}
+
+                {alerts.length > 0 ? (
+                  <div className="mb-4 rounded-xl border border-amber-200 bg-amber-50 p-4">
+                    <div className="flex items-start gap-2 text-amber-900">
+                      <CircleAlert size={16} className="mt-0.5 shrink-0" />
+                      <div>
+                        <p className="text-sm font-semibold">Usage above {threshold}%</p>
+                        <ul className="mt-1 list-disc pl-4 text-sm">{alerts.map((a) => <li key={a.kind}>{a.message}</li>)}</ul>
+                        <p className="mt-2 text-xs text-amber-800">
+                          {systemHealth?.notification?.sent ? `Email alert sent to ${(systemHealth.notification.recipients || []).join(', ')}.` : systemHealth?.notification?.requested ? `Email alert not sent (${systemHealth.notification.reason || 'unknown reason'}).` : 'Refresh to send an email alert (30 min cooldown).'}
+                        </p>
+                      </div>
+                    </div>
+                  </div>
+                ) : systemHealth ? (
+                  <div className="mb-4 rounded-xl border border-emerald-200 bg-emerald-50 p-3 text-sm text-emerald-800">All tracked resources are below {threshold}%.</div>
+                ) : null}
+
+                <div className="grid gap-4 sm:grid-cols-2 xl:grid-cols-4">
+                  <MetricCard icon={<Server size={16} />} title="Web service memory" used={fmtBytes(s.rssBytes)} total={Number.isFinite(s.memoryLimitBytes) ? fmtBytes(s.memoryLimitBytes) : undefined} pct={s.memoryUsedPercent} detail={`Uptime ${Math.floor((Number(s.uptimeSeconds) || 0) / 3600)}h ${Math.floor(((Number(s.uptimeSeconds) || 0) % 3600) / 60)}m`} note={Number.isFinite(s.memoryLimitBytes) ? `Limit from WEB_MEMORY_LIMIT_MB (${Math.round(Number(s.memoryLimitBytes) / 1024 / 1024)} MB).` : 'Set WEB_MEMORY_LIMIT_MB for an exact %.'} />
+                  <MetricCard icon={<HardDrive size={16} />} title="Disk usage" used={fmtBytes(d.usedBytes)} total={Number.isFinite(d.totalBytes) ? fmtBytes(d.totalBytes) : undefined} pct={d.usedPercent} detail={d.path ? `Path: ${d.path}` : undefined} note={d.note || 'Persistent disk/storage used by the app.'} />
+                  <MetricCard icon={<Database size={16} />} title="Database connections" used={String(db.connections ?? 'n/a')} total={Number.isFinite(db.maxConnections) ? String(db.maxConnections) : undefined} pct={db.connectionsPercent} detail={db.name ? `DB: ${db.name}` : undefined} note={db.version ? `Postgres ${db.version}` : db.error || 'Connection usage vs max_connections.'} />
+                  <MetricCard icon={<Database size={16} />} title="Database size" used={fmtBytes(db.sizeBytes)} pct={null} detail={db.error ? `Error: ${db.error}` : 'Storage used by the database.'} note="Upgrade plan/storage before the database limit is reached." />
+                </div>
+
+                <div className="mt-4 rounded-2xl border border-slate-200 bg-white p-4 shadow-sm">
+                  <h2 className="text-sm font-semibold text-slate-900">How email alerts work</h2>
+                  <ul className="mt-2 space-y-1 text-sm text-slate-600">
+                    <li>When this page is opened/refreshed, the server checks usage and sends an email alert if any tracked metric is above {threshold}%.</li>
+                    <li>Alerts go to the signed-in admin email. You can also set <span className="font-mono text-xs">PLATFORM_ALERT_EMAIL</span> in Render env for extra recipients.</li>
+                    <li>Cooldown: one alert per metric every 30 minutes (prevents spam).</li>
+                    <li>For full Render CPU/instance graphs, use the Render Metrics tabs (web service / database) linked in your setup.</li>
+                  </ul>
+                </div>
+              </div>
+            );
+          })()}
           {view === 'tokens' && (
             <div>
               <div className="mb-4 flex flex-wrap items-end justify-between gap-3">

@@ -40,7 +40,7 @@ const escapeHtml = (value) => String(value).replace(/[&<>"']/g, (character) => (
 })[character]);
 
 function unconfigured(error) {
-  return { error, send: null, sendPasswordReset: null, sendTenantPasswordReset: null, sendUrsLink: null, sendOrderNotification: null, sendClientEmailNotice: null, sendSubscriptionReminder: null, sendSubscriptionExpiryNotice: null };
+  return { error, send: null, sendPasswordReset: null, sendTenantPasswordReset: null, sendUrsLink: null, sendOrderNotification: null, sendClientEmailNotice: null, sendSubscriptionReminder: null, sendSubscriptionExpiryNotice: null, sendSystemAlert: null };
 }
 
 function parseSender(value) {
@@ -391,6 +391,44 @@ export function createOwnerInviteMailer(env = process.env, fetchImpl = globalThi
           `<table cellpadding="6" style="border-collapse:collapse">${rows.map(([label, value]) => `<tr><td style="vertical-align:top;color:#64748b"><strong>${escapeHtml(label)}</strong></td><td>${escapeHtml(value)}</td></tr>`).join('')}</table>`,
           '<p>Review it and disconnect the pharmacy if it should not keep access:</p>',
           `<p><a href="${escapeHtml(dashboardUrl)}">Open the pharmacies dashboard</a></p>`,
+        ].join('\n'),
+      });
+    },
+    sendSystemAlert: async ({ email, alerts = [], service = {}, disk = {}, db = {}, thresholdPercent = 50, appUrl: alertAppUrl }) => {
+      const dashboardUrl = new URL('/platform', alertAppUrl || appUrl).toString();
+      const fmtBytes = (n) => {
+        const v = Number(n);
+        if (!Number.isFinite(v) || v < 0) return 'n/a';
+        const units = ['B', 'KB', 'MB', 'GB', 'TB'];
+        let i = 0; let x = v;
+        while (x >= 1024 && i < units.length - 1) { x /= 1024; i += 1; }
+        return `${x >= 10 || i === 0 ? x.toFixed(0) : x.toFixed(1)} ${units[i]}`;
+      };
+      const rows = [
+        ['Alert threshold', `${thresholdPercent}%`],
+        ...alerts.map((a) => ['Alert', a.message]),
+        ['Web memory (RSS)', `${fmtBytes(service.rssBytes)}${Number.isFinite(service.memoryLimitBytes) ? ` of ${fmtBytes(service.memoryLimitBytes)} (${service.memoryUsedPercent}%)` : ''}`],
+        ['Disk used', `${fmtBytes(disk.usedBytes)}${Number.isFinite(disk.totalBytes) ? ` of ${fmtBytes(disk.totalBytes)} (${disk.usedPercent}%)` : ''}`],
+        ['Database size', fmtBytes(db.sizeBytes)],
+        ['DB connections', Number.isFinite(db.connections) ? `${db.connections}${Number.isFinite(db.maxConnections) ? ` of ${db.maxConnections} (${db.connectionsPercent}%)` : ''}` : 'n/a'],
+        ['Checked at', new Date().toISOString()],
+      ];
+      await send({
+        email,
+        subject: `Pharmacy Manager alert: usage above ${thresholdPercent}%`,
+        text: [
+          'A Pharmacy Manager hosting resource is above the alert threshold.',
+          '',
+          ...rows.map(([label, value]) => `${label}: ${value}`),
+          '',
+          'Open the admin portal to review performance:',
+          dashboardUrl,
+        ].join('\n'),
+        html: [
+          `<p>A Pharmacy Manager hosting resource is above the <strong>${escapeHtml(String(thresholdPercent))}%</strong> alert threshold.</p>`,
+          `<table cellpadding="6" style="border-collapse:collapse">${rows.map(([label, value]) => `<tr><td style="vertical-align:top;color:#64748b"><strong>${escapeHtml(label)}</strong></td><td>${escapeHtml(String(value ?? ''))}</td></tr>`).join('')}</table>`,
+          '<p>Open the admin portal to review performance:</p>',
+          `<p><a href="${escapeHtml(dashboardUrl)}">Open admin portal</a></p>`,
         ].join('\n'),
       });
     },
