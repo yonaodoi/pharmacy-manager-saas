@@ -2408,14 +2408,14 @@ export function PlatformDashboard() {
                   <div className="flex flex-wrap items-start justify-between gap-3">
                     <div>
                       <h2 className="text-sm font-semibold text-slate-900">Data backups (pharmacy-wise)</h2>
-                      <p className="mt-1 text-sm text-slate-600">Automatic JSON exports run every minute on the server disk, in separate folders per pharmacy.</p>
+                      <p className="mt-1 text-sm text-slate-600">Automatic JSON exports run every 15 minutes on the server disk, in separate folders per pharmacy.</p>
                       <p className="mt-1 text-xs text-slate-500">Server folder: <span className="font-mono">{backupStatus?.backupDir || '/var/data/platform-backups'}</span></p>
                       {backupStatus?.latest?.exportedAt && <p className="mt-1 text-xs text-slate-500">Last backup: {new Date(backupStatus.latest.exportedAt).toLocaleString()} ({backupStatus.latest.tenantCount ?? 0} pharmacies)</p>}
                       {backupMsg && <p className="mt-2 text-xs text-slate-700">{backupMsg}</p>}
                     </div>
                     <button type="button" className={secondaryButtonClass} onClick={() => void runBackupNow()} disabled={backupBusy}><RefreshCw size={14} className={backupBusy ? 'animate-spin' : ''} />{backupBusy ? 'Backing up...' : 'Run backup now'}</button>
                   </div>
-                  <p className="mt-3 text-xs text-amber-700">Note: per-minute backups can fill disk quickly. Keep retention small and download/copy important backups off the server (e.g. Google Drive) regularly.</p>
+                  <p className="mt-3 text-xs text-amber-700">Backups are kept with limited retention to protect disk space. Download/copy important backups off the server (e.g. Google Drive) regularly.</p>
                 </div>
               </div>
             );

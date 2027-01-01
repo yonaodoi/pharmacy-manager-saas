@@ -200,7 +200,7 @@ if (platformPool && typeof platformControl.runDataBackup === 'function') {
     }
   };
   setTimeout(() => { void runDataBackup(); }, 60_000).unref?.();
-  setInterval(() => { void runDataBackup(); }, 60 * 1000).unref?.();
+  setInterval(() => { void runDataBackup(); }, 15 * 60 * 1000).unref?.();
 }
 const tenantBusinessStore = platformPool ? createTenantBusinessStore(platformPool) : null;
 const tenantBusinessApi = tenantBusinessStore ? createTenantBusinessApi(tenantBusinessStore) : null;
