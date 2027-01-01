@@ -4658,6 +4658,7 @@ async function routeRequest(req, res) {
       identity = await resolveTenantRequestIdentity(platformPool, req.headers);
     } catch (error) {
       if (error?.code === 'tenant_signin_required' || error?.code === 'tenant_storage_unconfigured') return handleRequest(req, res);
+      if (route === '/api/auth/session' && error?.code === 'tenant_session_invalid') return handleRequest(req, res);
       const result = tenantRequestError(error);
       return writeJson(req, res, result.status, result.body);
     }
