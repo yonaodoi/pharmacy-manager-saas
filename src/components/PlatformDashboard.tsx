@@ -1439,7 +1439,7 @@ export function PlatformDashboard() {
           <section className="flex items-center px-5 py-9 sm:px-10 lg:px-12">
             <div className="mx-auto w-full max-w-md">
               <div className="mb-7 flex items-center gap-3 lg:hidden">
-                <span className="flex h-11 w-11 items-center justify-center rounded-xl bg-indigo-700 text-white"><ShieldCheck size={20} /></span>
+                <span className="flex h-11 w-11 items-center justify-center rounded-xl bg-gradient-to-br from-amber-300 via-fuchsia-500 to-indigo-500 text-white shadow-sm"><ShieldCheck size={20} /></span>
                 <div><div className="font-semibold text-slate-900">Pharmacy platform</div><div className="text-xs text-slate-500">Control plane</div></div>
               </div>
               <div className="mb-6">
@@ -1845,7 +1845,7 @@ export function PlatformDashboard() {
                   <SearchInput value={pharmacyQuery} onChange={setPharmacyQuery} placeholder="Search pharmacies, IDs, packages or owners" className="min-w-[220px] flex-1" />
                   <div className="flex flex-wrap items-center gap-1.5" role="group" aria-label="Filter pharmacies by status">
                     {pharmacyStatusOptions.map((option) => (
-                      <button key={option.id} type="button" aria-pressed={pharmacyFilter === option.id} onClick={() => setPharmacyFilter(option.id)} className={`inline-flex items-center gap-1.5 rounded-lg px-2.5 py-1.5 text-xs font-semibold transition ${pharmacyFilter === option.id ? 'bg-indigo-700 text-white shadow-sm' : 'bg-slate-100 text-slate-600 hover:bg-slate-200 hover:text-slate-900'}`}>
+                      <button key={option.id} type="button" aria-pressed={pharmacyFilter === option.id} onClick={() => setPharmacyFilter(option.id)} className={`inline-flex items-center gap-1.5 rounded-lg px-2.5 py-1.5 text-xs font-semibold transition ${pharmacyFilter === option.id ? 'bg-gradient-to-r from-indigo-600 to-violet-600 text-white shadow-sm' : 'bg-slate-100 text-slate-600 hover:bg-slate-200 hover:text-slate-900'}`}>
                         {option.label}
                         <span className={`rounded-full px-1.5 py-0.5 text-[10px] tabular-nums ${pharmacyFilter === option.id ? 'bg-white/20 text-white' : 'bg-white text-slate-500'}`}>{option.count}</span>
                       </button>
@@ -2188,7 +2188,7 @@ export function PlatformDashboard() {
                   </div>
                   <div className="mt-3 flex flex-wrap gap-1.5" role="group" aria-label="Filter client orders by status">
                     {orderFilterOptions.map((option) => (
-                      <button key={option.id} type="button" aria-pressed={orderFilter === option.id} onClick={() => setOrderFilter(option.id)} className={`inline-flex items-center gap-1.5 rounded-lg px-2.5 py-1.5 text-xs font-semibold transition ${orderFilter === option.id ? 'bg-indigo-700 text-white shadow-sm' : 'bg-slate-100 text-slate-600 hover:bg-slate-200 hover:text-slate-900'}`}>
+                      <button key={option.id} type="button" aria-pressed={orderFilter === option.id} onClick={() => setOrderFilter(option.id)} className={`inline-flex items-center gap-1.5 rounded-lg px-2.5 py-1.5 text-xs font-semibold transition ${orderFilter === option.id ? 'bg-gradient-to-r from-indigo-600 to-violet-600 text-white shadow-sm' : 'bg-slate-100 text-slate-600 hover:bg-slate-200 hover:text-slate-900'}`}>
                         {option.label}
                         <span className={`rounded-full px-1.5 py-0.5 text-[10px] tabular-nums ${orderFilter === option.id ? 'bg-white/20 text-white' : 'bg-white text-slate-500'}`}>{orderCounts[option.id]}</span>
                       </button>
@@ -2360,9 +2360,9 @@ export function PlatformDashboard() {
                 <section className="rounded-2xl border border-slate-200/80 bg-white p-4 shadow-sm sm:p-5">
                   <h2 className="text-base font-bold tracking-tight text-slate-950">How updates reach users</h2>
                   <ol className="mt-4 space-y-4 text-sm leading-6 text-slate-600">
-                    <li className="flex gap-3"><span className="flex h-6 w-6 shrink-0 items-center justify-center rounded-full bg-indigo-700 text-xs font-bold text-white">1</span><span><strong className="font-semibold text-slate-900">Release the code.</strong> New code is pushed to the connected GitHub <code className="rounded bg-slate-50 px-1.5 py-0.5 font-mono text-xs ring-1 ring-slate-200">main</code> branch.</span></li>
-                    <li className="flex gap-3"><span className="flex h-6 w-6 shrink-0 items-center justify-center rounded-full bg-indigo-700 text-xs font-bold text-white">2</span><span><strong className="font-semibold text-slate-900">Deploy to all users.</strong> Render builds and deploys automatically, or use <strong className="font-semibold text-slate-900">Publish latest release</strong> to redeploy the latest main commit.</span></li>
-                    <li className="flex gap-3"><span className="flex h-6 w-6 shrink-0 items-center justify-center rounded-full bg-indigo-700 text-xs font-bold text-white">3</span><span><strong className="font-semibold text-slate-900">Users get the new version.</strong> Every hosted user loads the new deployment; open tabs reload automatically when a new deployment version is detected (after finishing any sale in progress).</span></li>
+                    <li className="flex gap-3"><span className="flex h-6 w-6 shrink-0 items-center justify-center rounded-full bg-gradient-to-r from-indigo-600 to-fuchsia-600 text-xs font-bold text-white">1</span><span><strong className="font-semibold text-slate-900">Release the code.</strong> New code is pushed to the connected GitHub <code className="rounded bg-slate-50 px-1.5 py-0.5 font-mono text-xs ring-1 ring-slate-200">main</code> branch.</span></li>
+                    <li className="flex gap-3"><span className="flex h-6 w-6 shrink-0 items-center justify-center rounded-full bg-gradient-to-r from-indigo-600 to-fuchsia-600 text-xs font-bold text-white">2</span><span><strong className="font-semibold text-slate-900">Deploy to all users.</strong> Render builds and deploys automatically, or use <strong className="font-semibold text-slate-900">Publish latest release</strong> to redeploy the latest main commit.</span></li>
+                    <li className="flex gap-3"><span className="flex h-6 w-6 shrink-0 items-center justify-center rounded-full bg-gradient-to-r from-indigo-600 to-fuchsia-600 text-xs font-bold text-white">3</span><span><strong className="font-semibold text-slate-900">Users get the new version.</strong> Every hosted user loads the new deployment; open tabs reload automatically when a new deployment version is detected (after finishing any sale in progress).</span></li>
                   </ol>
                   <p className="mt-5 border-t border-slate-200 pt-4 text-xs leading-5 text-slate-500"><strong className="font-semibold text-slate-700">Local pharmacy computers:</strong> the update .zip installer in Admin Controls, Updates remains separate and installs only on that main computer; hosted users do not download that zip.</p>
                 </section>
