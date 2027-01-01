@@ -9,7 +9,13 @@ function b64url(input) {
   return buf.toString('base64').replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/g, '');
 }
 
-function parseServiceAccount(env = process.env) {
+function parseAuth(env = process.env) {
+  const clientId = String(env.GOOGLE_DRIVE_CLIENT_ID || '').trim();
+  const clientSecret = String(env.GOOGLE_DRIVE_CLIENT_SECRET || '').trim();
+  const refreshToken = String(env.GOOGLE_DRIVE_REFRESH_TOKEN || '').trim();
+  if (clientId && clientSecret && refreshToken) {
+    return { type: 'oauth', clientId, clientSecret, refreshToken };
+  }
   const raw = String(env.GOOGLE_DRIVE_SERVICE_ACCOUNT_JSON || '').trim();
   if (!raw) return null;
   try {
@@ -17,21 +23,34 @@ function parseServiceAccount(env = process.env) {
     const email = String(json.client_email || '').trim();
     const key = String(json.private_key || '').replace(/\\n/g, '\n').trim();
     if (!email || !key) return null;
-    return { email, key };
+    return { type: 'service_account', email, key };
   } catch {
     return null;
   }
 }
 
-async function getAccessToken(sa, fetchImpl) {
+async function getAccessToken(auth, fetchImpl) {
+  if (auth.type === 'oauth') {
+    const body = new URLSearchParams({
+      client_id: auth.clientId,
+      client_secret: auth.clientSecret,
+      refresh_token: auth.refreshToken,
+      grant_type: 'refresh_token',
+    });
+    const res = await fetchImpl(TOKEN_URL, { method: 'POST', headers: { 'Content-Type': 'application/x-www-form-urlencoded' }, body, signal: AbortSignal.timeout(20000) });
+    if (!res.ok) throw new Error(`Google OAuth token refresh failed (${res.status})`);
+    const data = await res.json();
+    if (!data?.access_token) throw new Error('Google OAuth token response missing access_token');
+    return data.access_token;
+  }
   const now = Math.floor(Date.now() / 1000);
   const header = { alg: 'RS256', typ: 'JWT' };
-  const claim = { iss: sa.email, scope: 'https://www.googleapis.com/auth/drive', aud: TOKEN_URL, iat: now, exp: now + 3600 };
+  const claim = { iss: auth.email, scope: 'https://www.googleapis.com/auth/drive', aud: TOKEN_URL, iat: now, exp: now + 3600 };
   const unsigned = `${b64url(header)}.${b64url(claim)}`;
   const signer = crypto.createSign('RSA-SHA256');
   signer.update(unsigned);
   signer.end();
-  const sig = signer.sign(sa.key).toString('base64').replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/g, '');
+  const sig = signer.sign(auth.key).toString('base64').replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/g, '');
   const jwt = `${unsigned}.${sig}`;
   const body = new URLSearchParams({ grant_type: 'urn:ietf:params:oauth:grant-type:jwt-bearer', assertion: jwt });
   const res = await fetchImpl(TOKEN_URL, { method: 'POST', headers: { 'Content-Type': 'application/x-www-form-urlencoded' }, body, signal: AbortSignal.timeout(20000) });
@@ -85,16 +104,16 @@ async function uploadJson(fetchImpl, token, { parentId, name, content, fileId = 
 }
 
 export function createGoogleDriveBackup(env = process.env, fetchImpl = globalThis.fetch) {
-  const sa = parseServiceAccount(env);
+  const auth = parseAuth(env);
   const folderId = String(env.GOOGLE_DRIVE_BACKUP_FOLDER_ID || '').trim();
-  if (!sa || !folderId) return { enabled: false, error: !sa ? 'GOOGLE_DRIVE_SERVICE_ACCOUNT_JSON not configured' : 'GOOGLE_DRIVE_BACKUP_FOLDER_ID not configured' };
+  if (!auth || !folderId) return { enabled: false, error: !auth ? 'Google Drive not configured (set OAuth refresh token or service account JSON)' : 'GOOGLE_DRIVE_BACKUP_FOLDER_ID not configured' };
   if (typeof fetchImpl !== 'function') return { enabled: false, error: 'fetch unavailable' };
 
   return {
     enabled: true,
     error: null,
     async uploadTenantSnapshot({ pharmacyId, fileName, json }) {
-      const token = await getAccessToken(sa, fetchImpl);
+      const token = await getAccessToken(auth, fetchImpl);
       const safePharmacy = String(pharmacyId || 'unknown').replace(/[^a-zA-Z0-9._-]+/g, '_');
       const pharmacyFolderId = await ensureFolder(fetchImpl, token, folderId, safePharmacy);
       const existing = await findFile(fetchImpl, token, pharmacyFolderId, fileName);
