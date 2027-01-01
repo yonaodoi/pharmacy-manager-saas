@@ -3166,7 +3166,7 @@ function rpc(auth, name, args) {
       const password = String(args.p_new_password || '');
       const confirmedPassword = String(args.p_confirm_password || '');
       if (password && password.length < 6) fail('Password must be at least 6 characters.');
-      if (password !== confirmedPassword) fail('The two new passwords do not match.');
+      if (confirmedPassword && password !== confirmedPassword) fail('The two new passwords do not match.');
       const emailChanged = email !== String(user.email || '').trim().toLowerCase();
       const usernameChanged = username !== String(user.username || '').trim().toLowerCase();
       const nameChanged = fullName !== String(target.full_name || '');
@@ -3209,7 +3209,7 @@ function rpc(auth, name, args) {
       const password = String(args.p_new_password || '');
       const confirmedPassword = String(args.p_confirm_password || '');
       if (password && password.length < 6) fail('The new password must be at least 6 characters.');
-      if (password !== confirmedPassword) fail('The two new passwords do not match.');
+      if (confirmedPassword && password !== confirmedPassword) fail('The two new passwords do not match.');
       const emailChanged = email !== String(user.email || '').trim().toLowerCase();
       const usernameChanged = username !== String(user.username || '').trim().toLowerCase();
       const nameChanged = fullName !== String(profile.full_name || '');
