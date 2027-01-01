@@ -726,6 +726,8 @@ export function PlatformDashboard() {
   const [tenantDataType, setTenantDataType] = useState('');
   const [tenantDataRecords, setTenantDataRecords] = useState<Array<{ record_id: string; updated_at: string | null; data: unknown }>>([]);
   const [tenantDataError, setTenantDataError] = useState('');
+  const [tenantBackups, setTenantBackups] = useState<{ hasLatest: boolean; snapshots: string[]; backupDir: string | null } | null>(null);
+  const [restoreBusy, setRestoreBusy] = useState(false);
   const [issuedToken, setIssuedToken] = useState<{ tenantName: string; token: string; label: string } | null>(null);
   const [createOpen, setCreateOpen] = useState(false);
   const [tenantName, setTenantName] = useState('');
@@ -1040,7 +1042,9 @@ export function PlatformDashboard() {
     setTenantDataRecords([]);
     setTenantDataType('');
     setTenantDataError('');
+    setTenantBackups(null);
     setTenantDataLoading(true);
+    void loadTenantBackups(tenant);
     try {
       const result = await request<{ summary: Array<{ record_type: string; count: number; latest_at: string | null }> }>(`/api/platform/tenants/${tenant.id}/data`, token);
       setTenantDataSummary(result.summary || []);
@@ -1051,6 +1055,43 @@ export function PlatformDashboard() {
     }
   };
 
+
+  const loadTenantBackups = async (tenant: Tenant) => {
+    try {
+      const result = await request<{ hasLatest: boolean; snapshots: string[]; backupDir: string | null }>(`/api/platform/tenants/${tenant.id}/backups`, token);
+      setTenantBackups({ hasLatest: Boolean(result.hasLatest), snapshots: Array.isArray(result.snapshots) ? result.snapshots : [], backupDir: result.backupDir || null });
+    } catch {
+      setTenantBackups(null);
+    }
+  };
+
+  const restoreTenantBackup = async (tenant: Tenant, snapshot = 'latest.json') => {
+    const typed = window.prompt(`Restore ${tenant.name} (${tenant.pharmacy_id}) from backup "${snapshot}"? This will REPLACE this pharmacy's current data. Type the pharmacy ID to confirm:`, '');
+    if (!typed) return;
+    if (typed.trim().toUpperCase() !== String(tenant.pharmacy_id || '').trim().toUpperCase()) {
+      setTenantDataError('Restore cancelled: pharmacy ID did not match.');
+      return;
+    }
+    setRestoreBusy(true);
+    setTenantDataError('');
+    try {
+      const result = await request<{ ok: boolean; restoredRecords: number; preRestoreSnapshot: string; sourceExportedAt?: string | null }>(`/api/platform/tenants/${tenant.id}/restore`, token, {
+        method: 'POST',
+        body: JSON.stringify({ confirmPharmacyId: typed.trim(), snapshot }),
+      });
+      await loadTenantBackups(tenant);
+      // refresh summary
+      const summary = await request<{ summary: Array<{ record_type: string; count: number; latest_at: string | null }> }>(`/api/platform/tenants/${tenant.id}/data`, token);
+      setTenantDataSummary(summary.summary || []);
+      setTenantDataType('');
+      setTenantDataRecords([]);
+      setMessage(`Restored ${tenant.pharmacy_id} from ${snapshot} (${result.restoredRecords} records). Safety backup saved: ${result.preRestoreSnapshot}.`);
+    } catch (cause) {
+      setTenantDataError(cause instanceof Error ? cause.message : String(cause));
+    } finally {
+      setRestoreBusy(false);
+    }
+  };
   const loadTenantDataType = async (tenant: Tenant, recordType: string) => {
     setTenantDataType(recordType);
     setTenantDataRecords([]);
@@ -2687,7 +2728,12 @@ export function PlatformDashboard() {
             {!tenantDataLoading && !tenantDataType && (
               <div>
                 <div className="mb-3 flex flex-wrap items-center justify-between gap-2">
-                  <p className="text-sm text-slate-600">Stored record types for this pharmacy (read-only).</p>
+                  <div>
+                    <p className="text-sm text-slate-600">Stored record types for this pharmacy (read-only).</p>
+                    <p className="mt-1 text-xs text-slate-500">Restore uses server backup files for this pharmacy only. A safety snapshot is saved before restore.</p>
+                  </div>
+                  <div className="flex flex-wrap items-center gap-2">
+                  <button type="button" className={secondaryButtonClass} disabled={!tenantBackups?.hasLatest || restoreBusy} onClick={() => dataTenant && void restoreTenantBackup(dataTenant, 'latest.json')}>{restoreBusy ? <Loader2 size={14} className="animate-spin" /> : <RefreshCw size={14} />}Restore latest backup</button>
                   <button type="button" className={secondaryButtonClass} disabled={!tenantDataSummary.length} onClick={async () => {
                     if (!dataTenant) return;
                     setTenantDataLoading(true); setTenantDataError('');
@@ -2702,6 +2748,7 @@ export function PlatformDashboard() {
                     } catch (cause) { setTenantDataError(cause instanceof Error ? cause.message : String(cause)); }
                     finally { setTenantDataLoading(false); }
                   }}><Download size={14} />Download all JSON</button>
+                  </div>
                 </div>
                 <div className="overflow-x-auto rounded-xl border border-slate-200">
                   <table className="w-full text-left text-sm">

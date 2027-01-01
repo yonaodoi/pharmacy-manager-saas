@@ -1204,6 +1204,109 @@ export function createPlatformControl({ pool, bootstrapSecret, ownerInviteMailer
         return { status: 200, body: { tenant: exists.rows[0], summary } };
       }
 
+      const tenantBackupsRoute = /^\/api\/platform\/tenants\/([0-9a-f-]+)\/backups$/.exec(route);
+      if (tenantBackupsRoute && method === 'GET') {
+        const [, tenantId] = tenantBackupsRoute;
+        const exists = await pool.query('SELECT id, name, pharmacy_id, slug FROM pharmacy_tenants WHERE id = $1', [tenantId]);
+        if (!exists.rowCount) return apiError(404, 'Tenant not found.');
+        const tenant = exists.rows[0];
+        const safeName = String(tenant.pharmacy_id || tenant.slug || tenant.id).replace(/[^a-zA-Z0-9._-]+/g, '_');
+        const tenantDir = backupDir ? path.join(backupDir, safeName) : null;
+        let snapshots = [];
+        let hasLatest = false;
+        if (tenantDir) {
+          try {
+            const names = await fs.promises.readdir(tenantDir);
+            hasLatest = names.includes('latest.json');
+            snapshots = names
+              .filter((n) => /^\d{4}-\d{2}-\d{2}T.*\.json$/.test(n) || /^pre-restore-.*\.json$/.test(n))
+              .sort()
+              .reverse()
+              .slice(0, 30);
+          } catch {}
+        }
+        return { status: 200, body: { tenant, backupDir: tenantDir, hasLatest, snapshots } };
+      }
+
+      const tenantRestoreRoute = /^\/api\/platform\/tenants\/([0-9a-f-]+)\/restore$/.exec(route);
+      if (tenantRestoreRoute && method === 'POST') {
+        if (!backupDir) return apiError(503, 'Backup directory is not configured.');
+        const [, tenantId] = tenantRestoreRoute;
+        const exists = await pool.query('SELECT id, name, pharmacy_id, slug FROM pharmacy_tenants WHERE id = $1', [tenantId]);
+        if (!exists.rowCount) return apiError(404, 'Tenant not found.');
+        const tenant = exists.rows[0];
+        const confirm = String(body?.confirmPharmacyId || '').trim().toUpperCase();
+        const expected = String(tenant.pharmacy_id || '').trim().toUpperCase();
+        if (!confirm || !expected || confirm !== expected) {
+          return apiError(400, `Type the pharmacy ID (${tenant.pharmacy_id}) to confirm restore.`);
+        }
+        const requested = String(body?.snapshot || 'latest.json').trim();
+        if (!/^(latest\.json|(\d{4}-\d{2}-\d{2}T.*|pre-restore-.*)\.json)$/.test(requested) || requested.includes('/') || requested.includes('\\')) {
+          return apiError(400, 'Invalid backup snapshot name.');
+        }
+        const safeName = String(tenant.pharmacy_id || tenant.slug || tenant.id).replace(/[^a-zA-Z0-9._-]+/g, '_');
+        const tenantDir = path.join(backupDir, safeName);
+        const sourcePath = path.join(tenantDir, requested);
+        let payload;
+        try {
+          payload = JSON.parse(await fs.promises.readFile(sourcePath, 'utf8'));
+        } catch {
+          return apiError(404, 'Backup snapshot was not found for this pharmacy.');
+        }
+        const records = Array.isArray(payload?.records) ? payload.records : null;
+        if (!records) return apiError(400, 'Backup file is invalid (missing records).');
+        const payloadTenantId = String(payload?.tenant?.id || '');
+        const payloadPharmacyId = String(payload?.tenant?.pharmacy_id || '').trim().toUpperCase();
+        if (payloadTenantId && payloadTenantId !== tenant.id) return apiError(400, 'Backup belongs to a different pharmacy.');
+        if (payloadPharmacyId && payloadPharmacyId !== expected) return apiError(400, 'Backup belongs to a different pharmacy.');
+        const cleaned = [];
+        const seen = new Set();
+        for (const rec of records) {
+          const recordType = String(rec?.record_type || '');
+          const recordId = String(rec?.record_id ?? '');
+          if (!recordType || !recordId) continue;
+          if (!/^[a-z_]+$/.test(recordType)) continue;
+          const key = recordType + ':' + recordId;
+          if (seen.has(key)) continue;
+          seen.add(key);
+          const data = rec?.data && typeof rec.data === 'object' && !Array.isArray(rec.data) ? rec.data : null;
+          if (!data) continue;
+          cleaned.push({ recordType, recordId, data: JSON.stringify(data) });
+        }
+
+        // Safety snapshot of current live data before overwrite.
+        await fs.promises.mkdir(tenantDir, { recursive: true });
+        const preRestore = await transaction(async (client) => {
+          await client.query("SELECT set_config('app.tenant_id', $1, true)", [tenantId]);
+          const current = await client.query(`SELECT record_type, record_id, data, updated_at FROM tenant_business_records WHERE tenant_id = $1 ORDER BY record_type, record_id`, [tenantId]);
+          return { exportedAt: new Date().toISOString(), tenant, recordCount: current.rowCount, records: current.rows || [] };
+        });
+        const preName = `pre-restore-${new Date().toISOString().replace(/[:.]/g, '-')}.json`;
+        await fs.promises.writeFile(path.join(tenantDir, preName), JSON.stringify(preRestore));
+
+        const restored = await transaction(async (client) => {
+          await client.query("SELECT set_config('app.tenant_id', $1, true)", [tenantId]);
+          await client.query(`DELETE FROM tenant_business_records WHERE tenant_id = $1`, [tenantId]);
+          for (const rec of cleaned) {
+            await client.query(
+              `INSERT INTO tenant_business_records (tenant_id, record_type, record_id, data)
+               VALUES ($1, $2, $3, $4::jsonb)
+               ON CONFLICT (tenant_id, record_type, record_id) DO UPDATE SET data = EXCLUDED.data, updated_at = now()`,
+              [tenantId, rec.recordType, rec.recordId, rec.data],
+            );
+          }
+          await audit(client, admin.id, 'tenant_data_restored', tenantId, {
+            snapshot: requested,
+            preRestoreSnapshot: preName,
+            restoredRecords: cleaned.length,
+            sourceExportedAt: payload?.exportedAt || null,
+          });
+          return { restoredRecords: cleaned.length };
+        });
+
+        return { status: 200, body: { ok: true, tenant: { id: tenant.id, pharmacy_id: tenant.pharmacy_id, name: tenant.name }, snapshot: requested, preRestoreSnapshot: preName, restoredRecords: restored.restoredRecords, sourceExportedAt: payload?.exportedAt || null } };
+      }
+
       if (route === '/api/platform/client-orders' && method === 'GET') {
         return { status: 200, body: { orders: await readClientOrders() } };
       }
