@@ -15,6 +15,14 @@ export type LocalResult<T = any> = { data: T; error: LocalError };
 const SESSION_KEY = 'pharmacy-manager-local-session';
 const TOKEN_KEY = 'pharmacy-manager-central-session-token';
 const DEVICE_KEY = 'pharmacy-manager-client-device-id';
+const TENANT_TOKEN_KEY = 'pharmacy-tenant-owner-session';
+export const TENANT_SESSION_STORAGE_KEY = TENANT_TOKEN_KEY;
+export function tenantSessionToken(): string | null {
+  try { return sessionStorage.getItem(TENANT_TOKEN_KEY); } catch { return null; }
+}
+export function setTenantSessionToken(token: string | null) {
+  try { if (token) sessionStorage.setItem(TENANT_TOKEN_KEY, token); else sessionStorage.removeItem(TENANT_TOKEN_KEY); } catch { /* storage unavailable */ }
+}
 const AUTH_CHANNEL_NAME = 'pharmacy-manager-auth-session';
 export const AUTH_SESSION_STORAGE_KEYS = [SESSION_KEY, TOKEN_KEY] as const;
 export const SESSION_EXPIRED_EVENT = 'pharmacy-session-expired';
