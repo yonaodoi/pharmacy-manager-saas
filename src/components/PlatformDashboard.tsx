@@ -1217,12 +1217,19 @@ export function PlatformDashboard() {
     }
   };
 
+  // Always share links on the primary public custom domain, even when an admin
+  // is working from the legacy alias or the underlying onrender.com address.
+  const publicAppOrigin = (import.meta.env.VITE_PUBLIC_APP_URL as string | undefined)?.replace(/\/$/, '')
+    || (window.location.hostname === 'pharmacy-manager.nayotecsolutions.com' || window.location.hostname.endsWith('.onrender.com')
+      ? 'https://app.nayotecsolutions.com'
+      : window.location.origin);
+
   const createUrsLink = async () => {
     if (creatingUrsLink) return;
     setCreatingUrsLink(true); setOrderNotice(null);
     try {
       const result = await request<{ token: string; path: string; expiresAt: string }>('/api/platform/urs-links', token, {});
-      setUrsLink({ url: new URL(result.path, window.location.origin).toString(), expiresAt: result.expiresAt, emailedTo: null });
+      setUrsLink({ url: new URL(result.path, publicAppOrigin).toString(), expiresAt: result.expiresAt, emailedTo: null });
       setOrderNotice({ kind: 'success', message: 'Client form link created. Copy it and send it to your client.' });
     } catch (cause) {
       setOrderNotice({ kind: 'error', message: cause instanceof Error ? cause.message : String(cause) });
@@ -1243,7 +1250,7 @@ export function PlatformDashboard() {
         token,
         { email: data.get('clientEmail'), clientName: data.get('clientName'), priority: data.get('priority') || '' },
       );
-      setUrsLink({ url: new URL(result.path, window.location.origin).toString(), expiresAt: result.expiresAt, emailedTo: result.emailedTo, fixedPriority: result.fixedPriority, fixedNeededBy: result.fixedNeededBy });
+      setUrsLink({ url: new URL(result.path, publicAppOrigin).toString(), expiresAt: result.expiresAt, emailedTo: result.emailedTo, fixedPriority: result.fixedPriority, fixedNeededBy: result.fixedNeededBy });
       form.reset();
       setUrsNotice({ kind: 'success', message: result.emailedTo ? `URS form link emailed to ${result.emailedTo}.` : 'Client form link created.' });
     } catch (cause) {
@@ -1319,10 +1326,6 @@ export function PlatformDashboard() {
   }
 
 
-  // Keep copied portal links on the public custom domain even when an admin is
-  // working from the underlying onrender.com address.
-  const publicAppOrigin = (import.meta.env.VITE_PUBLIC_APP_URL as string | undefined)?.replace(/\/$/, '')
-    || (window.location.hostname.endsWith('.onrender.com') ? 'https://app.nayotecsolutions.com' : window.location.origin);
   const platformDashboardUrl = new URL('/platform', publicAppOrigin).toString();
   const ownerActivationUrl = new URL('/tenant-activate', publicAppOrigin).toString();
   const planCounts = tenants.reduce<Record<string, number>>((counts, tenant) => {
