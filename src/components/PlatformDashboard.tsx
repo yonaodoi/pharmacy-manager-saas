@@ -2411,6 +2411,7 @@ export function PlatformDashboard() {
                       <p className="mt-1 text-sm text-slate-600">Automatic JSON exports run every 15 minutes on the server disk, in separate folders per pharmacy.</p>
                       <p className="mt-1 text-xs text-slate-500">Server folder: <span className="font-mono">{backupStatus?.backupDir || '/var/data/platform-backups'}</span></p>
                       {backupStatus?.latest?.exportedAt && <p className="mt-1 text-xs text-slate-500">Last backup: {new Date(backupStatus.latest.exportedAt).toLocaleString()} ({backupStatus.latest.tenantCount ?? 0} pharmacies)</p>}
+                      <p className="mt-1 text-xs text-slate-500">Google Drive: {backupStatus?.googleDrive?.enabled ? <span className="font-semibold text-emerald-700">Connected</span> : <span className="font-semibold text-amber-700">Not configured</span>} {backupStatus?.googleDrive?.folderId ? `(folder ${backupStatus.googleDrive.folderId})` : ''}</p>
                       {backupMsg && <p className="mt-2 text-xs text-slate-700">{backupMsg}</p>}
                     </div>
                     <button type="button" className={secondaryButtonClass} onClick={() => void runBackupNow()} disabled={backupBusy}><RefreshCw size={14} className={backupBusy ? 'animate-spin' : ''} />{backupBusy ? 'Backing up...' : 'Run backup now'}</button>

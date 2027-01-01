@@ -29,6 +29,7 @@ import { clearEfrisCredentials, configureEfrisCredentials, efrisCredentialStatus
 import { clearGlovoPartner, configureGlovoPartner, glovoPartnerConfig, glovoPartnerStatus } from '../scripts/glovo-partner.mjs';
 import { createSecurityMonitor } from './security-monitor.mjs';
 import { createPlatformControl } from './platform-control.mjs';
+import { createGoogleDriveBackup } from './google-drive-backup.mjs';
 import { ensurePlatformAdminPasswordResetSchema } from './platform-admin-password-reset-migration.mjs';
 import { ensurePlatformSubscriptionSchema } from './platform-subscription-migration.mjs';
 import { ensureTenantOwnerPasswordResetSchema } from './tenant-owner-password-reset-migration.mjs';
@@ -163,12 +164,14 @@ const releasePublisher = createReleasePublisher({
   version: appVersion,
 });
 const ownerInviteMailer = createOwnerInviteMailer(process.env);
+const googleDriveBackup = createGoogleDriveBackup(process.env);
 const platformControl = createPlatformControl({
   pool: platformPool,
   bootstrapSecret: process.env.PLATFORM_ADMIN_BOOTSTRAP_SECRET || '',
   ownerInviteMailer,
   releasePublisher,
   backupDir: path.join(DATA_DIR, 'platform-backups'),
+  googleDriveBackup,
 });
 const tenantAuth = createTenantAuth({ pool: platformPool, ownerInviteMailer });
 // Hosted subscription reminders run on the control-plane database: owners are

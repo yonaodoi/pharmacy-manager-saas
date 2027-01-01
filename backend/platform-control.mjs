@@ -204,7 +204,7 @@ export async function withTenantTransaction(pool, context, operation) {
   }
 }
 
-export function createPlatformControl({ pool, bootstrapSecret, ownerInviteMailer, releasePublisher = null, ursAssistant = null, backupDir = '' }) {
+export function createPlatformControl({ pool, bootstrapSecret, ownerInviteMailer, releasePublisher = null, ursAssistant = null, backupDir = '', googleDriveBackup = null }) {
   const assistant = ursAssistant || createUrsAssistant();
   const assistantUsage = new Map();
   const ASSISTANT_LIMIT = 20;
@@ -1161,7 +1161,7 @@ export function createPlatformControl({ pool, bootstrapSecret, ownerInviteMailer
         if (backupDir) {
           try { latest = JSON.parse(await fs.promises.readFile(path.join(backupDir, 'latest-manifest.json'), 'utf8')); } catch {}
         }
-        return { status: 200, body: { ok: true, backupDir: backupDir || null, latest } };
+        return { status: 200, body: { ok: true, backupDir: backupDir || null, googleDrive: { enabled: Boolean(googleDriveBackup?.enabled), error: googleDriveBackup?.error || null, folderId: String(process.env.GOOGLE_DRIVE_BACKUP_FOLDER_ID || '').trim() || null }, latest } };
       }
       if (route === '/api/platform/backups/run' && method === 'POST') {
         if (!backupDir) return apiError(503, 'Backup directory is not configured.');
@@ -1439,14 +1439,23 @@ export function createPlatformControl({ pool, bootstrapSecret, ownerInviteMailer
       await fs.promises.mkdir(tenantDir, { recursive: true });
       const payload = { exportedAt, tenant, recordCount: records.length, records };
       const snapshotName = `${stamp}.json`;
-      await fs.promises.writeFile(path.join(tenantDir, snapshotName), JSON.stringify(payload));
-      await fs.promises.writeFile(path.join(tenantDir, 'latest.json'), JSON.stringify(payload));
+      const json = JSON.stringify(payload);
+      await fs.promises.writeFile(path.join(tenantDir, snapshotName), json);
+      await fs.promises.writeFile(path.join(tenantDir, 'latest.json'), json);
+      let drive = null;
+      if (googleDriveBackup?.enabled) {
+        try {
+          drive = await googleDriveBackup.uploadTenantSnapshot({ pharmacyId: safeName, fileName: 'latest.json', json });
+        } catch (error) {
+          drive = { error: error instanceof Error ? error.message : String(error) };
+        }
+      }
       // Keep retention tight because backups can run frequently.
       const snaps = (await fs.promises.readdir(tenantDir)).filter((n) => /^\d{4}-\d{2}-\d{2}T.*\.json$/.test(n)).sort();
       const keep = 120; // last 120 snapshots per pharmacy
       const old = snaps.slice(0, Math.max(0, snaps.length - keep));
       await Promise.all(old.map((n) => fs.promises.unlink(path.join(tenantDir, n)).catch(() => {})));
-      files.push({ folder: safeName, snapshot: snapshotName, records: records.length, tenantId: tenant.id, pharmacyId: tenant.pharmacy_id });
+      files.push({ folder: safeName, snapshot: snapshotName, records: records.length, tenantId: tenant.id, pharmacyId: tenant.pharmacy_id, drive });
     }
     const manifest = { exportedAt, tenantCount: tenants.length, files };
     await fs.promises.writeFile(path.join(backupDir, `manifest-${stamp}.json`), JSON.stringify(manifest, null, 2));
