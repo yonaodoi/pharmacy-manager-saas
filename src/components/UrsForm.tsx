@@ -70,6 +70,12 @@ export function UrsForm() {
   const [polishing, setPolishing] = useState(false);
 
   useEffect(() => {
+    const previousTitle = document.title;
+    document.title = 'Nayotec Solutions — Client Requirement Form';
+    return () => { document.title = previousTitle; };
+  }, []);
+
+  useEffect(() => {
     if (!token) {
       setPhase('ready');
       return;
