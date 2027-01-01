@@ -1,5 +1,7 @@
 const BREVO_EMAILS_URL = 'https://api.brevo.com/v3/smtp/email';
 const RESEND_EMAILS_URL = 'https://api.resend.com/emails';
+const normalizeEmail = (value) => String(value || '').trim().toLowerCase();
+const validEmail = (value) => /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(String(value || ''));
 const VENDOR_SIGNATURE = {
   name: 'Nayotec Solutions',
   tagline: 'Smart Inventory. Better Healthcare.',

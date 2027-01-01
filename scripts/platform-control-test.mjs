@@ -344,7 +344,8 @@ await configuredMailer.sendOrderNotification({
 });
 const notificationMail = resendRequests.at(-1);
 assert.equal(notificationMail.body.to, 'admin@example.com');
-assert.match(notificationMail.body.subject, /New client order: Installation/);
+assert.match(notificationMail.body.subject, /New request from Grace: Installation/);
+assert.equal(notificationMail.body.reply_to, 'grace@example.com');
 assert.match(notificationMail.body.text, /Client: Grace/);
 assert.match(notificationMail.body.text, /Priority: High \(reply within 7 days\)/);
 assert.match(notificationMail.body.text, /https:\/\/pharmacy-manager\.example\/platform/);
@@ -1185,7 +1186,7 @@ assert.equal(reprioritizedOrder.body.order.status, 'in_progress', 'a priority fi
 
 const issuedLink = await platformWithOrders.handle({ method: 'POST', route: '/api/platform/urs-links', headers: orderHeaders, body: {} });
 assert.equal(issuedLink.status, 201);
-assert.match(issuedLink.body.token, /^[A-Za-z0-9_-]{43}$/);
+assert.match(issuedLink.body.token, /^[A-Za-z0-9_-]{24}$/);
 assert.equal(issuedLink.body.path, `/urs/${issuedLink.body.token}`);
 const issuedEvent = clientOrderEvents.find((event) => event.action === 'urs_link_issued');
 assert.ok(issuedEvent, 'the link is stored as an activity event');

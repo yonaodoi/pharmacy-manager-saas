@@ -390,7 +390,7 @@ export function createPlatformControl({ pool, bootstrapSecret, ownerInviteMailer
         return apiError(500, 'The request could not be submitted. Please try again.');
       }
     }
-    const match = /^\/api\/urs\/([A-Za-z0-9_-]{43})(\/assist)?$/.exec(route);
+    const match = /^\/api\/urs\/([A-Za-z0-9_-]{22,64})(\/assist)?$/.exec(route);
     if (!match) return apiError(404, 'Client order route not found.');
     try {
       const state = await ursLinkState(match[1]);
@@ -1214,7 +1214,7 @@ export function createPlatformControl({ pool, bootstrapSecret, ownerInviteMailer
               expiresInDays: URS_LINK_TTL_MS / (24 * 60 * 60 * 1000),
             });
           } catch (error) {
-            console.error('URS form link email delivery failed:', error?.code || 'unknown error', error?.status || '', error?.providerMessage || error?.resendMessage || '');
+            console.error('URS form link email delivery failed:', error?.code || 'unknown error', error?.status || '', error?.providerMessage || error?.resendMessage || error?.message || '');
             const providerMessage = String(error?.providerMessage || error?.resendMessage || '').trim().slice(0, 300);
             const deliveryError = new Error(providerMessage
               ? `The URS form link could not be emailed: ${providerMessage} Check email settings and try again.`
