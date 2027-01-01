@@ -151,6 +151,23 @@ export function createSubscriptionReminderService({
                 await recordEvent(tenant.id, REMINDER_ACTION, { stage, expiresAt: expiresIso, email: tenant.owner_email });
                 sent.add(eventKey(REMINDER_ACTION, tenant.id, expiresIso, stage));
                 summary.remindersSent += 1;
+                for (const adminEmail of adminEmails) {
+                  try {
+                    if (typeof mailer?.sendSubscriptionReminderAdminNotice === 'function') {
+                      await mailer.sendSubscriptionReminderAdminNotice({
+                        email: adminEmail,
+                        pharmacyName: tenant.name,
+                        pharmacyId: tenant.pharmacy_id,
+                        ownerEmail: tenant.owner_email || null,
+                        expiresAt: expiresIso,
+                        daysLeft: Math.max(1, Math.ceil(remaining / DAY_MS)),
+                        stage,
+                      });
+                    }
+                  } catch (error) {
+                    logger.warn?.(`Subscription reminder admin notice failed for ${tenant.name} (${adminEmail}): ${error.message}`);
+                  }
+                }
               } catch (error) {
                 logger.warn?.(`Subscription reminder failed for ${tenant.name}: ${error.message}`);
               }

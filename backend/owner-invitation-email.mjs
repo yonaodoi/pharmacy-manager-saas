@@ -42,7 +42,7 @@ const escapeHtml = (value) => String(value).replace(/[&<>"']/g, (character) => (
 })[character]);
 
 function unconfigured(error) {
-  return { error, send: null, sendPasswordReset: null, sendTenantPasswordReset: null, sendUrsLink: null, sendOrderNotification: null, sendClientEmailNotice: null, sendSubscriptionReminder: null, sendSubscriptionExpiryNotice: null, sendSystemAlert: null };
+  return { error, send: null, sendPasswordReset: null, sendTenantPasswordReset: null, sendUrsLink: null, sendOrderNotification: null, sendClientEmailNotice: null, sendSubscriptionReminder: null, sendSubscriptionExpiryNotice: null, sendSubscriptionReminderAdminNotice: null, sendSystemAlert: null };
 }
 
 function parseSender(value) {
@@ -371,6 +371,33 @@ export function createOwnerInviteMailer(env = process.env, fetchImpl = globalThi
           '<p>Renew before that date to keep access to your pharmacy workspace.</p>',
           `<p><a href="${escapeHtml(tenantUrl)}">Sign in to Pharmacy Manager</a></p>`,
           '<p>If you have already renewed, you can ignore this reminder.</p>',
+        ].join('\n'),
+      });
+    },
+    sendSubscriptionReminderAdminNotice: async ({ email, pharmacyName, pharmacyId, ownerEmail, expiresAt, daysLeft, stage }) => {
+      const dashboardUrl = new URL('/platform#pharmacies', appUrl).toString();
+      const expiry = expiresAt ? new Date(expiresAt).toISOString().slice(0, 10) : '';
+      const days = Math.max(1, Number(daysLeft) || 1);
+      await send({
+        email,
+        subject: `Subscription reminder sent: ${String(pharmacyName || 'pharmacy').slice(0, 100)} (${days} day${days === 1 ? '' : 's'} left)`,
+        text: [
+          'A subscription reminder was sent to a pharmacy owner.',
+          '',
+          `Pharmacy: ${pharmacyName}`,
+          `Pharmacy ID: ${pharmacyId}`,
+          `Owner email: ${ownerEmail || ''}`,
+          `Expires: ${expiry}`,
+          `Reminder stage: ${stage || ''}`,
+          '',
+          'Open platform dashboard:',
+          dashboardUrl,
+        ].join('\n'),
+        html: [
+          '<p>A subscription reminder was sent to a pharmacy owner.</p>',
+          `<p><strong>${escapeHtml(pharmacyName)}</strong> (${escapeHtml(pharmacyId)})</p>`,
+          `<p>Owner email: ${escapeHtml(ownerEmail || '')}<br/>Expires: ${escapeHtml(expiry)}<br/>Days left: ${escapeHtml(String(days))}</p>`,
+          `<p><a href="${escapeHtml(dashboardUrl)}">Open platform dashboard</a></p>`,
         ].join('\n'),
       });
     },
