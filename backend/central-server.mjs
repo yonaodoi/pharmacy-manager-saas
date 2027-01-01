@@ -3143,6 +3143,98 @@ function rpc(auth, name, args) {
       return restoreBusinessRecord(auth, String(args.p_table || ''), String(args.p_record_id || ''), String(args.p_module || ''));
     case 'list_archived_records':
       return listBusinessArchives(auth);
+    case 'admin_update_admin_account': {
+      assertAdmin(auth);
+      const uid = String(args.p_user_id || '');
+      const target = byId('profiles', uid);
+      if (!target || uid === auth.id) fail('Choose another account; use account settings to edit your own credentials.');
+      if (target.is_owner && !isOwner(auth)) fail('Only the main administrator can manage the main administrator account.');
+      const user = byId('local_users', uid);
+      if (!user) fail('Administrator login not found.');
+      const fullName = String(args.p_full_name || '').trim();
+      if (!fullName) fail('Name is required.');
+      const email = String(args.p_email || '').trim().toLowerCase();
+      if (!validEmail(email)) fail('Enter a valid email address.');
+      const username = String(args.p_username === undefined ? (user.username || target.username || '') : args.p_username).trim().toLowerCase();
+      if (!/^[a-z0-9][a-z0-9._-]{2,29}$/.test(username)) fail('Username must be 3-30 characters and use letters, numbers, dots, underscores or hyphens.');
+      if (rows('local_users').some((entry) => entry.id !== uid && String(entry.email || '').trim().toLowerCase() === email)) {
+        fail('A user with that email already exists.');
+      }
+      if (rows('local_users').some((entry) => entry.id !== uid && String(entry.username || '').toLowerCase() === username)) {
+        fail('That username is already in use.');
+      }
+      const password = String(args.p_new_password || '');
+      const confirmedPassword = String(args.p_confirm_password || '');
+      if (password && password.length < 6) fail('Password must be at least 6 characters.');
+      if (password !== confirmedPassword) fail('The two new passwords do not match.');
+      const emailChanged = email !== String(user.email || '').trim().toLowerCase();
+      const usernameChanged = username !== String(user.username || '').trim().toLowerCase();
+      const nameChanged = fullName !== String(target.full_name || '');
+      if (!emailChanged && !usernameChanged && !nameChanged && !password) fail('No account changes were provided.');
+      const updatedUser = { ...user, email, username };
+      if (password) {
+        const salt = crypto.randomBytes(16).toString('hex');
+        updatedUser.password_hash = hashPassword(password, salt);
+        updatedUser.password_salt = salt;
+      }
+      put('local_users', [updatedUser]);
+      put('profiles', [{ ...target, full_name: fullName, email, username }]);
+      if (password) dropSessionsFor(uid);
+      audit(auth, 'update', 'staff', uid, {
+        person: target.full_name,
+        full_name_changed: nameChanged,
+        email_changed: emailChanged,
+        username_changed: usernameChanged,
+        password_changed: !!password,
+      });
+      return true;
+    }
+    case 'update_my_account': {
+      if (!isAdmin(auth)) fail('Only administrators can edit this account.');
+      const profile = byId('profiles', auth.id);
+      const user = byId('local_users', auth.id);
+      if (!profile || !user) fail('Account not found.');
+      const fullName = String(args.p_full_name || '').trim();
+      if (!fullName) fail('Name is required.');
+      const email = String(args.p_email || '').trim().toLowerCase();
+      if (!validEmail(email)) fail('Enter a valid email address.');
+      if (rows('local_users').some((entry) => entry.id !== auth.id && String(entry.email || '').trim().toLowerCase() === email)) {
+        fail('A user with that email already exists.');
+      }
+      const username = String(args.p_username === undefined ? (user.username || profile.username || '') : args.p_username).trim().toLowerCase();
+      if (!/^[a-z0-9][a-z0-9._-]{2,29}$/.test(username)) fail('Username must be 3-30 characters and use letters, numbers, dots, underscores or hyphens.');
+      if (rows('local_users').some((entry) => entry.id !== auth.id && String(entry.username || '').toLowerCase() === username)) {
+        fail('That username is already in use.');
+      }
+      const password = String(args.p_new_password || '');
+      const confirmedPassword = String(args.p_confirm_password || '');
+      if (password && password.length < 6) fail('The new password must be at least 6 characters.');
+      if (password !== confirmedPassword) fail('The two new passwords do not match.');
+      const emailChanged = email !== String(user.email || '').trim().toLowerCase();
+      const usernameChanged = username !== String(user.username || '').trim().toLowerCase();
+      const nameChanged = fullName !== String(profile.full_name || '');
+      if (!emailChanged && !usernameChanged && !nameChanged && !password) fail('No account changes were provided.');
+      if (emailChanged || usernameChanged || password) {
+        const currentPassword = String(args.p_current_password || '');
+        if (!currentPassword || !passwordMatches(user, currentPassword)) fail('Your current password is incorrect.');
+      }
+      const updatedUser = { ...user, email, username };
+      if (password) {
+        const salt = crypto.randomBytes(16).toString('hex');
+        updatedUser.password_hash = hashPassword(password, salt);
+        updatedUser.password_salt = salt;
+      }
+      put('local_users', [updatedUser]);
+      put('profiles', [{ ...profile, full_name: fullName, email, username }]);
+      audit(auth, 'update', 'staff', auth.id, {
+        person: profile.full_name,
+        full_name_changed: nameChanged,
+        email_changed: emailChanged,
+        username_changed: usernameChanged,
+        password_changed: !!password,
+      });
+      return true;
+    }
     case 'transfer_main_admin': {
       assertOwner(auth, 'hand over the main administrator role');
       const p = byId('profiles', args.p_user_id);

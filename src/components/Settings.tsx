@@ -1014,7 +1014,6 @@ function StaffSettings() {
                 <td className="text-right whitespace-nowrap">
                   <div className="flex items-center justify-end gap-1.5">
                     {canEditAccount && <Button size="sm" variant="ghost" onClick={() => setAdminAccountEdit({ p, fullName: p.full_name, email: p.email, username: p.username || '', currentPassword: '', newPassword: '', confirmPassword: '' })} title={me ? 'Edit my account name, username and email' : 'Edit account name, username, email or password'} aria-label={`Edit account for ${p.full_name}`}><Pencil size={14} /> Edit</Button>}
-                    {canChangePassword && <Button size="sm" variant="ghost" onClick={() => void reset(p)} title={me ? 'Change my password' : 'Reset password'} aria-label={`${me ? 'Change' : 'Reset'} password for ${p.full_name}`}><KeyRound size={14} /> {me ? 'Password' : 'Reset password'}</Button>}
                     {!p.is_owner && <Button size="sm" variant="ghost" disabled={lastActiveAdmin} onClick={() => void del(p)} title={lastActiveAdmin ? 'Cannot delete the last active administrator' : 'Permanently delete sign-in account'} aria-label={`Delete account for ${p.full_name}`}><Trash2 size={14} className="text-red-500" /> Delete</Button>}
                   </div>
                 </td>
