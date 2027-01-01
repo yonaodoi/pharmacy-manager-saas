@@ -847,6 +847,24 @@ export function PlatformDashboard() {
     }
   };
 
+  useEffect(() => {
+    if (!token) return;
+    const refreshData = async () => {
+      if (document.visibilityState !== 'visible') return;
+      try { await load(token); } catch { /* keep current view; manual refresh shows errors */ }
+    };
+    const dataId = window.setInterval(() => { void refreshData(); }, 60_000);
+    const reloadId = window.setInterval(() => {
+      if (document.visibilityState !== 'visible') return;
+      const active = document.activeElement as HTMLElement | null;
+      const tag = (active?.tagName || '').toLowerCase();
+      if (tag === 'input' || tag === 'textarea' || tag === 'select' || active?.isContentEditable) return;
+      if (document.querySelector('[role="dialog"]')) return;
+      window.location.reload();
+    }, 20 * 60_000);
+    return () => { window.clearInterval(dataId); window.clearInterval(reloadId); };
+  }, [token]);
+
   const loadSystemHealth = useCallback(async (notify = false) => {
     if (!token) return;
     setLoadingHealth(true);
