@@ -1429,24 +1429,31 @@ export function createPlatformControl({ pool, bootstrapSecret, ownerInviteMailer
     const stamp = exportedAt.replace(/[:.]/g, '-');
     const files = [];
     for (const tenant of tenants) {
-      const summary = await transaction(async (client) => {
+      const records = await transaction(async (client) => {
         await client.query("SELECT set_config('app.tenant_id', $1, true)", [tenant.id]);
         const result = await client.query(`SELECT record_type, record_id, data, updated_at FROM tenant_business_records WHERE tenant_id = $1 ORDER BY record_type, record_id`, [tenant.id]);
         return result.rows || [];
       });
-      const payload = { exportedAt, tenant, records: summary };
-      const name = `${tenant.pharmacy_id || tenant.id}-tenant-data.json`;
-      const full = path.join(backupDir, name);
-      await fs.promises.writeFile(full, JSON.stringify(payload));
-      files.push({ name, records: summary.length, tenantId: tenant.id, pharmacyId: tenant.pharmacy_id });
+      const safeName = String(tenant.pharmacy_id || tenant.slug || tenant.id).replace(/[^a-zA-Z0-9._-]+/g, '_');
+      const tenantDir = path.join(backupDir, safeName);
+      await fs.promises.mkdir(tenantDir, { recursive: true });
+      const payload = { exportedAt, tenant, recordCount: records.length, records };
+      const snapshotName = `${stamp}.json`;
+      await fs.promises.writeFile(path.join(tenantDir, snapshotName), JSON.stringify(payload));
+      await fs.promises.writeFile(path.join(tenantDir, 'latest.json'), JSON.stringify(payload));
+      // Keep retention tight because backups can run frequently.
+      const snaps = (await fs.promises.readdir(tenantDir)).filter((n) => /^\d{4}-\d{2}-\d{2}T.*\.json$/.test(n)).sort();
+      const keep = 120; // last 120 snapshots per pharmacy
+      const old = snaps.slice(0, Math.max(0, snaps.length - keep));
+      await Promise.all(old.map((n) => fs.promises.unlink(path.join(tenantDir, n)).catch(() => {})));
+      files.push({ folder: safeName, snapshot: snapshotName, records: records.length, tenantId: tenant.id, pharmacyId: tenant.pharmacy_id });
     }
     const manifest = { exportedAt, tenantCount: tenants.length, files };
     await fs.promises.writeFile(path.join(backupDir, `manifest-${stamp}.json`), JSON.stringify(manifest, null, 2));
     await fs.promises.writeFile(path.join(backupDir, 'latest-manifest.json'), JSON.stringify(manifest, null, 2));
-    // keep last 14 manifests
-    const entries = (await fs.promises.readdir(backupDir)).filter((n) => /^manifest-.*\.json$/.test(n)).sort();
-    const old = entries.slice(0, Math.max(0, entries.length - 14));
-    await Promise.all(old.map((n) => fs.promises.unlink(path.join(backupDir, n)).catch(() => {})));
+    const manifests = (await fs.promises.readdir(backupDir)).filter((n) => /^manifest-.*\.json$/.test(n)).sort();
+    const oldManifests = manifests.slice(0, Math.max(0, manifests.length - 1440));
+    await Promise.all(oldManifests.map((n) => fs.promises.unlink(path.join(backupDir, n)).catch(() => {})));
     return { ok: true, exportedAt, tenantCount: tenants.length, filesCount: files.length, backupDir };
   };
 

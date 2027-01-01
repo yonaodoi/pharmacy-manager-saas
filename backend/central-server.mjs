@@ -188,7 +188,7 @@ if (platformPool && typeof platformControl.runSystemHealthAlert === 'function') 
   setTimeout(() => { void runSystemHealthAlert(); }, 30_000).unref?.();
   setInterval(() => { void runSystemHealthAlert(); }, 15 * 60 * 1000).unref?.();
 }
-// Automatic daily tenant data export (JSON snapshots on server disk).
+// Automatic tenant data export (JSON snapshots on server disk, pharmacy-wise folders).
 if (platformPool && typeof platformControl.runDataBackup === 'function') {
   const runDataBackup = async () => {
     try {
@@ -200,7 +200,7 @@ if (platformPool && typeof platformControl.runDataBackup === 'function') {
     }
   };
   setTimeout(() => { void runDataBackup(); }, 60_000).unref?.();
-  setInterval(() => { void runDataBackup(); }, 24 * 60 * 60 * 1000).unref?.();
+  setInterval(() => { void runDataBackup(); }, 60 * 1000).unref?.();
 }
 const tenantBusinessStore = platformPool ? createTenantBusinessStore(platformPool) : null;
 const tenantBusinessApi = tenantBusinessStore ? createTenantBusinessApi(tenantBusinessStore) : null;
