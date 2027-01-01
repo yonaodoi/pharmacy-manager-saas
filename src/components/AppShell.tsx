@@ -450,7 +450,6 @@ export function AppShell({ page, setPage, children }: { page: Page; setPage: (p:
         <div className="absolute right-0 mt-2 w-64 rounded-xl border border-slate-200 bg-white shadow-pop z-40 p-1.5">
           <div className="px-2.5 py-2 border-b border-slate-100 mb-1"><div className="text-sm font-semibold text-slate-800">{profile?.full_name}</div><div className="text-xs text-slate-500 break-all">{profile?.email}</div></div>
           {profile?.role === 'admin' && <button type="button" data-account-menu-item onClick={() => { setAccountOpen(false); setAccountEditOpen(true); }} className="w-full flex items-center gap-2 px-2.5 py-2 rounded-lg text-sm text-slate-700 hover:bg-slate-50"><Users size={15} /> Edit my account</button>}
-          <button type="button" data-account-menu-item onClick={() => { setAccountOpen(false); setPasswordOpen(true); }} className="w-full flex items-center gap-2 px-2.5 py-2 rounded-lg text-sm text-slate-700 hover:bg-slate-50"><KeyRound size={15} /> Change my password</button>
           <button type="button" data-account-menu-item onClick={() => { setAccountOpen(false); void signOut(); }} className="w-full flex items-center gap-2 px-2.5 py-2 rounded-lg text-sm text-red-600 hover:bg-red-50"><LogOut size={15} /> Sign out / switch user</button>
         </div>
       )}
