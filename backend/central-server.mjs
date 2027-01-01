@@ -174,6 +174,19 @@ const tenantAuth = createTenantAuth({ pool: platformPool, ownerInviteMailer });
 // emailed before expiry, admins on expiry day, and expired pharmacies can be
 // suspended automatically when that setting is enabled.
 if (platformPool) createSubscriptionReminderService({ pool: platformPool, mailer: ownerInviteMailer }).start();
+// Automatic resource-usage alerts (email when web/db/disk usage goes above 50%).
+if (platformPool && typeof platformControl.runSystemHealthAlert === 'function') {
+  const runSystemHealthAlert = async () => {
+    try {
+      const result = await platformControl.runSystemHealthAlert();
+      if (result?.sent) console.log(`[monitor] sent usage alert to ${(result.recipients || []).join(', ')}`);
+    } catch (error) {
+      console.error('[monitor] system health alert failed:', error?.message || error);
+    }
+  };
+  setTimeout(() => { void runSystemHealthAlert(); }, 30_000).unref?.();
+  setInterval(() => { void runSystemHealthAlert(); }, 15 * 60 * 1000).unref?.();
+}
 const tenantBusinessStore = platformPool ? createTenantBusinessStore(platformPool) : null;
 const tenantBusinessApi = tenantBusinessStore ? createTenantBusinessApi(tenantBusinessStore) : null;
 const tenantRecordStore = platformPool && TENANT_SAAS_MODE ? createTenantRecordStore(platformPool) : null;

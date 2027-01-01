@@ -1339,5 +1339,36 @@ export function createPlatformControl({ pool, bootstrapSecret, ownerInviteMailer
     }
   }
 
-  return { handle, handleUrs };
+  const runSystemHealthAlert = async () => {
+    const [service, disk, db] = await Promise.all([
+      Promise.resolve(serviceMetrics()),
+      Promise.resolve(diskMetrics()),
+      dbMetrics(pool),
+    ]);
+    const alerts = collectAlerts({ service, disk, db });
+    if (alerts.length === 0) return { ok: true, alerts, sent: false, reason: 'no_alerts' };
+    if (!ownerInviteMailer?.sendSystemAlert) return { ok: true, alerts, sent: false, reason: ownerInviteMailer?.error || 'email_not_configured' };
+    const now = Date.now();
+    const dueKinds = alerts.filter((a) => now - (lastSystemAlertAt.get(a.kind) || 0) >= ALERT_COOLDOWN_MS);
+    if (dueKinds.length === 0) return { ok: true, alerts, sent: false, reason: 'cooldown' };
+    const recipients = [];
+    const extra = String(process.env.PLATFORM_ALERT_EMAIL || '').split(',').map(normalizeEmail).filter(validEmail);
+    for (const email of extra) if (!recipients.includes(email)) recipients.push(email);
+    try {
+      const admins = await pool.query(`SELECT email FROM platform_admins WHERE active = TRUE`);
+      for (const row of admins.rows || []) {
+        const email = normalizeEmail(row.email);
+        if (validEmail(email) && !recipients.includes(email)) recipients.push(email);
+      }
+    } catch {}
+    if (recipients.length === 0) return { ok: true, alerts, sent: false, reason: 'no_recipients' };
+    const appUrl = String(process.env.PUBLIC_APP_URL || '').trim() || 'https://app.nayotecsolutions.com';
+    await Promise.all(recipients.map((email) => ownerInviteMailer.sendSystemAlert({
+      email, alerts: dueKinds, service, disk, db, thresholdPercent: ALERT_THRESHOLD_PERCENT, appUrl,
+    })));
+    for (const a of dueKinds) lastSystemAlertAt.set(a.kind, now);
+    return { ok: true, alerts, sent: true, recipients, alertedKinds: dueKinds.map((a) => a.kind) };
+  };
+
+  return { handle, handleUrs, runSystemHealthAlert };
 }

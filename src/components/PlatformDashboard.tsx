@@ -2318,14 +2318,25 @@ export function PlatformDashboard() {
                   <MetricCard icon={<Database size={16} />} title="Database size" used={fmtBytes(db.sizeBytes)} pct={null} detail={db.error ? `Error: ${db.error}` : 'Storage used by the database.'} note="Upgrade plan/storage before the database limit is reached." />
                 </div>
 
-                <div className="mt-4 rounded-2xl border border-slate-200 bg-white p-4 shadow-sm">
-                  <h2 className="text-sm font-semibold text-slate-900">How email alerts work</h2>
-                  <ul className="mt-2 space-y-1 text-sm text-slate-600">
-                    <li>When this page is opened/refreshed, the server checks usage and sends an email alert if any tracked metric is above {threshold}%.</li>
-                    <li>Alerts go to the signed-in admin email. You can also set <span className="font-mono text-xs">PLATFORM_ALERT_EMAIL</span> in Render env for extra recipients.</li>
-                    <li>Cooldown: one alert per metric every 30 minutes (prevents spam).</li>
-                    <li>For full Render CPU/instance graphs, use the Render Metrics tabs (web service / database) linked in your setup.</li>
-                  </ul>
+                <div className="mt-4 grid gap-4 lg:grid-cols-2">
+                  <div className="rounded-2xl border border-slate-200 bg-white p-4 shadow-sm">
+                    <h2 className="text-sm font-semibold text-slate-900">Email alerts</h2>
+                    <ul className="mt-2 space-y-1 text-sm text-slate-600">
+                      <li>Automatic checks run on the server every 15 minutes (and when this page is refreshed).</li>
+                      <li>If web memory, disk, or DB connections go above {threshold}%, an email alert is sent.</li>
+                      <li>Recipients: active platform admins + <span className="font-mono text-xs">PLATFORM_ALERT_EMAIL</span> (Render env, optional).</li>
+                      <li>Cooldown: 1 alert per metric every 30 minutes.</li>
+                    </ul>
+                  </div>
+                  <div className="rounded-2xl border border-slate-200 bg-white p-4 shadow-sm">
+                    <h2 className="text-sm font-semibold text-slate-900">Upgrade / manage hosting</h2>
+                    <p className="mt-2 text-sm text-slate-600">Use these Render links to upgrade the plan or check limits.</p>
+                    <div className="mt-3 flex flex-wrap gap-2">
+                      <a className={secondaryButtonClass} href="https://dashboard.render.com/web/srv-dchqnl1ksfps73a5r37g" target="_blank" rel="noreferrer"><Server size={14} />Web service (upgrade)</a>
+                      <a className={secondaryButtonClass} href="https://dashboard.render.com/d/dpg-dchv3hgu01pc73cctg9g-a" target="_blank" rel="noreferrer"><Database size={14} />Database (upgrade)</a>
+                    </div>
+                    <p className="mt-3 text-xs text-slate-500">On Render, open the service/database → Settings/Plan to change plan size.</p>
+                  </div>
                 </div>
               </div>
             );
