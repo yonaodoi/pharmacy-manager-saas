@@ -405,6 +405,8 @@ export function createOwnerInviteMailer(env = process.env, fetchImpl = globalThi
     },
     sendSystemAlert: async ({ email, alerts = [], service = {}, disk = {}, db = {}, thresholdPercent = 50, appUrl: alertAppUrl }) => {
       const dashboardUrl = new URL('/platform', alertAppUrl || appUrl).toString();
+      const webUpgradeUrl = 'https://dashboard.render.com/web/srv-dchqnl1ksfps73a5r37g';
+      const dbUpgradeUrl = 'https://dashboard.render.com/d/dpg-dchv3hgu01pc73cctg9g-a';
       const fmtBytes = (n) => {
         const v = Number(n);
         if (!Number.isFinite(v) || v < 0) return 'n/a';
@@ -412,6 +414,12 @@ export function createOwnerInviteMailer(env = process.env, fetchImpl = globalThi
         let i = 0; let x = v;
         while (x >= 1024 && i < units.length - 1) { x /= 1024; i += 1; }
         return `${x >= 10 || i === 0 ? x.toFixed(0) : x.toFixed(1)} ${units[i]}`;
+      };
+      const actionFor = (kind) => {
+        if (kind === 'web_memory') return { action: 'Upgrade the web service plan (more RAM) or restart/check for memory leaks.', link: webUpgradeUrl, linkLabel: 'Open web service in Render' };
+        if (kind === 'disk') return { action: 'Increase disk size or clean up old files/backups on the persistent disk.', link: webUpgradeUrl, linkLabel: 'Open web service in Render' };
+        if (kind === 'db_connections') return { action: 'Upgrade the database plan (more connections) or investigate connection leaks.', link: dbUpgradeUrl, linkLabel: 'Open database in Render' };
+        return { action: 'Review usage in the admin portal and upgrade the affected resource.', link: dashboardUrl, linkLabel: 'Open admin portal' };
       };
       const rows = [
         ['Alert threshold', `${thresholdPercent}%`],
@@ -422,6 +430,7 @@ export function createOwnerInviteMailer(env = process.env, fetchImpl = globalThi
         ['DB connections', Number.isFinite(db.connections) ? `${db.connections}${Number.isFinite(db.maxConnections) ? ` of ${db.maxConnections} (${db.connectionsPercent}%)` : ''}` : 'n/a'],
         ['Checked at', new Date().toISOString()],
       ];
+      const actions = alerts.map((a) => ({ kind: a.kind, ...actionFor(a.kind) }));
       await send({
         email,
         subject: `Pharmacy Manager alert: usage above ${thresholdPercent}%`,
@@ -430,13 +439,16 @@ export function createOwnerInviteMailer(env = process.env, fetchImpl = globalThi
           '',
           ...rows.map(([label, value]) => `${label}: ${value}`),
           '',
-          'Open the admin portal to review performance:',
-          dashboardUrl,
+          'Suggested action:',
+          ...actions.map((a) => `- ${a.action} (${a.link})`),
+          '',
+          `Review in admin portal: ${dashboardUrl}`,
         ].join('\n'),
         html: [
           `<p>A Pharmacy Manager hosting resource is above the <strong>${escapeHtml(String(thresholdPercent))}%</strong> alert threshold.</p>`,
           `<table cellpadding="6" style="border-collapse:collapse">${rows.map(([label, value]) => `<tr><td style="vertical-align:top;color:#64748b"><strong>${escapeHtml(label)}</strong></td><td>${escapeHtml(String(value ?? ''))}</td></tr>`).join('')}</table>`,
-          '<p>Open the admin portal to review performance:</p>',
+          '<p><strong>Suggested action:</strong></p>',
+          `<ul>${actions.map((a) => `<li>${escapeHtml(a.action)} <a href="${escapeHtml(a.link)}">${escapeHtml(a.linkLabel)}</a></li>`).join('')}</ul>`,
           `<p><a href="${escapeHtml(dashboardUrl)}">Open admin portal</a></p>`,
         ].join('\n'),
       });
