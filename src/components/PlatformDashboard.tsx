@@ -2415,7 +2415,11 @@ export function PlatformDashboard() {
                     </div>
                     <button type="button" className={secondaryButtonClass} onClick={() => void runBackupNow()} disabled={backupBusy}><RefreshCw size={14} className={backupBusy ? 'animate-spin' : ''} />{backupBusy ? 'Backing up...' : 'Run backup now'}</button>
                   </div>
-                  <p className="mt-3 text-xs text-amber-700">Backups are kept with limited retention to protect disk space. Download/copy important backups off the server (e.g. Google Drive) regularly.</p>
+                  <div className="mt-3 flex flex-wrap gap-2">
+                    <a className={secondaryButtonClass} href="https://dashboard.render.com/web/srv-dchqnl1ksfps73a5r37g" target="_blank" rel="noreferrer"><HardDrive size={14} />Open Render disk/service</a>
+                    <a className={secondaryButtonClass} href="https://dashboard.render.com/d/dpg-dchv3hgu01pc73cctg9g-a" target="_blank" rel="noreferrer"><Database size={14} />Open Render database backups</a>
+                  </div>
+                  <p className="mt-3 text-xs text-amber-700">Stored on Render disk at <span className="font-mono">{backupStatus?.backupDir || '/var/data/platform-backups'}</span>. Copy important backups off-server (e.g. Google Drive) regularly.</p>
                 </div>
               </div>
             );
