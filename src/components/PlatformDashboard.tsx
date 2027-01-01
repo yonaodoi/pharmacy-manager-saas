@@ -728,6 +728,7 @@ export function PlatformDashboard() {
   const [tenantDataError, setTenantDataError] = useState('');
   const [tenantBackups, setTenantBackups] = useState<{ hasLatest: boolean; snapshots: string[]; backupDir: string | null } | null>(null);
   const [restoreBusy, setRestoreBusy] = useState(false);
+  const [restoreSnapshot, setRestoreSnapshot] = useState('latest.json');
   const [issuedToken, setIssuedToken] = useState<{ tenantName: string; token: string; label: string } | null>(null);
   const [createOpen, setCreateOpen] = useState(false);
   const [tenantName, setTenantName] = useState('');
@@ -1044,6 +1045,7 @@ export function PlatformDashboard() {
     setTenantDataError('');
     setTenantBackups(null);
     setTenantDataLoading(true);
+    setRestoreSnapshot('latest.json');
     void loadTenantBackups(tenant);
     try {
       const result = await request<{ summary: Array<{ record_type: string; count: number; latest_at: string | null }> }>(`/api/platform/tenants/${tenant.id}/data`, token);
@@ -1082,7 +1084,7 @@ export function PlatformDashboard() {
       setTenantDataSummary(summary.summary || []);
       setTenantDataType('');
       setTenantDataRecords([]);
-      setMessage(`Restored ${tenant.pharmacy_id} from ${snapshot} (${result.restoredRecords} records). Safety backup saved: ${result.preRestoreSnapshot}.`);
+      setMessage(`Restore complete for ${tenant.pharmacy_id} from ${snapshot} (${result.restoredRecords} records). Safety backup saved: ${result.preRestoreSnapshot}${result.sourceExportedAt ? ` (backup date: ${new Date(result.sourceExportedAt).toLocaleString()})` : ''}.`);
     } catch (cause) {
       setTenantDataError(cause instanceof Error ? cause.message : String(cause));
     } finally {
@@ -2728,9 +2730,17 @@ export function PlatformDashboard() {
                   <div>
                     <p className="text-sm text-slate-600">Stored record types for this pharmacy (read-only).</p>
                     <p className="mt-1 text-xs text-slate-500">Restore uses server backup files for this pharmacy only. A safety snapshot is saved before restore.</p>
+                    <p className="mt-1 text-xs text-slate-500">{tenantBackups?.hasLatest ? 'Latest backup available.' : 'No latest backup found yet.'}{tenantBackups?.backupDir ? ` Folder: ${tenantBackups.backupDir}` : ''}</p>
                   </div>
-                  <div className="flex flex-wrap items-center gap-2">
-                  <button type="button" className={secondaryButtonClass} disabled={!tenantBackups?.hasLatest || restoreBusy} onClick={() => dataTenant && void restoreTenantBackup(dataTenant, 'latest.json')}>{restoreBusy ? <Loader2 size={14} className="animate-spin" /> : <RefreshCw size={14} />}Restore latest backup</button>
+                  <div className="flex flex-wrap items-end gap-2">
+                  <label className="text-xs text-slate-600">
+                    <span className="mb-1 block font-medium">Backup snapshot</span>
+                    <select className="rounded-lg border border-slate-300 bg-white px-2 py-2 text-xs text-slate-800" value={restoreSnapshot} onChange={(e) => setRestoreSnapshot(e.currentTarget.value)} disabled={restoreBusy}>
+                      <option value="latest.json">latest.json (most recent)</option>
+                      {(tenantBackups?.snapshots || []).map((name) => <option key={name} value={name}>{name}</option>)}
+                    </select>
+                  </label>
+                  <button type="button" className={secondaryButtonClass} disabled={(!tenantBackups?.hasLatest && restoreSnapshot==='latest.json') || restoreBusy} onClick={() => dataTenant && void restoreTenantBackup(dataTenant, restoreSnapshot)}>{restoreBusy ? <Loader2 size={14} className="animate-spin" /> : <RefreshCw size={14} />}Restore selected backup</button>
                   <button type="button" className={secondaryButtonClass} disabled={!tenantDataSummary.length} onClick={async () => {
                     if (!dataTenant) return;
                     setTenantDataLoading(true); setTenantDataError('');
