@@ -1155,6 +1155,41 @@ export function createPlatformControl({ pool, bootstrapSecret, ownerInviteMailer
         return { status: 200, body: { profile: updated } };
       }
 
+      const tenantDataRoute = /^\/api\/platform\/tenants\/([0-9a-f-]+)\/data(?:\/([a-z_]+))?$/.exec(route);
+      if (tenantDataRoute && method === 'GET') {
+        const [, tenantId, recordType] = tenantDataRoute;
+        const exists = await pool.query('SELECT id, name, pharmacy_id FROM pharmacy_tenants WHERE id = $1', [tenantId]);
+        if (!exists.rowCount) return apiError(404, 'Tenant not found.');
+        if (recordType) {
+          if (!/^[a-z_]+$/.test(recordType)) return apiError(400, 'Invalid record type.');
+          const records = await transaction(async (client) => {
+            await client.query("SELECT set_config('app.tenant_id', $1, true)", [tenantId]);
+            const result = await client.query(
+              `SELECT record_id, data, updated_at FROM tenant_business_records
+               WHERE tenant_id = $1 AND record_type = $2
+               ORDER BY updated_at DESC NULLS LAST, record_id DESC
+               LIMIT 200`,
+              [tenantId, recordType],
+            );
+            return result.rows;
+          });
+          return { status: 200, body: { tenant: exists.rows[0], recordType, records } };
+        }
+        const summary = await transaction(async (client) => {
+          await client.query("SELECT set_config('app.tenant_id', $1, true)", [tenantId]);
+          const result = await client.query(
+            `SELECT record_type, COUNT(*)::int AS count, MAX(updated_at) AS latest_at
+             FROM tenant_business_records
+             WHERE tenant_id = $1
+             GROUP BY record_type
+             ORDER BY record_type`,
+            [tenantId],
+          );
+          return result.rows;
+        });
+        return { status: 200, body: { tenant: exists.rows[0], summary } };
+      }
+
       if (route === '/api/platform/client-orders' && method === 'GET') {
         return { status: 200, body: { orders: await readClientOrders() } };
       }

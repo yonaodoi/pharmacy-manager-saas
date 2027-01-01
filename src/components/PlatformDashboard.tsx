@@ -1,6 +1,6 @@
 import { FormEvent, ReactNode, useCallback, useEffect, useState } from 'react';
 import {
-  Activity, ArrowDown, ArrowRight, ArrowUp, Ban, Building2, CalendarDays, Check, CheckCheck, CheckCircle2, ChevronDown, CircleAlert, ClipboardList, Copy, Database, GitBranch, HardDrive, KeyRound, Layers, LayoutDashboard, Loader2,
+  Activity, ArrowDown, ArrowRight, ArrowUp, Ban, Building2, CalendarDays, Check, CheckCheck, CheckCircle2, ChevronDown, CircleAlert, ClipboardList, Copy, Database, Download, GitBranch, HardDrive, KeyRound, Layers, LayoutDashboard, Loader2,
   LogOut, Link2, Mail, Phone, Pencil, Plus, PlayCircle, RefreshCw, Rocket, Server, ShieldCheck, Sparkles, Trash2, UserRound, Users, XCircle,
 } from 'lucide-react';
 import { SearchInput } from '@/components/ui';
@@ -717,6 +717,12 @@ export function PlatformDashboard() {
   const [deletingTenantId, setDeletingTenantId] = useState<string | null>(null);
   const [copiedKey, setCopiedKey] = useState<string | null>(null);
   const [tokenTenant, setTokenTenant] = useState<Tenant | null>(null);
+  const [dataTenant, setDataTenant] = useState<Tenant | null>(null);
+  const [tenantDataSummary, setTenantDataSummary] = useState<Array<{ record_type: string; count: number; latest_at: string | null }>>([]);
+  const [tenantDataLoading, setTenantDataLoading] = useState(false);
+  const [tenantDataType, setTenantDataType] = useState('');
+  const [tenantDataRecords, setTenantDataRecords] = useState<Array<{ record_id: string; updated_at: string | null; data: unknown }>>([]);
+  const [tenantDataError, setTenantDataError] = useState('');
   const [issuedToken, setIssuedToken] = useState<{ tenantName: string; token: string; label: string } | null>(null);
   const [createOpen, setCreateOpen] = useState(false);
   const [tenantName, setTenantName] = useState('');
@@ -1000,6 +1006,38 @@ export function PlatformDashboard() {
       setNotice(`${tenant.name} is now ${status === 'active' ? 'active' : 'suspended'}.`);
       await load(token);
     } catch (cause) { setError(cause instanceof Error ? cause.message : String(cause)); }
+  };
+
+  const openTenantData = async (tenant: Tenant) => {
+    setDataTenant(tenant);
+    setTenantDataSummary([]);
+    setTenantDataRecords([]);
+    setTenantDataType('');
+    setTenantDataError('');
+    setTenantDataLoading(true);
+    try {
+      const result = await request<{ summary: Array<{ record_type: string; count: number; latest_at: string | null }> }>(`/api/platform/tenants/${tenant.id}/data`, token);
+      setTenantDataSummary(result.summary || []);
+    } catch (cause) {
+      setTenantDataError(cause instanceof Error ? cause.message : String(cause));
+    } finally {
+      setTenantDataLoading(false);
+    }
+  };
+
+  const loadTenantDataType = async (tenant: Tenant, recordType: string) => {
+    setTenantDataType(recordType);
+    setTenantDataRecords([]);
+    setTenantDataError('');
+    setTenantDataLoading(true);
+    try {
+      const result = await request<{ records: Array<{ record_id: string; updated_at: string | null; data: unknown }> }>(`/api/platform/tenants/${tenant.id}/data/${encodeURIComponent(recordType)}`, token);
+      setTenantDataRecords(result.records || []);
+    } catch (cause) {
+      setTenantDataError(cause instanceof Error ? cause.message : String(cause));
+    } finally {
+      setTenantDataLoading(false);
+    }
   };
 
   const deleteTenant = async (tenant: Tenant) => {
@@ -1874,6 +1912,7 @@ export function PlatformDashboard() {
                                   {invited ? 'Reinvite owner' : 'Email owner invite'}
                                 </button>
                               )}
+                              <button className={secondaryButtonClass} onClick={() => void openTenantData(tenant)}><Database size={14} />View data</button>
                               <button className={secondaryButtonClass} onClick={() => { setTokenError(''); setIssuedToken(null); setTokenTenant(tenant); }}><KeyRound size={14} />New token</button>
                               <button
                                 className={`${secondaryButtonClass} ${tenant.status === 'active' ? 'border-red-200 text-red-700 hover:border-red-300 hover:bg-red-50' : 'border-teal-200 text-teal-800 hover:border-teal-300 hover:bg-teal-50'}`}
@@ -2587,6 +2626,59 @@ export function PlatformDashboard() {
           </ModalShell>
         );
       })()}
+
+      {dataTenant && (
+        <ModalShell maxWidth="max-w-4xl">
+          <div>
+            <div className="mb-4 flex items-start justify-between gap-3">
+              <div>
+                <h2 className="text-lg font-bold tracking-tight text-slate-950">Pharmacy data</h2>
+                <p className="mt-1 text-sm text-slate-500">{dataTenant.name} · <span className="font-mono text-xs">{dataTenant.pharmacy_id}</span></p>
+              </div>
+              <button type="button" className={secondaryButtonClass} onClick={() => { setDataTenant(null); setTenantDataSummary([]); setTenantDataRecords([]); setTenantDataType(''); setTenantDataError(''); }}>Close</button>
+            </div>
+            {tenantDataError && <div role="alert" className="mb-4 rounded-xl border border-red-200 bg-red-50 p-3 text-sm text-red-800">{tenantDataError}</div>}
+            {tenantDataLoading && <div className="flex items-center gap-2 py-6 text-sm text-slate-500"><Loader2 size={16} className="animate-spin" />Loading…</div>}
+            {!tenantDataLoading && !tenantDataType && (
+              <div>
+                <p className="mb-3 text-sm text-slate-600">Stored record types for this pharmacy (read-only).</p>
+                <div className="overflow-x-auto rounded-xl border border-slate-200">
+                  <table className="w-full text-left text-sm">
+                    <thead className="border-b border-slate-200 bg-slate-50 text-xs uppercase tracking-wide text-slate-500"><tr><th className="px-3 py-2">Record type</th><th className="px-3 py-2">Count</th><th className="px-3 py-2">Last updated</th><th className="px-3 py-2">Action</th></tr></thead>
+                    <tbody className="divide-y divide-slate-100">
+                      {tenantDataSummary.map((row) => (
+                        <tr key={row.record_type}>
+                          <td className="px-3 py-2 font-medium text-slate-800">{label(row.record_type)}</td>
+                          <td className="px-3 py-2 text-slate-600">{row.count}</td>
+                          <td className="px-3 py-2 text-xs text-slate-500">{row.latest_at ? new Date(row.latest_at).toLocaleString() : '—'}</td>
+                          <td className="px-3 py-2"><button type="button" className="text-xs font-semibold text-teal-700 hover:text-teal-900" onClick={() => void loadTenantDataType(dataTenant, row.record_type)}>View</button></td>
+                        </tr>
+                      ))}
+                      {!tenantDataSummary.length && <tr><td colSpan={4} className="px-3 py-6 text-center text-slate-500">No stored records found.</td></tr>}
+                    </tbody>
+                  </table>
+                </div>
+              </div>
+            )}
+            {!tenantDataLoading && tenantDataType && (
+              <div>
+                <div className="mb-3 flex flex-wrap items-center gap-2">
+                  <button type="button" className={secondaryButtonClass} onClick={() => { setTenantDataType(''); setTenantDataRecords([]); setTenantDataError(''); }}>← Back</button>
+                  <span className="text-sm font-semibold text-slate-900">{label(tenantDataType)}</span>
+                  <span className="text-xs text-slate-500">({tenantDataRecords.length} shown, max 200)</span>
+                  <button type="button" className={secondaryButtonClass} onClick={() => {
+                    const blob = new Blob([JSON.stringify({ tenant: { id: dataTenant.id, pharmacy_id: dataTenant.pharmacy_id, name: dataTenant.name }, recordType: tenantDataType, records: tenantDataRecords }, null, 2)], { type: 'application/json' });
+                    const a = document.createElement('a'); a.href = URL.createObjectURL(blob); a.download = `${dataTenant.pharmacy_id}-${tenantDataType}.json`; a.click(); URL.revokeObjectURL(a.href);
+                  }}><Download size={14} />Download JSON</button>
+                </div>
+                <div className="max-h-[60vh] overflow-auto rounded-xl border border-slate-200 bg-slate-50 p-3">
+                  <pre className="whitespace-pre-wrap break-words text-[11px] leading-5 text-slate-700">{JSON.stringify(tenantDataRecords, null, 2)}</pre>
+                </div>
+              </div>
+            )}
+          </div>
+        </ModalShell>
+      )}
 
       {tokenTenant && (
         <ModalShell>
