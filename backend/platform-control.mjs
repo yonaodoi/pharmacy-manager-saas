@@ -894,7 +894,9 @@ export function createPlatformControl({ pool, bootstrapSecret, ownerInviteMailer
         if (name.length < 2 || !validSlug(slug)) return apiError(400, 'Enter a tenant name and a valid URL-safe slug.');
         if (!prefix) return apiError(400, 'Enter a 3-letter pharmacy ID prefix.');
         const planCode = normalizeSubscriptionPlan(body.planCode || 'trial');
-        const subscriptionStatus = String(body.subscriptionStatus || 'trial').trim().slice(0, 40);
+        const subscriptionStatus = ['active', 'expired'].includes(String(body.subscriptionStatus || '').trim().toLowerCase())
+          ? String(body.subscriptionStatus).trim().toLowerCase()
+          : 'active';
         const created = await transaction(async (client) => {
           // Serialize number assignment across concurrent registrations.
           await client.query('SELECT pg_advisory_xact_lock(hashtext($1)::bigint)', [PHARMACY_ID_NUMBER_LOCK]);
