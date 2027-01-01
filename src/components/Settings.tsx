@@ -872,7 +872,7 @@ function StaffSettings() {
   const [staff, setStaff] = useState<Profile[] | null>(null);
   const [form, setForm] = useState({ email: '', username: '', full_name: '', role: 'dispenser' as Role, password: '', title: 'Cashier', customTitle: '' });
   const [busy, setBusy] = useState(false);
-  const [adminAccountEdit, setAdminAccountEdit] = useState<{ p: Profile; fullName: string; email: string; username: string; currentPassword: string; newPassword: string } | null>(null);
+  const [adminAccountEdit, setAdminAccountEdit] = useState<{ p: Profile; fullName: string; email: string; username: string } | null>(null);
   const [adminAccountBusy, setAdminAccountBusy] = useState(false);
   const [perms, setPerms] = useState<{ p: Profile; draft: DispenserPermissions; draftW: DispenserPermissions; title: string } | null>(null);
   const [adminPerms, setAdminPerms] = useState<{ p: Profile; draft: AdminPermissions; draftW: AdminPermissions } | null>(null);
@@ -921,7 +921,7 @@ function StaffSettings() {
       });
     setAdminAccountBusy(false);
     if (result.error) { toast(result.error.message, 'error'); return; }
-    toast(adminAccountEdit.p.id === user?.id ? 'Your administrator account was updated.' : `Account updated for ${fullName}${adminAccountEdit.newPassword ? '; existing sessions were signed out.' : '.'}`, 'success');
+    toast(adminAccountEdit.p.id === user?.id ? 'Your administrator account was updated.' : `Account updated for ${fullName}.`, 'success');
     setAdminAccountEdit(null);
     void load();
   };
@@ -1011,7 +1011,7 @@ function StaffSettings() {
                   : <span className="text-xs text-slate-500">{RECORD_ARCHIVE_MODULES.filter((module) => p.archive_permissions?.[module.key] === true).length}/{RECORD_ARCHIVE_MODULES.length} modules</span>}</td>
                 <td className="text-right whitespace-nowrap">
                   <div className="flex items-center justify-end gap-1.5">
-                    {canEditAccount && <Button size="sm" variant="ghost" onClick={() => setAdminAccountEdit({ p, fullName: p.full_name, email: p.email, username: p.username || '', currentPassword: '', newPassword: '' })} title={me ? 'Edit my account name, username and email' : 'Edit account name, username, email or password'} aria-label={`Edit account for ${p.full_name}`}><Pencil size={14} /> Edit</Button>}
+                    {canEditAccount && <Button size="sm" variant="ghost" onClick={() => setAdminAccountEdit({ p, fullName: p.full_name, email: p.email, username: p.username || '' })} title="Edit account name, username and email" aria-label={`Edit account for ${p.full_name}`}><Pencil size={14} /> Edit</Button>}
                     {!p.is_owner && <Button size="sm" variant="ghost" disabled={lastActiveAdmin} onClick={() => void del(p)} title={lastActiveAdmin ? 'Cannot delete the last active administrator' : 'Permanently delete sign-in account'} aria-label={`Delete account for ${p.full_name}`}><Trash2 size={14} className="text-red-500" /> Delete</Button>}
                   </div>
                 </td>

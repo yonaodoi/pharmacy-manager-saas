@@ -3214,7 +3214,7 @@ function rpc(auth, name, args) {
       const usernameChanged = username !== String(user.username || '').trim().toLowerCase();
       const nameChanged = fullName !== String(profile.full_name || '');
       if (!emailChanged && !usernameChanged && !nameChanged && !password) fail('No account changes were provided.');
-      if (emailChanged || usernameChanged || password) {
+      if (password) {
         const currentPassword = String(args.p_current_password || '');
         if (!currentPassword || !passwordMatches(user, currentPassword)) fail('Your current password is incorrect.');
       }
