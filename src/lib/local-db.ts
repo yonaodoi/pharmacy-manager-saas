@@ -154,6 +154,8 @@ function retryDelay(milliseconds: number): Promise<void> {
 
 export async function apiRequest<T = any>(path: string, body?: unknown, method?: string, mode?: Mode, keepalive = false): Promise<T> {
   const headers: Record<string, string> = { 'Content-Type': 'application/json', 'X-Pharmacy-Mode': mode || getMode(), 'X-Pharmacy-Device-ID': clientDeviceId(), 'X-Pharmacy-Tab-ID': AUTH_TAB_ID };
+  const tenantToken = tenantSessionToken();
+  if (tenantToken) headers.Authorization = `Bearer ${tenantToken}`;
   const userId = readStorage(SESSION_KEY);
   const token = readStorage(TOKEN_KEY);
   if (userId) headers['X-Pharmacy-User-ID'] = userId;
@@ -186,7 +188,8 @@ export async function apiRequest<T = any>(path: string, body?: unknown, method?:
     broadcastSignOut(token);
     window.dispatchEvent(new CustomEvent(SESSION_EXPIRED_EVENT));
   }
-  if (response.status === 401 && !path.startsWith('/api/auth/sign')) {
+  if (response.status === 401 && !path.startsWith('/api/auth/sign') && !path.startsWith('/api/tenant-auth/')) {
+    if (tenantToken) setTenantSessionToken(null);
     writeStorage(SESSION_KEY, null); writeStorage(TOKEN_KEY, null);
     broadcastSignOut(token);
     window.dispatchEvent(new CustomEvent(SESSION_EXPIRED_EVENT));
