@@ -1021,10 +1021,7 @@ function passwordMatches(user, password) {
 function getAuth(req) {
   if (tenantContext) {
     const profile = profileFor(tenantContext.identity.membershipId);
-    if (!profile) {
-      console.warn('[tenant-auth] profile not found for tenant identity', { membershipId: tenantContext.identity.membershipId, isOwner: tenantContext.identity.isOwner, pharmacyId: tenantContext.identity.tenantPharmacyId });
-      return null;
-    }
+    if (!profile) return null;
     return { id: profile.id, profile, token: tenantContext.token || '' };
   }
   const token = req.headers['x-pharmacy-session'];
@@ -4661,7 +4658,6 @@ async function routeRequest(req, res) {
       identity = await resolveTenantRequestIdentity(platformPool, req.headers);
     } catch (error) {
       if (error?.code === 'tenant_signin_required' || error?.code === 'tenant_storage_unconfigured') return handleRequest(req, res);
-      if (route === '/api/auth/session' && error?.code === 'tenant_session_invalid') { console.warn('[tenant-auth] invalid tenant session on /api/auth/session'); return handleRequest(req, res); }
       const result = tenantRequestError(error);
       return writeJson(req, res, result.status, result.body);
     }

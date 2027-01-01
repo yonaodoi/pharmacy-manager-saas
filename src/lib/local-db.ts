@@ -326,7 +326,21 @@ export async function localSignIn(username: string, password: string) {
   const result = await apiRequest<{ user: { id: string; email: string; username: string }; token: string }>('/api/auth/signin', { username, password }, 'POST');
   writeStorage(SESSION_KEY, result.user.id); writeStorage(TOKEN_KEY, result.token); return result.user;
 }
-export async function localGetSession() {
+export async function localGetSession(): Promise<{ user: { id: string; email: string; username: string }; hosted?: boolean } | null> {
+  // Hosted owner session: the /tenant bearer token is the session. The server resolves
+  // the owner's pharmacy profile from it; no local staff session exists in hosted mode.
+  if (tenantSessionToken()) {
+    try {
+      const result = await apiRequest<{ user: { id: string; email: string; username: string } | null; hosted?: boolean }>('/api/auth/session');
+      if (!result.user) { setTenantSessionToken(null); return null; }
+      return { user: result.user, hosted: result.hosted === true };
+    } catch (e) {
+      // A 401 has already cleared the expired owner session. Any other failure is
+      // treated as temporary: keep the token and report the connection problem.
+      if (tenantSessionToken()) throw e;
+      return null;
+    }
+  }
   let id = readStorage(SESSION_KEY); let token = readStorage(TOKEN_KEY);
   if (!id || !token) {
     await requestSharedAuthSession();
@@ -334,9 +348,9 @@ export async function localGetSession() {
   }
   if (!id || !token) return null;
   try {
-    const result = await apiRequest<{ user: { id: string; email: string; username: string } | null }>('/api/auth/session');
+    const result = await apiRequest<{ user: { id: string; email: string; username: string } | null; hosted?: boolean }>('/api/auth/session');
     if (!result.user) { writeStorage(SESSION_KEY, null); writeStorage(TOKEN_KEY, null); return null; }
-    return { user: result.user };
+    return { user: result.user, hosted: result.hosted === true };
   } catch (e) {
     // Keep the session if the server is only temporarily unreachable.
     if (e instanceof Error && e.message.startsWith('Cannot reach')) throw e;
@@ -344,6 +358,12 @@ export async function localGetSession() {
   }
 }
 export function localSignOut() {
+  if (tenantSessionToken()) {
+    void apiRequest('/api/tenant-auth/signout', {}, 'POST', undefined, true).catch(() => undefined);
+    setTenantSessionToken(null);
+    try { window.location.assign('/tenant'); } catch { /* navigation unavailable */ }
+    return;
+  }
   const token = readStorage(TOKEN_KEY);
   if (token) {
     void apiRequest('/api/auth/signout', {}, 'POST', undefined, true).catch(() => undefined);
