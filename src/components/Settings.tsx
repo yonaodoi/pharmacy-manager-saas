@@ -896,7 +896,8 @@ function StaffSettings() {
     if (!fullName) { toast('Name is required.', 'error'); return; }
     if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) { toast('Enter a valid email address.', 'error'); return; }
     if (!/^[a-z0-9][a-z0-9._-]{2,29}$/.test(username)) { toast('Username must be 3-30 characters and use letters, numbers, dots, underscores or hyphens.', 'error'); return; }
-    if (adminAccountEdit.newPassword && adminAccountEdit.newPassword.length < 6) { toast('Password must be at least 6 characters.', 'error'); return; }
+    if (!adminAccountEdit.newPassword) { toast('Enter a password.', 'error'); return; }
+    if (adminAccountEdit.newPassword.length < 6) { toast('Password must be at least 6 characters.', 'error'); return; }
     if (adminAccountEdit.p.id === user?.id &&
       ((email !== adminAccountEdit.p.email.trim().toLowerCase() || username !== String(adminAccountEdit.p.username || '').trim().toLowerCase() || !!adminAccountEdit.newPassword) && !adminAccountEdit.currentPassword)) {
       toast('Enter your current password to confirm the username, email or password change.', 'error');
