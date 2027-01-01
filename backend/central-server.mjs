@@ -1021,7 +1021,10 @@ function passwordMatches(user, password) {
 function getAuth(req) {
   if (tenantContext) {
     const profile = profileFor(tenantContext.identity.membershipId);
-    if (!profile) return null;
+    if (!profile) {
+      console.warn('[tenant-auth] profile not found for tenant identity', { membershipId: tenantContext.identity.membershipId, isOwner: tenantContext.identity.isOwner, pharmacyId: tenantContext.identity.tenantPharmacyId });
+      return null;
+    }
     return { id: profile.id, profile, token: tenantContext.token || '' };
   }
   const token = req.headers['x-pharmacy-session'];

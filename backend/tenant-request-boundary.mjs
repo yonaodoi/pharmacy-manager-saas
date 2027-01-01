@@ -56,7 +56,15 @@ export async function resolveTenantRequestIdentity(pool, headers) {
     [tokenHash],
   );
   const staff = staffResult.rows[0];
-  const details = staff?.details || {};
+  const rawDetails = staff?.details;
+  const details = rawDetails && typeof rawDetails === 'object' && !Array.isArray(rawDetails)
+    ? rawDetails
+    : (typeof rawDetails === 'string' ? (() => { try { return JSON.parse(rawDetails); } catch { return {}; } })() : {});
+  if (!staff) {
+    console.warn('[tenant-auth] no owner/staff session found for token hash prefix', tokenHash.slice(0, 8));
+  } else if (staff.action !== 'tenant_staff_session' || staff.tenant_status !== 'active' || !details.profileId || new Date(details.expiresAt || 0).getTime() <= Date.now()) {
+    console.warn('[tenant-auth] staff session rejected', { action: staff.action, ts: staff.tenant_status, hasProfile: !!details.profileId, exp: details.expiresAt });
+  }
   if (!staff
     || staff.action !== 'tenant_staff_session'
     || staff.tenant_status !== 'active'
