@@ -872,7 +872,7 @@ function StaffSettings() {
   const [staff, setStaff] = useState<Profile[] | null>(null);
   const [form, setForm] = useState({ email: '', username: '', full_name: '', role: 'dispenser' as Role, password: '', title: 'Cashier', customTitle: '' });
   const [busy, setBusy] = useState(false);
-  const [adminAccountEdit, setAdminAccountEdit] = useState<{ p: Profile; fullName: string; email: string; username: string; currentPassword: string; newPassword: string; confirmPassword: string } | null>(null);
+  const [adminAccountEdit, setAdminAccountEdit] = useState<{ p: Profile; fullName: string; email: string; username: string; currentPassword: string; newPassword: string } | null>(null);
   const [adminAccountBusy, setAdminAccountBusy] = useState(false);
   const [perms, setPerms] = useState<{ p: Profile; draft: DispenserPermissions; draftW: DispenserPermissions; title: string } | null>(null);
   const [adminPerms, setAdminPerms] = useState<{ p: Profile; draft: AdminPermissions; draftW: AdminPermissions } | null>(null);
@@ -897,7 +897,6 @@ function StaffSettings() {
     if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) { toast('Enter a valid email address.', 'error'); return; }
     if (!/^[a-z0-9][a-z0-9._-]{2,29}$/.test(username)) { toast('Username must be 3-30 characters and use letters, numbers, dots, underscores or hyphens.', 'error'); return; }
     if (adminAccountEdit.newPassword && adminAccountEdit.newPassword.length < 6) { toast('Password must be at least 6 characters.', 'error'); return; }
-    if (adminAccountEdit.newPassword !== adminAccountEdit.confirmPassword) { toast('The two new passwords do not match.', 'error'); return; }
     if (adminAccountEdit.p.id === user?.id &&
       ((email !== adminAccountEdit.p.email.trim().toLowerCase() || username !== String(adminAccountEdit.p.username || '').trim().toLowerCase() || !!adminAccountEdit.newPassword) && !adminAccountEdit.currentPassword)) {
       toast('Enter your current password to confirm the username, email or password change.', 'error');
@@ -911,7 +910,6 @@ function StaffSettings() {
         p_username: username,
         p_current_password: adminAccountEdit.currentPassword,
         p_new_password: adminAccountEdit.newPassword,
-        p_confirm_password: adminAccountEdit.confirmPassword,
       })
       : await localDb.rpc('admin_update_admin_account', {
         p_user_id: adminAccountEdit.p.id,
@@ -919,7 +917,6 @@ function StaffSettings() {
         p_email: email,
         p_username: username,
         p_new_password: adminAccountEdit.newPassword,
-        p_confirm_password: adminAccountEdit.confirmPassword,
       });
     setAdminAccountBusy(false);
     if (result.error) { toast(result.error.message, 'error'); return; }
@@ -1013,7 +1010,7 @@ function StaffSettings() {
                   : <span className="text-xs text-slate-500">{RECORD_ARCHIVE_MODULES.filter((module) => p.archive_permissions?.[module.key] === true).length}/{RECORD_ARCHIVE_MODULES.length} modules</span>}</td>
                 <td className="text-right whitespace-nowrap">
                   <div className="flex items-center justify-end gap-1.5">
-                    {canEditAccount && <Button size="sm" variant="ghost" onClick={() => setAdminAccountEdit({ p, fullName: p.full_name, email: p.email, username: p.username || '', currentPassword: '', newPassword: '', confirmPassword: '' })} title={me ? 'Edit my account name, username and email' : 'Edit account name, username, email or password'} aria-label={`Edit account for ${p.full_name}`}><Pencil size={14} /> Edit</Button>}
+                    {canEditAccount && <Button size="sm" variant="ghost" onClick={() => setAdminAccountEdit({ p, fullName: p.full_name, email: p.email, username: p.username || '', currentPassword: '', newPassword: '' })} title={me ? 'Edit my account name, username and email' : 'Edit account name, username, email or password'} aria-label={`Edit account for ${p.full_name}`}><Pencil size={14} /> Edit</Button>}
                     {!p.is_owner && <Button size="sm" variant="ghost" disabled={lastActiveAdmin} onClick={() => void del(p)} title={lastActiveAdmin ? 'Cannot delete the last active administrator' : 'Permanently delete sign-in account'} aria-label={`Delete account for ${p.full_name}`}><Trash2 size={14} className="text-red-500" /> Delete</Button>}
                   </div>
                 </td>
@@ -1040,9 +1037,8 @@ function StaffSettings() {
           <Input label="Full name" autoComplete="name" required value={adminAccountEdit.fullName} onChange={(event) => setAdminAccountEdit({ ...adminAccountEdit, fullName: event.target.value })} />
           <Input label="Sign-in username" autoComplete="username" minLength={3} maxLength={30} pattern={'[A-Za-z0-9][A-Za-z0-9._\\x2D]{2,29}'} required value={adminAccountEdit.username} onChange={(event) => setAdminAccountEdit({ ...adminAccountEdit, username: event.target.value })} hint="3-30 letters, numbers, dots, underscores or hyphens." />
           <Input label="Email address" type="email" autoComplete="email" required value={adminAccountEdit.email} onChange={(event) => setAdminAccountEdit({ ...adminAccountEdit, email: event.target.value })} />
-          {adminAccountEdit.p.id === user?.id && <Input label="Current password (required for username/email/password changes)" type="password" autoComplete="current-password" value={adminAccountEdit.currentPassword} onChange={(event) => setAdminAccountEdit({ ...adminAccountEdit, currentPassword: event.target.value })} />}
-          <Input label="New password (optional)" type="password" autoComplete="new-password" value={adminAccountEdit.newPassword} onChange={(event) => setAdminAccountEdit({ ...adminAccountEdit, newPassword: event.target.value })} hint="At least 6 characters." />
-          <Input label="Confirm new password" type="password" autoComplete="new-password" value={adminAccountEdit.confirmPassword} onChange={(event) => setAdminAccountEdit({ ...adminAccountEdit, confirmPassword: event.target.value })} />
+          {adminAccountEdit.p.id === user?.id && (adminAccountEdit.newPassword || adminAccountEdit.email.trim().toLowerCase() !== String(adminAccountEdit.p.email || '').trim().toLowerCase() || adminAccountEdit.username.trim().toLowerCase() !== String(adminAccountEdit.p.username || '').trim().toLowerCase()) && <Input label="Current password (to confirm this change)" type="password" autoComplete="current-password" value={adminAccountEdit.currentPassword} onChange={(event) => setAdminAccountEdit({ ...adminAccountEdit, currentPassword: event.target.value })} />}
+          <Input label="New password (optional)" type="password" autoComplete="new-password" value={adminAccountEdit.newPassword} onChange={(event) => setAdminAccountEdit({ ...adminAccountEdit, newPassword: event.target.value })} hint="Leave blank to keep the current password." />
         </div>
       </Modal>}
       {perms && (
