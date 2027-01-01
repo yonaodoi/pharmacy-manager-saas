@@ -726,6 +726,7 @@ export function PlatformDashboard() {
   const [tenantDataType, setTenantDataType] = useState('');
   const [tenantDataRecords, setTenantDataRecords] = useState<Array<{ record_id: string; updated_at: string | null; data: unknown }>>([]);
   const [tenantDataError, setTenantDataError] = useState('');
+  const [tenantDataNotice, setTenantDataNotice] = useState('');
   const [tenantBackups, setTenantBackups] = useState<{ hasLatest: boolean; snapshots: string[]; backupDir: string | null } | null>(null);
   const [restoreBusy, setRestoreBusy] = useState(false);
   const [restoreSnapshot, setRestoreSnapshot] = useState('latest.json');
@@ -1043,6 +1044,7 @@ export function PlatformDashboard() {
     setTenantDataRecords([]);
     setTenantDataType('');
     setTenantDataError('');
+    setTenantDataNotice('');
     setTenantBackups(null);
     setTenantDataLoading(true);
     setRestoreSnapshot('latest.json');
@@ -1076,6 +1078,7 @@ export function PlatformDashboard() {
     }
     setRestoreBusy(true);
     setTenantDataError('');
+    setTenantDataNotice('');
     try {
       const result = await request<{ ok: boolean; restoredRecords: number; preRestoreSnapshot: string; sourceExportedAt?: string | null }>(`/api/platform/tenants/${tenant.id}/restore`, token, { confirmPharmacyId: typed.trim(), snapshot }, 'POST');
       await loadTenantBackups(tenant);
@@ -1084,7 +1087,7 @@ export function PlatformDashboard() {
       setTenantDataSummary(summary.summary || []);
       setTenantDataType('');
       setTenantDataRecords([]);
-      setMessage(`Restore complete for ${tenant.pharmacy_id} from ${snapshot} (${result.restoredRecords} records). Safety backup saved: ${result.preRestoreSnapshot}${result.sourceExportedAt ? ` (backup date: ${new Date(result.sourceExportedAt).toLocaleString()})` : ''}.`);
+      setTenantDataNotice(`Restore complete for ${tenant.pharmacy_id} from ${snapshot} (${result.restoredRecords} records). Safety backup saved: ${result.preRestoreSnapshot}${result.sourceExportedAt ? ` (backup date: ${new Date(result.sourceExportedAt).toLocaleString()})` : ''}.`);
     } catch (cause) {
       setTenantDataError(cause instanceof Error ? cause.message : String(cause));
     } finally {
@@ -2723,6 +2726,7 @@ export function PlatformDashboard() {
               <button type="button" className={secondaryButtonClass} onClick={() => { setDataTenant(null); setTenantDataSummary([]); setTenantDataRecords([]); setTenantDataType(''); setTenantDataError(''); }}>Close</button>
             </div>
             {tenantDataError && <div role="alert" className="mb-4 rounded-xl border border-red-200 bg-red-50 p-3 text-sm text-red-800">{tenantDataError}</div>}
+            {tenantDataNotice && <div role="status" className="mb-4 rounded-xl border border-teal-200 bg-teal-50 p-3 text-sm text-teal-900">{tenantDataNotice}</div>}
             {tenantDataLoading && <div className="flex items-center gap-2 py-6 text-sm text-slate-500"><Loader2 size={16} className="animate-spin" />Loading…</div>}
             {!tenantDataLoading && !tenantDataType && (
               <div>
