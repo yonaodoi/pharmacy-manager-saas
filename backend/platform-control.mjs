@@ -1446,8 +1446,10 @@ export function createPlatformControl({ pool, bootstrapSecret, ownerInviteMailer
       if (googleDriveBackup?.enabled) {
         try {
           drive = await googleDriveBackup.uploadTenantSnapshot({ pharmacyId: safeName, fileName: 'latest.json', json });
+          console.log(`[backup] uploaded ${safeName}/latest.json to Google Drive`);
         } catch (error) {
           drive = { error: error instanceof Error ? error.message : String(error) };
+          console.error(`[backup] Google Drive upload failed for ${safeName}:`, drive.error);
         }
       }
       // Keep retention tight because backups can run frequently.

@@ -26,7 +26,7 @@ function parseServiceAccount(env = process.env) {
 async function getAccessToken(sa, fetchImpl) {
   const now = Math.floor(Date.now() / 1000);
   const header = { alg: 'RS256', typ: 'JWT' };
-  const claim = { iss: sa.email, scope: 'https://www.googleapis.com/auth/drive.file', aud: TOKEN_URL, iat: now, exp: now + 3600 };
+  const claim = { iss: sa.email, scope: 'https://www.googleapis.com/auth/drive', aud: TOKEN_URL, iat: now, exp: now + 3600 };
   const unsigned = `${b64url(header)}.${b64url(claim)}`;
   const signer = crypto.createSign('RSA-SHA256');
   signer.update(unsigned);
