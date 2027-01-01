@@ -7,12 +7,10 @@ const tokenHash = crypto.createHash('sha256').update(token).digest('hex');
 const identityRow = {
   membership_id: 'membership-1',
   expires_at: new Date(Date.now() + 60_000).toISOString(),
-  username: 'OwnerOne',
   email: 'owner@example.com',
   display_name: 'Owner',
   role: 'owner',
   tenant_id: 'tenant-1',
-  pharmacy_id: 'EPL-0001',
   slug: 'northside',
   name: 'Northside Pharmacy',
   tenant_status: 'active',
@@ -29,8 +27,6 @@ const pool = {
 const identity = await resolveTenantRequestIdentity(pool, { authorization: `Bearer ${token}` });
 assert.equal(identity.tenantId, 'tenant-1');
 assert.equal(identity.tenantSlug, 'northside');
-assert.equal(identity.tenantPharmacyId, 'EPL-0001');
-assert.equal(identity.ownerUsername, 'OwnerOne');
 await assert.rejects(
   resolveTenantRequestIdentity(pool, {}),
   (error) => error.status === 401 && error.code === 'tenant_signin_required',

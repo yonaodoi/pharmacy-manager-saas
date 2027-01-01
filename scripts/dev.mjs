@@ -4,7 +4,7 @@ import { fileURLToPath } from 'node:url';
 import path from 'node:path';
 
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
-const port = Number(process.env.PHARMACY_PORT || process.env.PORT || 4174);
+const port = Number(process.env.PHARMACY_PORT || 4174);
 const healthUrl = `http://127.0.0.1:${port}/api/health`;
 let serverProcess = null;
 let viteProcess = null;

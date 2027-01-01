@@ -9,24 +9,20 @@ import { stockUnitsPerChosenUnit, unitConversionExample } from '@/lib/productUni
 import { Button, Card, Input, Select, Modal, Badge, PageHeader, EmptyState, ExportMenu, SearchInput, Loading, Checkbox, StatPill, toast, promptDialog, confirmDialog, CollapsibleSection } from '@/components/ui';
 import { ArchiveRecordAction } from '@/components/ArchiveRecords';
 import { activeRecords } from '@/lib/recordArchive';
-import { ExportColumn, exportExcel } from '@/lib/exports';
+import type { ExportColumn } from '@/lib/exports';
 import { isWholesaleMode } from '@/lib/mode';
 import { takeAuditTarget } from '@/lib/auditTarget';
 import type { BulkProductRow } from '@/lib/bulkImport';
 import { BULK_PRODUCT_COLUMNS } from '@/lib/bulkImportColumns';
+import { buildProductImportWorkbook } from '@/lib/productImportTemplate';
+import { buildProductImportPayload, validateProductImportRow } from '@/lib/productBulkImport';
+import { assignedPriceMultiplier, calculateSellingPriceFromCost, groupPriceMultiplierAssignments } from '@/lib/productPricing';
+import { downloadWorkbookWithDropdowns } from '@/lib/workbookDropdowns';
 import { productDisplayName, productNameWithBrand } from '@/lib/productDisplay';
-import { Plus, Edit2, Layers, Upload, FileSpreadsheet, Archive, RotateCcw, Tags, Check } from 'lucide-react';
+import { DOSAGE_FORMS, PRODUCT_UNIT_OPTIONS } from '@/lib/productOptions';
+import { Plus, Edit2, Layers, Upload, FileSpreadsheet, Archive, RotateCcw, Tags, Check, Calculator } from 'lucide-react';
 
-const UNITS = ['tablet', 'capsule', 'strip', 'blister', 'box', 'carton', 'bottle', 'ampoule', 'vial', 'sachet', 'tube', 'pack', 'packet', 'piece', 'pair', 'set', 'kit', 'roll', 'dozen', 'bag', 'jerrycan', 'unit', 'ml', 'litre', 'g', 'kg'];
-const DOSAGE_FORMS = ['tablet', 'capsule', 'syrup', 'suspension', 'injection', 'infusion', 'cream', 'ointment', 'gel', 'drops', 'eye drops', 'ear drops', 'inhaler', 'nasal spray', 'suppository', 'pessary', 'granules', 'powder', 'lozenge', 'solution', 'lotion', 'device', 'consumable'];
 const DEFAULT_CATEGORIES: [string, MedicineClass][] = [['Analgesics & Antipyretics', 'otc'], ['Antibiotics', 'pom'], ['Antimalarials', 'mixed'], ['Antihistamines & Allergy', 'otc'], ['Cough, Cold & Respiratory', 'otc'], ['Gastrointestinal', 'mixed'], ['Vitamins & Supplements', 'otc'], ['Dermatologicals', 'mixed'], ['Eye & Ear Preparations', 'mixed'], ['First Aid & Dressings', 'otc'], ['Chronic Disease (HIV, Diabetes, Hypertension)', 'pom'], ['Family Planning & Reproductive Health', 'mixed'], ['Medical Supplies & Devices', 'otc'], ['Gloves & PPE', 'otc'], ['Sanitizers & Disinfectants', 'otc'], ['Dressings & Bandages', 'otc'], ['Syringes & Consumables', 'otc'], ['Diagnostics & Test Kits', 'otc'], ['Mobility Aids (Wheelchairs, Crutches)', 'otc'], ['Medical Equipment', 'otc'], ['Cosmetics & Personal Care', 'otc'], ['Other', 'mixed']];
-/* Item type from an import row: "device", "Medical supply", "wheelchair"... (default medicine). */
-function importType(r: BulkProductRow): { item_type: ItemType; track_expiry: boolean; prescription?: boolean; is_otc?: boolean } {
-  const t = String(r.item_type || '').trim().toLowerCase();
-  const id: ItemType = !t ? 'medicine' : /devic|equip|machine|wheel|crutch/.test(t) ? 'device' : /suppl|consum|glove|ppe|sanit/.test(t) ? 'supply' : /cosmet|personal|beauty/.test(t) ? 'cosmetic' : /medic|drug/.test(t) ? 'medicine' : 'other';
-  const track = r.track_expiry === undefined || r.track_expiry === null ? ITEM_TYPES.find((x) => x.id === id)!.expiry : !!r.track_expiry;
-  return { item_type: id, track_expiry: track, ...(id !== 'medicine' ? { prescription: false, is_otc: true } : {}) };
-}
 const classShort = (c?: MedicineClass | null) => (c && c !== 'mixed' ? MEDICINE_CLASSES.find((x) => x.id === c)?.short : null);
 const catLabel = (c: Category) => `${c.name}${classShort(c.medicine_class) ? ` (${classShort(c.medicine_class)})` : ''}`;
 
@@ -34,12 +30,15 @@ type Filter = 'all' | 'low' | 'out' | 'expiring' | 'expired' | 'inactive';
 type Row = Product & { stock: number; nextExpiry: string | null; value: number };
 
 export function Products() {
-  const { hasPermission, isOwner, settings } = useAuth();
+  const { hasPermission, isOwner, adminCan, profile, settings } = useAuth();
   const canManage = hasPermission('can_manage_products');
+  const canChangePrices = hasPermission('can_change_prices');
   const canViewCosts = hasPermission('can_view_costs');
   const canViewProfits = hasPermission('can_view_profits');
   const canExport = hasPermission('can_export_reports');
   const canConfigureEfris = isOwner;
+  const canConfigureSaleUnits = profile?.role === 'admin' && adminCan('admin_settings');
+  const canManageSuppliers = hasPermission('can_edit_suppliers');
   const alertDays = Number(settings.expiry_alert_days || 90);
   const [products, setProducts] = useState<Product[]>([]);
   const [categories, setCategories] = useState<Category[]>([]);
@@ -55,6 +54,11 @@ export function Products() {
   const [modal, setModal] = useState<{ product?: Product } | null>(null);
   const [batchProduct, setBatchProduct] = useState<Product | null>(null);
   const [bulkOpen, setBulkOpen] = useState(false);
+  const [bulkPriceOpen, setBulkPriceOpen] = useState(false);
+  const [bulkPriceFactor, setBulkPriceFactor] = useState('');
+  const [bulkPriceGroup, setBulkPriceGroup] = useState('unassigned');
+  const [selectedPriceProductIds, setSelectedPriceProductIds] = useState<Set<string>>(() => new Set());
+  const [bulkPriceSaving, setBulkPriceSaving] = useState(false);
 
   const load = useCallback(async () => {
     const [p, c, s, b] = await Promise.all([
@@ -117,6 +121,57 @@ export function Products() {
     return { active: active.length, low: active.filter((p) => p.stock > 0 && p.stock <= Number(p.min_stock || 0)).length, out: active.filter((p) => p.stock <= 0).length, value: active.reduce((s, p) => s + p.value, 0) };
   }, [rows]);
 
+  const priceMultiplierGroups = useMemo(() => groupPriceMultiplierAssignments(products), [products]);
+  const unassignedPriceCount = products.filter((product) => assignedPriceMultiplier(product) === null).length;
+  const pricingFiltered = filtered.filter((product) => {
+    if (bulkPriceGroup === 'all') return true;
+    if (bulkPriceGroup === 'unassigned') return assignedPriceMultiplier(product) === null;
+    return assignedPriceMultiplier(product) === Number(bulkPriceGroup.slice('multiplier:'.length));
+  });
+  const visiblePriceProductIds = pricingFiltered
+    .filter((product) => assignedPriceMultiplier(product) === null && Number(product.purchase_price) > 0 && Number(product.sell_to_base) > 0)
+    .map((product) => product.id);
+  const selectedPriceProducts = products.filter((product) => selectedPriceProductIds.has(product.id) && assignedPriceMultiplier(product) === null);
+  const bulkPriceValue = Number(bulkPriceFactor);
+
+  const applyBulkPrice = async () => {
+    if (!Number.isFinite(bulkPriceValue) || bulkPriceValue <= 0) {
+      toast('Enter a multiplier greater than zero.', 'error');
+      return;
+    }
+    if (!selectedPriceProducts.length) {
+      toast('Select at least one product to price.', 'error');
+      return;
+    }
+    const updates: Array<{ product: Product; sell_price: number; sell_price_multiplier: number }> = [];
+    for (const product of selectedPriceProducts) {
+      const sell_price = calculateSellingPriceFromCost(product.purchase_price, product.sell_to_base, bulkPriceValue);
+      if (sell_price === null) {
+        toast(`${product.name} needs a buying cost and a valid selling-unit conversion before it can be priced.`, 'error');
+        return;
+      }
+      updates.push({ product, sell_price, sell_price_multiplier: bulkPriceValue });
+    }
+
+    setBulkPriceSaving(true);
+    const failed: Array<{ product: Product; message: string }> = [];
+    const updated: string[] = [];
+    for (const item of updates) {
+      const { error } = await localDb.from('products').update({ sell_price: item.sell_price, sell_price_multiplier: item.sell_price_multiplier }).eq('id', item.product.id);
+      if (error) failed.push({ product: item.product, message: error.message });
+      else updated.push(item.product.id);
+    }
+    setBulkPriceSaving(false);
+    setSelectedPriceProductIds(new Set(failed.map((item) => item.product.id)));
+    if (updated.length) void load();
+    if (failed.length) {
+      const first = failed[0];
+      toast(`${updated.length} product(s) priced; ${failed.length} failed. ${first.product.name}: ${first.message}`, 'error');
+    } else {
+      toast(`${updated.length} selected product(s) priced using ${bulkPriceFactor}× buying cost per ${isWholesaleMode() ? 'wholesale' : 'retail'} selling unit.`, 'success');
+    }
+  };
+
   const setStatus = async (p: Product, status: Product['status']) => {
     if (status !== 'active' && !(await confirmDialog({ title: `Discontinue ${p.name}?`, message: 'It leaves the POS. Stock and history are kept; you can bring it back.', confirmLabel: 'Discontinue' }))) return;
     const { error } = await localDb.from('products').update({ status }).eq('id', p.id);
@@ -134,13 +189,19 @@ export function Products() {
 
   if (loading) return <Loading label="Loading products…" />;
   const filters: { id: Filter; label: string; n?: number }[] = [{ id: 'all', label: 'All' }, { id: 'low', label: 'Running low', n: counts.low }, { id: 'out', label: 'Out of stock', n: counts.out }, { id: 'expiring', label: `Expiring ≤ ${alertDays}d` }, { id: 'expired', label: 'Expired batches' }, { id: 'inactive', label: 'Inactive / discontinued' }];
+  const displayedProducts = bulkPriceOpen ? pricingFiltered : filtered;
 
   return (
     <div>
       <PageHeader title="Products & Stock" subtitle={`${counts.active} active products`} action={<>
         {canExport && <ExportMenu baseName="products-stock" columns={exportCols} rows={filtered} options={{ title: 'Products & Stock List', subtitle: `${filtered.length} products`, landscape: true, sheetName: 'Products' }} />}
-        {canManage && <Button variant="outline" onClick={() => setBulkOpen(true)}><Upload size={15} /> Import</Button>}
-        {canManage && <Button onClick={() => setModal({})}><Plus size={16} /> Add product</Button>}
+        {canManage && canChangePrices && <Button variant="outline" onClick={() => {
+          const opening = !bulkPriceOpen;
+          setBulkPriceOpen(opening);
+          if (!opening) setSelectedPriceProductIds(new Set());
+        }}><Calculator size={15} /> {bulkPriceOpen ? 'Close bulk pricing' : 'Price selected products'}</Button>}
+        {canManage && <Button variant="outline" onClick={() => setBulkOpen(true)}><Upload size={15} /> Import products</Button>}
+        {canManage && <Button onClick={() => setModal({})}><Plus size={15} /> Add product</Button>}
       </>} />
 
       <div className="grid grid-cols-2 md:grid-cols-4 gap-3 mb-4">
@@ -149,6 +210,30 @@ export function Products() {
         <StatPill label="Out of stock" value={formatNumber(counts.out)} tone={counts.out ? 'red' : 'gray'} />
         {canViewCosts ? <StatPill label="Stock value at cost" value={formatUGX(counts.value)} tone="green" /> : <StatPill label="Categories" value={formatNumber(categories.length)} />}
       </div>
+
+      {bulkPriceOpen && canManage && canChangePrices && <Card className="mb-4 border-brand-200 bg-brand-50/40 p-4">
+        <div className="space-y-3">
+          <div>
+            <div className="mb-2 flex flex-wrap items-center gap-2" role="group" aria-label="Filter by pricing assignment">
+              <button type="button" aria-pressed={bulkPriceGroup === 'unassigned'} onClick={() => setBulkPriceGroup('unassigned')} className={`min-h-11 rounded-lg border px-3 text-sm font-medium ${bulkPriceGroup === 'unassigned' ? 'border-brand-600 bg-brand-600 text-white' : 'border-slate-300 bg-white text-slate-700 hover:bg-slate-50'}`}>Unassigned / manual <span className="ml-1 tabular-nums">({unassignedPriceCount})</span></button>
+              {priceMultiplierGroups.map(({ multiplier, count }) => {
+                const value = String(multiplier);
+                return <button key={value} type="button" aria-pressed={bulkPriceGroup === `multiplier:${value}`} onClick={() => setBulkPriceGroup(`multiplier:${value}`)} className={`min-h-11 rounded-lg border px-3 text-sm font-medium ${bulkPriceGroup === `multiplier:${value}` ? 'border-brand-600 bg-brand-600 text-white' : 'border-slate-300 bg-white text-slate-700 hover:bg-slate-50'}`}>{formatNumber(multiplier)}× group <span className="ml-1 tabular-nums">({count})</span></button>;
+              })}
+              <button type="button" aria-pressed={bulkPriceGroup === 'all'} onClick={() => setBulkPriceGroup('all')} className={`min-h-11 rounded-lg border px-3 text-sm font-medium ${bulkPriceGroup === 'all' ? 'border-brand-600 bg-brand-600 text-white' : 'border-slate-300 bg-white text-slate-700 hover:bg-slate-50'}`}>All products <span className="ml-1 tabular-nums">({products.length})</span></button>
+            </div>
+            <p className="text-xs text-slate-600" aria-live="polite">{unassignedPriceCount} product(s) remain unassigned and keep their manual selling price until selected. A product can receive only one bulk multiplier.</p>
+          </div>
+          <div className="flex flex-wrap items-end gap-2">
+            <Input label="Buying-price multiplier" type="number" min="0.01" step="any" value={bulkPriceFactor} onChange={(event) => setBulkPriceFactor(event.target.value)} placeholder="e.g. 1.5" className="w-full sm:w-56" hint="Cost per stock unit × selling conversion × multiplier." />
+            <span className="pb-3 text-sm text-slate-700" aria-live="polite">{selectedPriceProducts.length} selected</span>
+            <Button size="sm" variant="outline" className="min-h-11" disabled={visiblePriceProductIds.length === 0} onClick={() => setSelectedPriceProductIds((current) => new Set([...current, ...visiblePriceProductIds]))}>Select visible unassigned ({visiblePriceProductIds.length})</Button>
+            <Button size="sm" variant="ghost" className="min-h-11" disabled={selectedPriceProductIds.size === 0} onClick={() => setSelectedPriceProductIds(new Set())}>Clear selection</Button>
+            <Button size="sm" className="min-h-11" loading={bulkPriceSaving} disabled={bulkPriceSaving || selectedPriceProducts.length === 0 || !Number.isFinite(bulkPriceValue) || bulkPriceValue <= 0} onClick={() => void applyBulkPrice()}>Apply to selected unassigned</Button>
+          </div>
+          <p className="text-xs text-slate-600">Search and filter the product table below, then select only unassigned products. Assigned groups are read-only here; products added without bulk pricing keep the selling price entered on their product form.</p>
+        </div>
+      </Card>}
 
       <CollapsibleSection id="products-filters" title="Search & filters" className="mb-4">
         <div className="p-3">
@@ -163,16 +248,29 @@ export function Products() {
         </div>
       </CollapsibleSection>
 
-      {filter === 'expired' ? <ExpiredBatches canViewCosts={canViewCosts} canManage={canManage} onChanged={load} /> : filtered.length === 0 ? (
-        <Card><EmptyState message={products.length ? 'No products match these filters.' : 'No products yet. Add your first product, or import a list from Excel.'} action={canManage && !products.length ? <Button onClick={() => setModal({})}><Plus size={15} /> Add product</Button> : undefined} /></Card>
+      {filter === 'expired' ? <ExpiredBatches canViewCosts={canViewCosts} canManage={canManage} onChanged={load} /> : displayedProducts.length === 0 ? (
+        <Card><EmptyState message={products.length ? bulkPriceOpen && bulkPriceGroup === 'unassigned' ? 'No unassigned products match these filters.' : 'No products match these filters.' : 'No products yet. Add or import product records here, or add stock through Purchases or Stocktake.'} /></Card>
       ) : (
         <Card className="overflow-hidden"><div className="overflow-x-auto max-h-[70vh]">
           <table className="pm-table">
-            <thead><tr><th>Product</th><th>Category</th><th className="num">In stock</th><th className="num">Sell price</th>{canViewCosts && <th className="num">Cost/unit</th>}<th>Next expiry</th><th>Status</th><th></th></tr></thead>
-            <tbody>{filtered.map((p) => {
+            <thead><tr>{bulkPriceOpen && canManage && canChangePrices && <><th aria-label="Select for bulk pricing"></th><th>Pricing group</th></>}<th>Product</th><th>Category</th><th className="num">In stock</th><th className="num">Sell price</th>{canViewCosts && <th className="num">Cost/unit</th>}<th>Next expiry</th><th>Status</th><th></th></tr></thead>
+            <tbody>{displayedProducts.map((p) => {
               const low = p.stock <= Number(p.min_stock || 0); const d = daysUntil(p.nextExpiry);
               return (
                 <tr key={p.id}>
+                  {bulkPriceOpen && canManage && canChangePrices && <><td className="text-center"><input
+                    type="checkbox"
+                    className="h-4 w-4 rounded border-slate-300 accent-brand-600"
+                    aria-label={`Select ${productDisplayName(p)} for bulk pricing`}
+                    checked={selectedPriceProductIds.has(p.id)}
+                    disabled={assignedPriceMultiplier(p) !== null || !(Number(p.purchase_price) > 0 && Number(p.sell_to_base) > 0)}
+                    title={assignedPriceMultiplier(p) !== null ? 'Already assigned to a multiplier group.' : Number(p.purchase_price) > 0 && Number(p.sell_to_base) > 0 ? undefined : 'A buying cost and selling-unit conversion are required.'}
+                    onChange={(event) => setSelectedPriceProductIds((current) => {
+                      const next = new Set(current);
+                      if (event.target.checked && assignedPriceMultiplier(p) === null) next.add(p.id); else next.delete(p.id);
+                      return next;
+                    })}
+                  /></td><td>{assignedPriceMultiplier(p) === null ? <Badge color="gray">Unassigned / manual</Badge> : <Badge color="blue">{formatNumber(assignedPriceMultiplier(p)!)}×</Badge>}</td></>}
                   <td><div className="font-medium text-slate-900">{productDisplayName(p)}</div>
                     <div className="text-xs text-slate-500 flex flex-wrap gap-x-2">{p.generic_name && <span>{p.generic_name}</span>}{p.barcode && <span>#{p.barcode}</span>}{p.location && <span>Shelf {p.location}</span>}{itemTypeOf(p) !== 'medicine' ? <span className="text-sky-700 font-medium">{ITEM_TYPES.find((t) => t.id === itemTypeOf(p))?.short}</span> : p.prescription ? <span className="text-violet-700 font-medium">{displayLabel('Prescription', 'Rx')}</span> : <span className="text-brand-700 font-medium">{displayLabel('Over the counter', 'OTC')}</span>}{p.controlled && <span className="text-red-700 font-medium">Controlled</span>}</div></td>
                   <td className="text-slate-600 text-xs">{(p as any).category?.name || '-'}</td>
@@ -196,14 +294,14 @@ export function Products() {
 
       {modal && <ProductModal product={modal.product} products={products} categories={categories} suppliers={suppliers} canViewCosts={canViewCosts} canViewProfits={canViewProfits} canConfigureEfris={canConfigureEfris} onCategoryAdded={(c) => setCategories((x) => [...x, c].sort((a, b) => a.name.localeCompare(b.name)))} onClose={() => setModal(null)} onSaved={() => { setModal(null); void load(); }} />}
       {catsOpen && <CategoriesModal categories={categories} products={products} onClose={() => setCatsOpen(false)} onChanged={() => void load()} />}
-      {bulkOpen && <BulkImportModal categories={categories} suppliers={suppliers} existing={products} onClose={() => setBulkOpen(false)} onSaved={() => { setBulkOpen(false); void load(); }} />}
+      {bulkOpen && <BulkImportModal categories={categories} suppliers={suppliers} existing={products} canViewProfits={canViewProfits} canConfigureEfris={canConfigureEfris} canConfigureSaleUnits={canConfigureSaleUnits} canManageSuppliers={canManageSuppliers} onClose={() => setBulkOpen(false)} onSaved={() => { setBulkOpen(false); void load(); }} />}
       {batchProduct && <BatchManager product={batchProduct} canManage={canManage} canViewCosts={canViewCosts} onClose={() => setBatchProduct(null)} onSaved={load} />}
     </div>
   );
 }
 
-export function ProductModal({ product, initialName = '', products, categories, suppliers, canViewCosts, canViewProfits, canConfigureEfris, onCategoryAdded, onClose, onSaved }: { product?: Product; initialName?: string; products: Product[]; categories: Category[]; suppliers: Supplier[]; canViewCosts: boolean; canViewProfits: boolean; canConfigureEfris: boolean; onCategoryAdded: (c: Category) => void; onClose: () => void; onSaved: () => void }) {
-  const [f, setF] = useState<Partial<Product>>(product || { name: initialName, item_type: 'medicine', track_batch: true, track_expiry: true, track_manufacture_date: true, dosage_form: 'tablet', base_unit: 'tablet', sell_unit: 'strip', purchase_unit: 'box', sell_to_base: 10, purchase_to_base: 100, status: 'active', prescription: false, controlled: false, is_otc: true, min_stock: 0, reorder_qty: 0, sell_price: 0 });
+export function ProductModal({ product, initialName = '', initialProduct, products, categories, suppliers, canViewCosts, canViewProfits, canConfigureEfris, onCategoryAdded, onClose, onSaved }: { product?: Product; initialName?: string; initialProduct?: Partial<Product>; products: Product[]; categories: Category[]; suppliers: Supplier[]; canViewCosts: boolean; canViewProfits: boolean; canConfigureEfris: boolean; onCategoryAdded: (c: Category) => void; onClose: () => void; onSaved: (savedProduct?: Product) => void }) {
+  const [f, setF] = useState<Partial<Product>>(product || { name: initialName, item_type: 'medicine', track_batch: true, track_expiry: true, track_manufacture_date: true, dosage_form: 'tablet', base_unit: 'tablet', sell_unit: 'strip', purchase_unit: 'box', sell_to_base: 10, purchase_to_base: 100, status: 'active', prescription: false, controlled: false, is_otc: true, min_stock: 0, reorder_qty: 0, sell_price: 0, ...initialProduct });
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
   const set = (patch: Partial<Product>) => setF((x) => ({ ...x, ...patch }));
@@ -268,6 +366,7 @@ export function ProductModal({ product, initialName = '', products, categories, 
   const save = async () => {
     setError('');
     if (!f.name?.trim()) { setError('Enter the product name.'); return; }
+    if (!f.base_unit?.trim() || !f.sell_unit?.trim() || !f.purchase_unit?.trim()) { setError('Choose the smallest stock, selling, and supplier purchase units.'); return; }
     if (sellUnitMismatch || purchaseUnitMismatch) { setError('A selling or purchase unit that is the same as the smallest stock unit must have a conversion count of 1. Correct the highlighted conversion before saving; existing on-hand stock quantities will not change.'); return; }
     if (!(Number(f.sell_to_base) > 0) || !(Number(f.purchase_to_base) > 0)) { setError('Unit conversions must be greater than zero.'); return; }
     if (f.restrict_small_unit_sales && f.restrict_to_small_unit_sales) { setError('Choose only one sale-unit restriction for this product.'); return; }
@@ -304,10 +403,12 @@ export function ProductModal({ product, initialName = '', products, categories, 
       if (r.error) { setBusy(false); setError(r.error.message); return; }
       for (const k of ['purchase_unit', 'purchase_to_base', 'sell_unit', 'sell_to_base', 'sell_price', 'wholesale_price', 'pack_price']) delete payload[k];
     }
-    const res = product ? await localDb.from('products').update(payload).eq('id', product.id) : await localDb.from('products').insert(payload);
+    const res = product
+      ? await localDb.from('products').update(payload).eq('id', product.id)
+      : await localDb.from('products').insert(payload).select('*').single();
     setBusy(false);
     if (res.error) { setError(res.error.message); return; }
-    toast(product ? 'Product updated.' : 'Product added.', 'success'); onSaved();
+    toast(product ? 'Product updated.' : 'Product added.', 'success'); onSaved(product || res.data as Product);
   };
   const perBase = Number(f.sell_price || 0) / (Number(f.sell_to_base) || 1);
   const packChanged = !!product && (Number(f.sell_to_base) !== Number(product.sell_to_base) || Number(f.purchase_to_base) !== Number(product.purchase_to_base) || f.sell_unit !== product.sell_unit || f.purchase_unit !== product.purchase_unit);
@@ -343,10 +444,10 @@ export function ProductModal({ product, initialName = '', products, categories, 
           <h4 className="text-sm font-semibold text-slate-800 mb-1">Units</h4>
           <p className="text-xs text-slate-500 mb-3">Inventory is counted in the smallest stock unit. For each selling or purchase unit, enter how many of those smaller stock units are in one chosen unit. If both units have the same name, the count is always 1.</p>
           <div className="grid grid-cols-2 md:grid-cols-5 gap-3">
-            <Select label="Smallest stock unit" value={f.base_unit || ''} onChange={(e) => changeStockUnit(e.target.value)}>{UNITS.map((u) => <option key={u}>{u}</option>)}</Select>
-            <Select label="Unit sold to customer" value={f.sell_unit || ''} onChange={(e) => changeSellUnit(e.target.value)}>{UNITS.map((u) => <option key={u}>{u}</option>)}</Select>
+            <Select label="Smallest stock unit" value={f.base_unit || ''} onChange={(e) => changeStockUnit(e.target.value)}><option value="">Choose…</option>{PRODUCT_UNIT_OPTIONS.map((u) => <option key={u}>{u}</option>)}</Select>
+            <Select label="Unit sold to customer" value={f.sell_unit || ''} onChange={(e) => changeSellUnit(e.target.value)}><option value="">Choose…</option>{PRODUCT_UNIT_OPTIONS.map((u) => <option key={u}>{u}</option>)}</Select>
             <Input label="Stock units in 1 selling unit" type="number" min="1" step="any" value={f.sell_to_base || ''} disabled={sellIsStockUnit} hint={sellIsStockUnit ? 'Same as the smallest stock unit, so this count must be 1.' : `Count smaller stock units in one ${f.sell_unit || 'selling unit'}.`} onChange={(e) => updateSellFactor(e.target.value)} />
-            <Select label="Unit bought from supplier" value={f.purchase_unit || ''} onChange={(e) => changePurchaseUnit(e.target.value)}>{UNITS.map((u) => <option key={u}>{u}</option>)}</Select>
+            <Select label="Unit bought from supplier" value={f.purchase_unit || ''} onChange={(e) => changePurchaseUnit(e.target.value)}><option value="">Choose…</option>{PRODUCT_UNIT_OPTIONS.map((u) => <option key={u}>{u}</option>)}</Select>
             <Input label="Stock units in 1 purchase unit" type="number" min="1" step="any" value={f.purchase_to_base || ''} disabled={purchaseIsStockUnit} hint={purchaseIsStockUnit ? 'Same as the smallest stock unit, so this count must be 1.' : `Count smaller stock units in one ${f.purchase_unit || 'purchase unit'}.`} onChange={(e) => updatePurchaseFactor(e.target.value)} />
           </div>
           <div className="mt-2 grid grid-cols-1 gap-1 text-xs text-slate-600 sm:grid-cols-2">
@@ -402,7 +503,7 @@ export function ProductModal({ product, initialName = '', products, categories, 
         </section>
 
         <section className="rounded-xl border border-slate-200 p-4 space-y-3">
-          <div><h4 className="text-sm font-semibold text-slate-800">Stock tracking details</h4><p className="text-xs text-slate-500">Choose which details staff must enter when receiving this product. Configure in Admin Controls → Product tracking.</p></div>
+          <div><h4 className="text-sm font-semibold text-slate-800">Stock tracking details</h4><p className="text-xs text-slate-500">Choose which details staff must enter when receiving this product. Stock Entry will collect the selected batch and date details.</p></div>
           <div className="flex flex-wrap gap-6">
             <Checkbox label="Track batch / lot number" description="Require a supplier batch or lot number." checked={tracksBatch(f)} disabled={!canConfigureSaleUnits} onChange={(v) => set({ track_batch: v })} />
             <Checkbox label="Track expiry date" description="Require expiry dates and prevent sale of expired stock." checked={tracksExpiry(f)} disabled={!canConfigureSaleUnits} onChange={(v) => set({ track_expiry: v })} />
@@ -526,33 +627,63 @@ function ExpiredBatches({ canViewCosts, canManage, onChanged }: { canViewCosts: 
   );
 }
 
-function BulkImportModal({ categories, suppliers, existing, onClose, onSaved }: { categories: Category[]; suppliers: Supplier[]; existing: Product[]; onClose: () => void; onSaved: () => void }) {
+function BulkImportModal({ categories, suppliers, existing, canViewProfits, canConfigureEfris, canConfigureSaleUnits, canManageSuppliers, onClose, onSaved }: { categories: Category[]; suppliers: Supplier[]; existing: Product[]; canViewProfits: boolean; canConfigureEfris: boolean; canConfigureSaleUnits: boolean; canManageSuppliers: boolean; onClose: () => void; onSaved: () => void }) {
   const [parsed, setParsed] = useState<BulkProductRow[]>([]);
   const [error, setError] = useState('');
   const [correctionIndex, setCorrectionIndex] = useState<number | null>(null);
   const [correctionError, setCorrectionError] = useState('');
   const [busy, setBusy] = useState(false);
   const fileRef = useRef<HTMLInputElement>(null);
+  const permissions = { canViewProfits, canConfigureEfris, canConfigureSaleUnits, canManageSuppliers };
   const keyOf = (name?: string | null, strength?: string | null) => `${(name || '').trim().toLowerCase()}|${(strength || '').trim().toLowerCase()}`;
   const existingKeys = useMemo(() => new Set(existing.map((p) => keyOf(p.name, p.strength))), [existing]);
   const existingCodes = useMemo(() => new Set(existing.flatMap((p) => [p.product_code, p.barcode]).filter(Boolean).map((v) => String(v).toLowerCase())), [existing]);
   const isDup = (r: BulkProductRow) => existingKeys.has(keyOf(r.name, r.strength)) || (!!r.product_code && existingCodes.has(r.product_code.toLowerCase())) || (!!r.barcode && existingCodes.has(String(r.barcode).toLowerCase()));
   const fresh = parsed.filter((r) => !isDup(r));
-  const invalidMax = fresh.filter((r) => Number(r.max_stock || 0) > 0 && Number(r.max_stock) < Number(r.min_stock || 0));
-  const rowIssue = (row: BulkProductRow) => {
-    if (!row.name?.trim()) return 'Product name is required.';
-    if (!row.base_unit?.trim()) return 'Base unit is required.';
-    if (!row.sell_unit?.trim()) return 'Selling unit is required.';
-    if (!row.purchase_unit?.trim()) return 'Purchase unit is required.';
-    if (!(Number(row.purchase_to_base) > 0)) return 'Base units per purchase unit must be greater than zero.';
-    if (!(Number(row.sell_to_base) > 0)) return 'Base units per selling unit must be greater than zero.';
-    if (row.purchase_price === undefined || !Number.isFinite(Number(row.purchase_price)) || Number(row.purchase_price) < 0) return 'Enter a valid purchase price.';
-    if (row.sell_price === undefined || !Number.isFinite(Number(row.sell_price)) || Number(row.sell_price) < 0) return 'Enter a valid selling price.';
-    return Number(row.max_stock || 0) > 0 && Number(row.max_stock) < Number(row.min_stock || 0) ? 'Maximum stock must be at least minimum stock.' : '';
-  };
+  const duplicateFileRows = useMemo(() => {
+    const seenProducts = new Set<string>();
+    const seenIdentifiers = new Set<string>();
+    const duplicates = new Set<number>();
+    parsed.forEach((row, index) => {
+      if (existingKeys.has(keyOf(row.name, row.strength))
+        || (!!row.product_code && existingCodes.has(row.product_code.toLowerCase()))
+        || (!!row.barcode && existingCodes.has(String(row.barcode).toLowerCase()))) return;
+      const productKey = keyOf(row.name, row.strength);
+      const identifiers = [row.product_code, row.barcode].filter(Boolean).map((value) => String(value).trim().toLocaleLowerCase());
+      if ((row.name?.trim() && seenProducts.has(productKey)) || identifiers.some((value) => seenIdentifiers.has(value))) {
+        duplicates.add(index);
+        return;
+      }
+      if (row.name?.trim()) seenProducts.add(productKey);
+      identifiers.forEach((value) => seenIdentifiers.add(value));
+    });
+    return duplicates;
+  }, [parsed, existingKeys, existingCodes]);
+  const matchedProductFields = useMemo(() => BULK_PRODUCT_COLUMNS
+    .filter(({ key }) => parsed.some((row) => {
+      const value = row[key as keyof BulkProductRow];
+      return value !== undefined && value !== null && String(value).trim() !== '';
+    }))
+    .map(({ label }) => label
+      .replace(/\s*\[.*?\]/g, '')
+      .replace(/\s*\((required|optional|UGX)\)/gi, '')
+      .trim()), [parsed]);
+  const rowIssue = (row: BulkProductRow, index: number) => duplicateFileRows.has(index)
+    ? 'This row duplicates another new product in the uploaded file.'
+    : validateProductImportRow(row, categories, suppliers, permissions);
+  const needsInlineCorrection = (row: BulkProductRow) => !row.name?.trim() || !row.base_unit?.trim() || !row.sell_unit?.trim() || !row.purchase_unit?.trim()
+    || (!!row.sell_unit && !!row.base_unit && row.sell_unit.toLowerCase() !== row.base_unit.toLowerCase() && !(Number(row.sell_to_base) > 0))
+    || (!!row.purchase_unit && !!row.base_unit && row.purchase_unit.toLowerCase() !== row.base_unit.toLowerCase() && !(Number(row.purchase_to_base) > 0));
   const handleFile = async (file: File) => {
     setError(''); setParsed([]); setCorrectionIndex(null); setCorrectionError('');
-    try { const { parseFile } = await import('@/lib/bulkImport'); const rows = await parseFile(file); if (!rows.length) setError('No product records found. Use a document with a product-name column and text that can be selected.'); setParsed(rows); const firstIncomplete = rows.findIndex((row) => !isDup(row) && !!rowIssue(row)); setCorrectionIndex(firstIncomplete >= 0 ? firstIncomplete : null); }
+    try {
+      const { parseFile } = await import('@/lib/bulkImport');
+      const rows = await parseFile(file);
+      if (!rows.length) setError('No product records found. Use a document with a product-name column and text that can be selected.');
+      setParsed(rows);
+      const firstIncomplete = rows.findIndex((row) => !isDup(row) && needsInlineCorrection(row));
+      setCorrectionIndex(firstIncomplete >= 0 ? firstIncomplete : null);
+    }
     catch (e: any) { setError(e?.message || 'Could not read this file.'); }
   };
   const updateCorrection = (field: keyof BulkProductRow, value: string) => {
@@ -564,9 +695,9 @@ function BulkImportModal({ categories, suppliers, existing, onClose, onSaved }: 
   const saveCorrection = () => {
     if (correctionIndex === null) return;
     const row = parsed[correctionIndex];
-    const issue = rowIssue(row);
+    const issue = rowIssue(row, correctionIndex);
     if (issue) { setCorrectionError(issue); return; }
-    const next = parsed.findIndex((item, index) => index > correctionIndex && !isDup(item) && !!rowIssue(item));
+    const next = parsed.findIndex((item, index) => index > correctionIndex && !isDup(item) && !duplicateFileRows.has(index) && needsInlineCorrection(item));
     setCorrectionIndex(next >= 0 ? next : null);
     setCorrectionError('');
   };
@@ -574,21 +705,55 @@ function BulkImportModal({ categories, suppliers, existing, onClose, onSaved }: 
     if (correctionIndex === null) return;
     const remaining = parsed.filter((_, index) => index !== correctionIndex);
     setParsed(remaining);
-    const next = remaining.findIndex((row) => !isDup(row) && !!rowIssue(row));
+    const next = remaining.findIndex((row) => !isDup(row) && needsInlineCorrection(row));
     setCorrectionIndex(next >= 0 ? next : null);
     setCorrectionError('');
   };
-  const template = () => exportExcel('product-import-template', BULK_PRODUCT_COLUMNS, [{ name: 'Paracetamol 500mg Tablets', generic_name: 'Paracetamol', brand_name: 'Panadol', strength: '500mg', dosage_form: 'tablet', base_unit: 'tablet', sell_unit: 'strip', purchase_unit: 'box', purchase_to_base: 100, sell_to_base: 10, purchase_price: 150, sell_price: 2000, wholesale_price: 1800, min_stock: 100, max_stock: 500, barcode: '', product_code: 'PCT500', nda_number: '', category: 'Analgesics & Antipyretics', supplier: '', prescription: false, controlled: false, is_otc: true, status: 'active', location: 'A1', item_type: 'medicine', track_expiry: true }, { name: 'Examination Gloves (Latex)', strength: 'Medium', base_unit: 'pair', sell_unit: 'pair', purchase_unit: 'box', purchase_to_base: 50, sell_to_base: 1, purchase_price: 300, sell_price: 500, min_stock: 100, max_stock: 500, category: 'Gloves & PPE', item_type: 'supply', track_expiry: true, status: 'active' }, { name: 'Wheelchair, foldable', strength: '18 inch', base_unit: 'piece', sell_unit: 'piece', purchase_unit: 'piece', purchase_to_base: 1, sell_to_base: 1, purchase_price: 350000, sell_price: 450000, min_stock: 1, max_stock: 5, category: 'Mobility Aids (Wheelchairs, Crutches)', item_type: 'device', track_expiry: false, status: 'active' }], 'Products');
+  const template = async () => {
+    try {
+      const XLSX = await import('xlsx');
+      const { workbook, lists, rules } = buildProductImportWorkbook(XLSX, categories, suppliers);
+      downloadWorkbookWithDropdowns(XLSX, workbook, 'product-import-template.xlsx', lists, rules);
+    } catch (cause) {
+      toast(cause instanceof Error ? cause.message : 'Could not create the product import template.', 'error');
+    }
+  };
   const doImport = async () => {
-    if (invalidMax.length) { setError(`Maximum stock must be at least minimum stock for: ${invalidMax.map((r) => r.name).join(', ')}.`); return; }
+    const invalidRows = parsed
+      .map((row, index) => ({ row, issue: rowIssue(row, index) }))
+      .filter(({ row, issue }) => !isDup(row) && !!issue);
+    if (invalidRows.length) { setError(invalidRows.slice(0, 5).map(({ row, issue }) => `${row.name || 'Unnamed row'}: ${issue}`).join(' ')); return; }
     setBusy(true);
-    const catMap = new Map(categories.map((c) => [c.name.toLowerCase(), c.id]));
-    const supMap = new Map(suppliers.map((s) => [s.name.toLowerCase(), s.id]));
-    const newCats = [...new Set(fresh.map((r) => r.category?.trim()).filter((c): c is string => !!c && !catMap.has(c.toLowerCase())))];
-    if (newCats.length) { const r = await localDb.from('categories').insert(newCats.map((name) => ({ name }))).select('*'); for (const c of r.data || []) catMap.set(c.name.toLowerCase(), c.id); }
+    const catMap = new Map(categories.map((c) => [c.name.trim().toLocaleLowerCase(), c.id]));
+    const supMap = new Map(suppliers.map((s) => [s.name.trim().toLocaleLowerCase(), s.id]));
+    const newSuppliers = [...new Set(fresh.map((row) => row.supplier?.trim()).filter((name): name is string => !!name && !supMap.has(name.toLocaleLowerCase())))];
+    if (newSuppliers.length) {
+      const result = await localDb.from('suppliers').insert(newSuppliers.map((name) => ({
+        name, contact_person: null, phone: null, email: null, address: null, credit_days: 30, opening_balance: 0, notes: null,
+      }))).select('*');
+      if (result.error) { setBusy(false); setError(`Could not add suppliers: ${result.error.message}`); return; }
+      for (const supplier of result.data || []) supMap.set(supplier.name.trim().toLocaleLowerCase(), supplier.id);
+      const missingSupplier = newSuppliers.find((name) => !supMap.has(name.toLocaleLowerCase()));
+      if (missingSupplier) { setBusy(false); setError(`The supplier "${missingSupplier}" could not be matched after creation. No products were imported.`); return; }
+    }
+    const newCats = [...new Set(fresh.map((r) => r.category?.trim()).filter((c): c is string => !!c && !catMap.has(c.toLocaleLowerCase())))];
+    if (newCats.length) {
+      const result = await localDb.from('categories').insert(newCats.map((name) => ({ name, medicine_class: 'mixed' }))).select('*');
+      if (result.error) { setBusy(false); setError(`Could not create categories: ${result.error.message}`); return; }
+      for (const category of result.data || []) catMap.set(category.name.trim().toLocaleLowerCase(), category.id);
+      const missingCategory = newCats.find((name) => !catMap.has(name.toLocaleLowerCase()));
+      if (missingCategory) { setBusy(false); setError(`The category "${missingCategory}" could not be matched after creation. No products were imported.`); return; }
+    }
     let done = 0; const errors: string[] = [];
     for (let i = 0; i < fresh.length; i += 100) {
-      const chunk = fresh.slice(i, i + 100).map((r) => ({ name: r.name.trim(), generic_name: r.generic_name || null, brand_name: r.brand_name || null, strength: r.strength || null, dosage_form: r.dosage_form || null, base_unit: r.base_unit || 'tablet', sell_unit: r.sell_unit || r.base_unit || 'tablet', purchase_unit: r.purchase_unit || 'box', purchase_to_base: r.purchase_to_base || 1, sell_to_base: r.sell_to_base || 1, purchase_price: r.purchase_price || 0, sell_price: r.sell_price || 0, wholesale_price: r.wholesale_price || 0, min_stock: r.min_stock || 0, max_stock: r.max_stock || 0, barcode: r.barcode ? String(r.barcode) : null, product_code: r.product_code || null, nda_number: r.nda_number || null, category_id: r.category ? catMap.get(r.category.trim().toLowerCase()) || null : null, supplier_id: r.supplier ? supMap.get(r.supplier.toLowerCase()) || null : null, prescription: !!r.prescription, controlled: !!r.controlled, is_otc: !r.prescription, status: String(r.status) === 'blocked' ? 'inactive' : ['active', 'inactive', 'discontinued'].includes(String(r.status)) ? r.status : 'active', location: r.location || null, ...importType(r) }));
+      const chunk = fresh.slice(i, i + 100)
+        .map((row) => buildProductImportPayload(
+          row,
+          row.category ? catMap.get(row.category.trim().toLocaleLowerCase()) || null : null,
+          row.supplier ? supMap.get(row.supplier.trim().toLocaleLowerCase()) || null : null,
+          categories,
+          permissions,
+        ));
       const res = await localDb.from('products').insert(chunk);
       if (res.error) errors.push(`Rows ${i + 1} - ${i + chunk.length}: ${res.error.message}`); else done += chunk.length;
     }
@@ -597,26 +762,35 @@ function BulkImportModal({ categories, suppliers, existing, onClose, onSaved }: 
     toast(`${done} products imported${parsed.length - fresh.length ? `, ${parsed.length - fresh.length} duplicates skipped` : ''}.`, 'success'); onSaved();
   };
   return (
-    <Modal open onClose={onClose} title="Import products" subtitle="CSV, Excel, Word or PDF" size="xl" footer={parsed.length ? <><Button variant="secondary" onClick={() => { setParsed([]); setCorrectionIndex(null); }}>Choose another file</Button><Button variant="secondary" onClick={onClose}>Close</Button><Button loading={busy} disabled={!fresh.length || parsed.some((row) => !!rowIssue(row))} onClick={() => void doImport()}>Import {fresh.length} product(s)</Button></> : <Button variant="secondary" onClick={onClose}>Close</Button>}>
+    <Modal open onClose={onClose} title="Import products" subtitle="CSV, Excel, Word or PDF" size="xl" footer={parsed.length ? <><Button variant="secondary" onClick={() => { setParsed([]); setCorrectionIndex(null); }}>Choose another file</Button><Button variant="secondary" onClick={onClose}>Close</Button><Button loading={busy} disabled={!fresh.length || parsed.some((row, index) => !isDup(row) && !!rowIssue(row, index))} onClick={() => void doImport()}>Import {fresh.length} product(s)</Button></> : <Button variant="secondary" onClick={onClose}>Close</Button>}>
       {error && <div className="text-sm text-red-700 bg-red-50 border border-red-200 rounded-lg px-3 py-2 mb-3">{error}</div>}
-      {invalidMax.length > 0 && correctionIndex === null && <div className="text-sm text-red-700 bg-red-50 border border-red-200 rounded-lg px-3 py-2 mb-3">Maximum stock must be at least minimum stock for: {invalidMax.map((r) => r.name || 'unnamed product').join(', ')}.</div>}
       {!parsed.length ? (
         <div>
           <button type="button" onClick={() => fileRef.current?.click()} onDragOver={(e) => e.preventDefault()} onDrop={(e) => { e.preventDefault(); const f = e.dataTransfer.files?.[0]; if (f) void handleFile(f); }} className="w-full border-2 border-dashed border-slate-300 hover:border-brand-400 rounded-xl p-10 text-center">
             <Upload size={32} className="mx-auto text-slate-400 mb-2" /><div className="text-sm font-medium text-slate-700">Drop a file here or click to choose</div><div className="text-xs text-slate-500 mt-1">.xlsx, .xls, .csv, .docx, .pdf</div>
           </button>
           <input ref={fileRef} type="file" accept=".csv,.xlsx,.xls,.docx,.pdf,.txt" className="hidden" onChange={(e) => { const f = e.target.files?.[0]; e.target.value = ''; if (f) void handleFile(f); }} />
-          <button type="button" onClick={template} className="mt-3 inline-flex items-center gap-1.5 text-sm text-brand-700 hover:underline"><FileSpreadsheet size={15} /> Download the Excel template</button>
+          <button type="button" onClick={() => void template()} className="mt-3 inline-flex items-center gap-1.5 text-sm text-brand-700 hover:underline"><FileSpreadsheet size={15} /> Download the Excel template</button>
+          <p className="mt-2 text-xs text-slate-500">This adds product catalogue records only. It does not add on-hand stock or record a purchase.</p>
         </div>
       ) : (
         <div>
           <p className="text-sm text-slate-600 mb-2"><strong>{fresh.length}</strong> new · {parsed.length - fresh.length} already in your catalogue (will be skipped)</p>
-          <div className="max-h-[50vh] overflow-auto border border-slate-200 rounded-lg"><table className="pm-table"><thead><tr><th>Name</th><th>Strength</th><th>Category</th><th className="num">Sell price</th><th>{displayLabel('Prescription', 'Rx')}</th><th></th></tr></thead>
-            <tbody>{parsed.slice(0, 300).map((r, i) => <tr key={i} className={isDup(r) ? 'opacity-50' : ''}><td className="font-medium">{r.name}</td><td>{r.strength || '-'}</td><td>{r.category || '-'}</td><td className="num">{r.sell_price ? formatUGX(r.sell_price) : '-'}</td><td>{r.prescription ? 'Yes' : ''}</td><td>{isDup(r) ? <Badge>Exists</Badge> : <Badge color="green">New</Badge>}</td></tr>)}</tbody></table></div>
+          <p className="text-xs text-slate-500 mb-2">Matched product fields: {matchedProductFields.join(', ') || 'none'}</p>
+          <p className="text-xs text-slate-500 mb-2">Receipt PDFs contribute product descriptions only. Receipt quantities, batches, expiry dates, and totals are not posted as stock or purchases; complete missing product units and conversions before importing.</p>
+          {canManageSuppliers && parsed.some((row) => row.supplier && !suppliers.some((supplier) => supplier.name.trim().toLocaleLowerCase() === row.supplier?.trim().toLocaleLowerCase())) && <p className="text-xs text-amber-700 mb-2">New supplier names in this file will be added as supplier records with contact details left blank.</p>}
+          <div className="max-h-[50vh] overflow-auto border border-slate-200 rounded-lg"><table className="pm-table"><thead><tr><th>Name</th><th>Strength / size</th><th>Category</th><th className="num">Sell price</th><th>{displayLabel('Prescription', 'Rx')}</th><th>Validation</th></tr></thead>
+            <tbody>{parsed.slice(0, 300).map((r, i) => {
+              const issue = isDup(r) ? '' : rowIssue(r, i);
+              return <tr key={i} className={isDup(r) ? 'opacity-50' : issue ? 'bg-red-50/60' : ''}>
+                <td className="font-medium">{r.name || `Row ${i + 1}`}</td><td>{r.strength || '-'}</td><td>{r.category || '-'}</td><td className="num">{r.sell_price ? formatUGX(r.sell_price) : '-'}</td><td>{r.prescription ? 'Yes' : ''}</td>
+                <td>{isDup(r) ? <span className="text-xs text-slate-500">Already in catalogue — skipped</span> : issue ? <span className="text-xs text-red-700">{issue}</span> : <Badge color="green">Ready</Badge>}</td>
+              </tr>;
+            })}</tbody></table></div>
           {parsed.length > 300 && <p className="text-xs text-slate-500 mt-1">Showing first 300 rows.</p>}
         </div>
       )}
-      {correctionIndex !== null && parsed[correctionIndex] && <Modal open onClose={onClose} title={`Complete product row ${correctionIndex + 1}`} subtitle={rowIssue(parsed[correctionIndex]) || 'Review product details.'} size="lg" footer={<><Button variant="secondary" onClick={onClose}>Close</Button><Button variant="secondary" onClick={skipCorrection}>Skip row</Button><Button onClick={saveCorrection}>Save row</Button></>}>
+      {correctionIndex !== null && parsed[correctionIndex] && <Modal open onClose={onClose} title={`Complete product row ${correctionIndex + 1}`} subtitle={rowIssue(parsed[correctionIndex], correctionIndex) || 'Review product details.'} size="lg" footer={<><Button variant="secondary" onClick={onClose}>Close</Button><Button variant="secondary" onClick={skipCorrection}>Skip row</Button><Button onClick={saveCorrection}>Save row</Button></>}>
         <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
           <Input label="Product name" required autoFocus value={parsed[correctionIndex].name || ''} onChange={(event) => updateCorrection('name', event.target.value)} />
           <Input label="Strength / size" value={parsed[correctionIndex].strength || ''} onChange={(event) => updateCorrection('strength', event.target.value)} />
@@ -625,8 +799,8 @@ function BulkImportModal({ categories, suppliers, existing, onClose, onSaved }: 
           <Input label="Purchase unit" required value={parsed[correctionIndex].purchase_unit || ''} onChange={(event) => updateCorrection('purchase_unit', event.target.value)} />
           <Input label="Base units per purchase unit" required type="number" min="0.0001" step="any" value={parsed[correctionIndex].purchase_to_base || ''} onChange={(event) => updateCorrection('purchase_to_base', event.target.value)} />
           <Input label="Base units per selling unit" required type="number" min="0.0001" step="any" value={parsed[correctionIndex].sell_to_base || ''} onChange={(event) => updateCorrection('sell_to_base', event.target.value)} />
-          <Input label="Purchase price" required type="number" min="0" step="any" value={parsed[correctionIndex].purchase_price || ''} onChange={(event) => updateCorrection('purchase_price', event.target.value)} />
-          <Input label="Selling price" required type="number" min="0" step="any" value={parsed[correctionIndex].sell_price || ''} onChange={(event) => updateCorrection('sell_price', event.target.value)} />
+          {canViewProfits && <Input label="Last cost per base unit (optional)" type="number" min="0" step="any" value={parsed[correctionIndex].purchase_price || ''} onChange={(event) => updateCorrection('purchase_price', event.target.value)} />}
+          <Input label="Selling price per selling unit (optional)" type="number" min="0" step="any" value={parsed[correctionIndex].sell_price || ''} onChange={(event) => updateCorrection('sell_price', event.target.value)} />
           <Input label="Minimum stock (optional)" type="number" min="0" value={parsed[correctionIndex].min_stock || ''} onChange={(event) => updateCorrection('min_stock', event.target.value)} />
           <Input label="Maximum stock (optional)" type="number" min="0" value={parsed[correctionIndex].max_stock || ''} onChange={(event) => updateCorrection('max_stock', event.target.value)} />
           {correctionError && <p className="text-sm text-red-700 sm:col-span-2" role="alert">{correctionError}</p>}

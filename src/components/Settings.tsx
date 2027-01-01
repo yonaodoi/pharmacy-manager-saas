@@ -1,16 +1,19 @@
+ 
 import { useCallback, useEffect, useMemo, useState } from 'react';
-import { apiRequest, localDb, serverVersion, exportLocalBackup, localStorageStatus, listServerBackups, restoreServerBackup, ServerBackupFile, todayKey, formatDate, formatDateTime } from '@/lib/local-db';
-import { downloadExcelBackup, readBackupFile, restoreBackup } from '@/lib/backup';
+import { apiRequest, localDb, serverVersion, localStorageStatus, listServerBackups, restoreServerBackup, ServerBackupFile, todayKey, formatDate, formatDateTime } from '@/lib/local-db';
+import { downloadCsvBackup, downloadJsonBackup, readBackupFile, restoreBackup } from '@/lib/backup';
 import { Settings as SettingsType, Profile, Role, DispenserPermissions, DispenserPermission, ALL_DISPENSER_PERMISSIONS, AdminPermissions, AdminPermission, ALL_ADMIN_PERMISSIONS, JOB_TITLES, isBlocked, presetPermissions, GLOBAL_STAFF_KEYS, GLOBAL_ADMIN_KEYS, DEFAULT_RECEIPT_NOTICE, RECORD_ARCHIVE_MODULES, RecordArchivePermissions } from '@/lib/types';
 import { Button, Card, CardHeader, Input, PhoneInput, Select, PageHeader, Badge, Modal, Tabs, Checkbox, Loading, SearchInput, toast, confirmDialog, promptDialog, CollapsibleSection } from '@/components/ui';
-import { Save, Trash2, Plus, ShieldCheck, Download, Upload, RefreshCw, KeyRound, HardDrive, Crown, FileSpreadsheet, RotateCcw, Eraser, Pencil } from 'lucide-react';
+import { Save, Trash2, Plus, ShieldCheck, Download, Upload, RefreshCw, KeyRound, HardDrive, Crown, RotateCcw, Eraser, Pencil, Archive } from 'lucide-react';
 import { useAuth } from '@/lib/auth';
 import { formatPhone } from '@/lib/phone';
 import { adminCreateStaff, adminDeleteUser, adminResetPassword } from '@/lib/admin';
-import { InstallAppCard, UpdatesPanel } from '@/components/Updates';
-import { DeviceAccessCard } from '@/components/Network';
+import { InstallAppCard } from '@/components/Updates';
+import { MainAdmin } from '@/components/MainAdmin';
+import { TailscalePanel, ConnectDevicesCard, DeviceAccessCard } from '@/components/Network';
 import { ThemePicker } from '@/components/ThemePicker';
 import { AboutCard } from '@/components/Vendor';
+import { DEFAULT_FONT_SIZE, FONT_FAMILIES, FONT_SIZE_MAX, FONT_SIZE_MIN, normalizeFontFamily, normalizeFontSize } from '@/lib/appearance';
 import { getMode, switchMode } from '@/lib/mode';
 import { editionOf, type Edition } from '@/lib/types';
 import { ReportTemplate, readTemplateFile, readLogoFile, loadReportTemplates, templateList, TEMPLATES_EVENT, letterheadHtml, templateById, setLetterheadAlign, setLetterheadOffset, setBranding } from '@/lib/letterhead';
@@ -21,26 +24,38 @@ import { Bell, FolderOpen, Folder, ArrowUp, Clock } from 'lucide-react';
 import { takeAuditTarget } from '@/lib/auditTarget';
 import { DEFAULT_PRINT_ITEMS_PER_PAGE, isValidPrintItemsPerPage, normalizePrintItemsPerPage } from '@/lib/invoiceLayout';
 
-type Tab = 'business' | 'security' | 'reports' | 'staff' | 'backup' | 'network' | 'system' | 'appearance' | 'about';
+type Tab = 'business' | 'security' | 'reports' | 'staff' | 'backup' | 'network' | 'admin' | 'appearance' | 'about';
 export function Settings({ initialTab }: { initialTab?: Tab } = {}) {
-  const { adminCan, hosted } = useAuth();
-  const allowed = useMemo<Record<Tab, boolean>>(() => ({ business: adminCan('admin_settings'), security: adminCan('admin_settings'), reports: adminCan('admin_letterhead'), staff: adminCan('admin_manage_staff'), backup: adminCan('admin_backups') && !hosted, network: adminCan('admin_device_access') && !hosted, system: adminCan('admin_settings') && !hosted, appearance: true, about: true }), [adminCan, hosted]);
+  const { adminCan, isOwner, profile } = useAuth();
+  const localMainComputer = typeof window !== 'undefined' && ['localhost', '127.0.0.1', '::1'].includes(window.location.hostname.toLowerCase());
+  const localTailscaleAccess = profile?.role === 'admin' && localMainComputer;
+  const allowed = useMemo<Record<Tab, boolean>>(() => ({ business: adminCan('admin_settings'), security: adminCan('admin_settings'), reports: adminCan('admin_letterhead'), staff: profile?.role === 'admin', backup: adminCan('admin_backups'), network: adminCan('admin_network') || adminCan('admin_device_access') || localTailscaleAccess, admin: isOwner, appearance: true, about: true }), [adminCan, isOwner, localTailscaleAccess, profile?.role]);
   const firstTab = useMemo(() => (Object.keys(allowed) as Tab[]).find((t) => allowed[t]) || 'appearance', [allowed]);
+  // Opens on the tab asked for (Update ready), else the one last used, also after switching Retail / Wholesale.
   const [tab, setTabState] = useState<Tab>(() => {
     if (initialTab && allowed[initialTab]) return initialTab;
     try {
-      const requested = (sessionStorage.getItem('pm-settings-tab') || sessionStorage.getItem('pm-settings-tab-last')) as Tab | null;
+      const requested = (sessionStorage.getItem('pm-settings-tab') || sessionStorage.getItem('pm-settings-tab-last')) as Tab | 'updates' | null;
       sessionStorage.removeItem('pm-settings-tab');
+      if (requested === 'updates') {
+        sessionStorage.setItem('pm-mainadmin-tab', 'updates');
+        return allowed.admin ? 'admin' : firstTab;
+      }
       if (requested && allowed[requested]) return requested;
     } catch { /* ignore */ }
     return firstTab;
   });
   const setTab = useCallback((t: Tab) => { setTabState(t); try { sessionStorage.setItem('pm-settings-tab-last', t); } catch { /* ignore */ } }, []);
   useEffect(() => {
-    const openUpdates = () => { if (allowed.system) setTabState('system'); };
-    window.addEventListener('pm-open-admin-updates', openUpdates);
-    return () => window.removeEventListener('pm-open-admin-updates', openUpdates);
-  }, [allowed.system]);
+    const openAdminUpdates = () => {
+      if (allowed.admin) {
+        try { sessionStorage.setItem('pm-mainadmin-tab', 'updates'); } catch { /* ignore */ }
+        setTabState('admin');
+      }
+    };
+    window.addEventListener('pm-open-admin-updates', openAdminUpdates);
+    return () => window.removeEventListener('pm-open-admin-updates', openAdminUpdates);
+  }, [allowed.admin]);
   useEffect(() => {
     const target = takeAuditTarget('settings');
     if (!target) return;
@@ -56,20 +71,25 @@ export function Settings({ initialTab }: { initialTab?: Tab } = {}) {
   useEffect(() => { void serverVersion().then(setVersion); }, []);
   return (
     <div>
-      <PageHeader title={getMode() === 'wholesale' ? 'Admin Controls - Wholesale' : 'Admin Controls'} subtitle="One place for authorized business, staff, security and backups." />
-      <Tabs tabs={[{ id: 'business', label: 'Business', hidden: !allowed.business }, { id: 'security', label: 'Security & sign-out', hidden: !allowed.security }, { id: 'reports', label: 'Reports & letterhead', hidden: !allowed.reports }, { id: 'staff', label: 'Staff & access', hidden: !allowed.staff }, { id: 'backup', label: 'Backups', hidden: !allowed.backup }, { id: 'network', label: 'Device access', hidden: !allowed.network }, { id: 'system', label: 'System & updates', hidden: !allowed.system }, { id: 'appearance', label: 'Appearance' }, { id: 'about', label: 'About & support' }]} value={show} onChange={setTab} />
+      <PageHeader title={getMode() === 'wholesale' ? 'Admin Controls - Wholesale' : 'Admin Controls'} subtitle="One place for authorized business, staff, security, integrations, backup, network, and system controls." />
+      <Tabs tabs={[{ id: 'business', label: 'Business', hidden: !allowed.business }, { id: 'security', label: 'Security & sign-out', hidden: !allowed.security }, { id: 'reports', label: 'Reports & letterhead', hidden: !allowed.reports }, { id: 'staff', label: 'Staff & access', hidden: !allowed.staff }, { id: 'backup', label: 'Backups', hidden: !allowed.backup }, { id: 'network', label: 'Network & VPN', hidden: !allowed.network }, { id: 'admin', label: 'Main Administrator Only', hidden: !allowed.admin }, { id: 'appearance', label: 'Appearance' }, { id: 'about', label: 'About & support' }]} value={show} onChange={setTab} />
       {show === 'business' && <BusinessSettings />}
       {show === 'security' && <SecuritySettings />}
       {show === 'reports' && <ReportSettings />}
       {show === 'staff' && <StaffSettings />}
       {show === 'backup' && <BackupSettings />}
-      {show === 'network' && <div className="max-w-5xl space-y-4">{adminCan('admin_device_access') && <DeviceAccessCard />}</div>}
-      {show === 'system' && <div className="max-w-4xl space-y-4"><UpdatesPanel /><div className="max-w-xl"><InstallAppCard /></div><DemoData /></div>}
-      {show === 'appearance' && <div className="grid grid-cols-1 xl:grid-cols-2 gap-4 items-start"><ThemePicker /><div className="space-y-4"><GlobalFeedbackSoundCard /><NotificationsCard /><AppearanceSettings /></div></div>}
-      {show === 'about' && <div className="max-w-xl"><AboutCard version={version} /></div>}
+      {show === 'network' && <div className="max-w-5xl space-y-4">
+        {adminCan('admin_network') && <CollapsibleSection id="settings-network-local-links" title="Local network links" subtitle="Share the pharmacy address with devices on the same Wi-Fi or LAN"><ConnectDevicesCard /></CollapsibleSection>}
+        {(adminCan('admin_network') || localTailscaleAccess) && <CollapsibleSection id="settings-network-tailscale" title="Tailscale VPN" subtitle="Secure access from outside the pharmacy network"><TailscalePanel /></CollapsibleSection>}
+        {adminCan('admin_device_access') && <CollapsibleSection id="settings-network-device-access" title="Device access" subtitle="Review and manage browsers that can use this pharmacy"><DeviceAccessCard /></CollapsibleSection>}
+      </div>}
+      {show === 'admin' && <MainAdmin embedded />}
+      {show === 'appearance' && <div className="grid grid-cols-1 xl:grid-cols-2 gap-4 items-start"><ThemePicker /><div className="space-y-4"><GlobalFeedbackSoundCard /><NotificationsCard /><AppearanceSettings /><CollapsibleSection id="settings-appearance-install-app" title="Install app" subtitle="Add Pharmacy Manager to this device" defaultOpen={false}><InstallAppCard /></CollapsibleSection></div></div>}
+      {show === 'about' && <div className="w-full max-w-5xl"><AboutCard version={version} /></div>}
     </div>
   );
 }
+
 export function EfrisSettings() {
   const { settings, refreshSettings, isOwner } = useAuth();
   const canManage = isOwner;
@@ -227,7 +247,7 @@ export function EfrisSettings() {
         </div>
         <div className="rounded-lg border border-sky-200 bg-sky-50 p-3 text-sm text-sky-950 space-y-2">
           <strong>Start URA sandbox onboarding</strong>
-          <p>Tell URA: <strong>ΓÇ£I need EFRIS System-to-System sandbox onboarding and test access for my pharmacy.ΓÇ¥</strong> Ask for taxpayer/device/branch registration, RSA certificate thumbprint registration, the sandbox taxpayer ID, and the exact item, tax, category, buyer and unit codes. Never send your private key or its password by email or chat.</p>
+          <p>Tell URA: <strong>“I need EFRIS System-to-System sandbox onboarding and test access for my pharmacy.”</strong> Ask for taxpayer/device/branch registration, RSA certificate thumbprint registration, the sandbox taxpayer ID, and the exact item, tax, category, buyer and unit codes. Never send your private key or its password by email or chat.</p>
           <p className="flex flex-wrap gap-x-3 gap-y-1">
             <a className="font-medium underline" href="https://efristest.ura.go.ug/efrissite" target="_blank" rel="noreferrer">URA EFRIS test portal</a>
             <a className="font-medium underline" href="https://efris.ura.go.ug/site/manualDownload/downloadManualById?id=569326253531712032&language=" target="_blank" rel="noreferrer">Official S2S onboarding guide</a>
@@ -265,7 +285,7 @@ export function EfrisSettings() {
             <Input label="Credit / amount owing" value={paymentCodes.credit} onChange={(e) => setPaymentCodes({ ...paymentCodes, credit: e.target.value })} />
           </div>
         </div>
-        <p className="text-xs text-slate-600">Seller TIN and pharmacy name come from Admin Controls ΓåÆ Business. Enter all taxpayer IDs and dictionary values exactly as URA gives them.</p>
+        <p className="text-xs text-slate-600">Seller TIN and pharmacy name come from Admin Controls → Business. Enter all taxpayer IDs and dictionary values exactly as URA gives them.</p>
         {canManage ? <Button loading={busy} onClick={() => void save()}><Save size={15} /> Save EFRIS settings</Button> : <p className="text-sm text-slate-600">View-only access. The main administrator has not granted you permission to change EFRIS settings.</p>}
         </fieldset>
       </div>
@@ -295,7 +315,7 @@ export function EfrisSettings() {
           <table className="w-full text-sm"><thead><tr className="border-b text-left text-xs text-slate-500"><th className="p-2">Select</th><th className="p-2">Invoice / voucher</th><th className="p-2">Date</th><th className="p-2 text-right">Amount</th><th className="p-2">EFRIS status / result</th></tr></thead>
             <tbody>{sales.map((sale) => {
               const eligible = !['accepted', 'submitting', 'unknown', 'queued'].includes(sale.efris_status);
-              return <tr key={sale.id} className="border-b border-slate-100"><td className="p-2"><input type="checkbox" aria-label={`Select invoice ${sale.reference}`} checked={selectedSales.includes(sale.id)} disabled={!eligible || (!selectedSales.includes(sale.id) && selectedSales.length >= 50)} onChange={(e) => setSelectedSales(e.target.checked ? [...selectedSales, sale.id] : selectedSales.filter((id) => id !== sale.id))} /></td><td className="p-2 font-medium">{sale.reference}</td><td className="p-2">{formatDate(sale.created_at)}</td><td className="p-2 text-right">UGX {Number(sale.total || 0).toLocaleString()}</td><td className="p-2">{sale.efris_status || 'not submitted'}{sale.efris_fdn ? ` ┬╖ FDN ${sale.efris_fdn}` : ''}{sale.efris_error && <div className="max-w-sm text-xs text-red-700">{sale.efris_error}</div>}</td></tr>;
+              return <tr key={sale.id} className="border-b border-slate-100"><td className="p-2"><input type="checkbox" aria-label={`Select invoice ${sale.reference}`} checked={selectedSales.includes(sale.id)} disabled={!eligible || (!selectedSales.includes(sale.id) && selectedSales.length >= 50)} onChange={(e) => setSelectedSales(e.target.checked ? [...selectedSales, sale.id] : selectedSales.filter((id) => id !== sale.id))} /></td><td className="p-2 font-medium">{sale.reference}</td><td className="p-2">{formatDate(sale.created_at)}</td><td className="p-2 text-right">UGX {Number(sale.total || 0).toLocaleString()}</td><td className="p-2">{sale.efris_status || 'not submitted'}{sale.efris_fdn ? ` · FDN ${sale.efris_fdn}` : ''}{sale.efris_error && <div className="max-w-sm text-xs text-red-700">{sale.efris_error}</div>}</td></tr>;
             })}</tbody></table>
         </div>
       </div>
@@ -404,7 +424,7 @@ export function GlovoSettings() {
           <div>Orders dispatched: <code className="break-all">{status.dispatchedUrl}</code></div>
           <div>Orders picked up (optional): <code className="break-all">{status.pickedUpUrl}</code></div>
           <div>Orders cancelled (optional): <code className="break-all">{status.cancelledUrl}</code></div>
-          <div className="text-xs text-slate-500">Credential store: {status.credentialStore || 'Windows protected store'} ┬╖ Environment: {status.environment} ┬╖ Public reachability: not verified</div>
+          <div className="text-xs text-slate-500">Credential store: {status.credentialStore || 'Windows protected store'} · Environment: {status.environment} · Public reachability: not verified</div>
         </div>}
         {message && <p role="status" className="text-sm text-slate-700">{message}</p>}
       </div>
@@ -440,7 +460,6 @@ function BusinessSettings() {
       <CollapsibleSection id="settings-business-pharmacy-details" title="Pharmacy details" subtitle="On receipts and reports">
         <div className="p-4 grid grid-cols-2 gap-3">
           <Input label="Pharmacy / facility name" required className="col-span-2" value={s.pharmacy_name || ''} onChange={(e) => set({ pharmacy_name: e.target.value })} />
-          <div className="col-span-2 rounded-lg border border-slate-200 bg-slate-50 px-3 py-2"><span className="block text-sm font-medium text-slate-700">Pharmacy ID</span><code className="mt-1 block font-mono text-sm text-slate-900">{s.pharmacy_id || 'Unavailable'}</code><p className="mt-1 text-xs text-slate-500">Share this ID with staff so they can sign in to this pharmacy.</p></div>
           <div className="col-span-2 rounded-lg border border-slate-200 bg-slate-50 px-3 py-2 text-sm"><span className="font-medium text-slate-700">System name</span><span className="ml-2 text-slate-600">Pharmacy Manager</span><p className="mt-1 text-xs text-slate-500">The product name is fixed and cannot be changed.</p></div>
           <Input label="Address / location" className="col-span-2" value={s.address || ''} onChange={(e) => set({ address: e.target.value })} placeholder="e.g. Plot 4, Kampala Road, Kampala" />
           <PhoneInput label="Phone" value={s.phone || ''} onChange={(v) => set({ phone: v })} hint="Two numbers: use /" />
@@ -476,7 +495,7 @@ function BusinessSettings() {
       <CollapsibleSection id="settings-business-thermal-receipts" title="Thermal receipts" subtitle="Browser print and receipt PDF">
         <div className="p-4 grid grid-cols-1 sm:grid-cols-3 gap-3">
           <Select label="Paper width" value={String(s.receipt_width === 58 ? 58 : 80)} onChange={(e) => set({ receipt_width: Number(e.target.value) as 58 | 80 })}>
-            <option value="58">58 mm</option><option value="80">80 mm</option>
+            <option value="58">A1 thermal — 58 mm</option><option value="80">A2 thermal — 80 mm</option>
           </Select>
           <Select label="Receipt text size" value={s.receipt_font_size || 'medium'} onChange={(e) => set({ receipt_font_size: e.target.value as SettingsType['receipt_font_size'] })}>
             <option value="small">Small</option><option value="medium">Medium</option><option value="large">Large</option>
@@ -510,11 +529,8 @@ function BusinessSettings() {
 
 function SecuritySettings() {
   const { settings, refreshSettings } = useAuth();
-  const savedMinutes = Number(settings.session_timeout_minutes) || 15;
-  const [editing, setEditing] = useState(false);
-  const [minutes, setMinutes] = useState(savedMinutes);
+  const [minutes, setMinutes] = useState(Number(settings.session_timeout_minutes) || 15);
   const [busy, setBusy] = useState(false);
-  const [notice, setNotice] = useState('');
   useEffect(() => { setMinutes(Number(settings.session_timeout_minutes) || 15); }, [settings.session_timeout_minutes]);
   const save = async () => {
     if (!Number.isInteger(minutes) || minutes < 1 || minutes > 1440) { toast('Enter a whole number from 1 to 1,440 minutes.', 'error'); return; }
@@ -524,36 +540,19 @@ function SecuritySettings() {
     if (error) { toast(error.message, 'error'); return; }
     await refreshSettings();
     window.dispatchEvent(new Event('pharmacy-settings-updated'));
-    setEditing(false);
-    setNotice('Automatic sign-out saved.');
+    toast('Automatic sign-out setting saved.', 'success');
   };
   return <div className="max-w-2xl">
-    <Card>
-      <CardHeader title="Automatic sign-out" subtitle="Protect this account when a device is left unattended" />
-      <div className="px-4 pb-4 space-y-4">
-        {notice && <div role="status" className="rounded-lg border border-emerald-200 bg-emerald-50 px-3 py-2 text-sm text-emerald-800">{notice}</div>}
+    <CollapsibleSection id="settings-automatic-signout" title="Automatic sign-out" subtitle="Protect this account when a device is left unattended">
+      <div className="p-4 space-y-4">
         <p className="text-sm text-slate-600">Choose how many minutes without activity before this device signs out. Closing or reloading the browser also signs out.</p>
-        {editing ? (
-          <>
-            <Input label="Sign out after inactivity (minutes)" type="number" min="1" max="1440" step="1" value={minutes} onChange={(e) => setMinutes(Number(e.target.value))} hint="Default is 15 minutes. Enter 1-1,440 minutes (up to 24 hours)." className="max-w-sm" />
-            <div className="flex flex-wrap gap-2">
-              <Button loading={busy} onClick={() => void save()}><Save size={15} /> Save sign-out setting</Button>
-              <Button variant="secondary" onClick={() => { setMinutes(savedMinutes); setEditing(false); }}>Cancel</Button>
-            </div>
-          </>
-        ) : (
-          <div className="flex flex-wrap items-center justify-between gap-3 rounded-lg border border-slate-200 bg-slate-50 px-4 py-3">
-            <div>
-              <div className="text-xs text-slate-500">Signs out after inactivity</div>
-              <div className="text-lg font-semibold text-slate-900">{savedMinutes} minute{savedMinutes === 1 ? '' : 's'}</div>
-            </div>
-            <Button variant="outline" onClick={() => { setNotice(''); setEditing(true); }}><Pencil size={15} /> Edit</Button>
-          </div>
-        )}
+        <Input label="Sign out after inactivity (minutes)" type="number" min="1" max="1440" step="1" value={minutes} onChange={(e) => setMinutes(Number(e.target.value))} hint="Default is 15 minutes. Enter 1–1,440 minutes (up to 24 hours)." className="max-w-sm" />
+        <Button loading={busy} onClick={() => void save()}><Save size={15} /> Save sign-out setting</Button>
       </div>
-    </Card>
+    </CollapsibleSection>
   </div>;
 }
+
 const MONTHS = ['January', 'February', 'March', 'April', 'May', 'June', 'July', 'August', 'September', 'October', 'November', 'December'];
 
 function sampleReport(templateId: string) {
@@ -625,10 +624,10 @@ function ReportSettings() {
           </div>
           <div className="rounded-lg bg-slate-50 border border-slate-200 p-3 text-xs text-slate-600">
             <div className="font-semibold text-slate-800 text-sm">{settings.pharmacy_name || 'My Pharmacy'}</div>
-            <div>{[settings.address, settings.phone && `Tel: ${settings.phone}`, settings.email, settings.website, settings.tin && `TIN: ${settings.tin}`].filter(Boolean).join('  ┬╖  ') || 'Add the address, phone, email and TIN in Admin Controls ΓåÆ Business.'}</div>
+            <div>{[settings.address, settings.phone && `Tel: ${settings.phone}`, settings.email, settings.website, settings.tin && `TIN: ${settings.tin}`].filter(Boolean).join('  ·  ') || 'Add the address, phone, email and TIN in Admin Controls → Business.'}</div>
           </div>
           <div className="flex items-end gap-2"><Input label="Website (optional)" value={website} onChange={(e) => setWebsite(e.target.value)} placeholder="www.example.ug" className="flex-1" /><Button variant="outline" loading={busy} onClick={() => void saveSetting({ website: website.trim() || null })}>Save</Button></div>
-          <p className="text-xs text-slate-500">Name, address, phone, email and TIN come from Admin Controls ΓåÆ Business.</p>
+          <p className="text-xs text-slate-500">Name, address, phone, email and TIN come from Admin Controls → Business.</p>
           <div>
             <div className="text-[0.8rem] font-medium text-slate-700 mb-1">Letterhead position</div>
             <div className="inline-flex rounded-lg border border-slate-300 overflow-hidden" role="radiogroup" aria-label="Letterhead position" data-testid="letterhead-align">
@@ -649,11 +648,11 @@ function ReportSettings() {
           <Checkbox label="Show faint logo watermark on reports and A4 documents" description="Thermal receipts stay clear and do not use a watermark." checked={settings.report_watermark !== false} disabled={busy} onChange={(v) => void saveSetting({ report_watermark: v }, v ? 'Document watermark enabled.' : 'Document watermark disabled.')} />
         </div>
       </Card>
-      <Card>
+      <Card className="min-w-0">
         <CardHeader title="Preview" subtitle="How the top of your reports looks" />
-        <div className="p-5"><div className="rounded-lg border border-slate-200 bg-white p-6 text-slate-900" style={{ fontFamily: 'Arial, sans-serif' }} data-testid="letterhead-preview" dangerouslySetInnerHTML={{ __html: previewHtml() }} /></div>
+        <div className="p-3 sm:p-4"><div className="min-h-24 min-w-0 overflow-x-auto rounded-lg border border-slate-200 bg-white p-3 sm:p-4 text-slate-900" style={{ fontFamily: 'Arial, sans-serif' }} data-testid="letterhead-preview" dangerouslySetInnerHTML={{ __html: previewHtml() }} /></div>
       </Card>
-      <Card>
+      <Card className="xl:col-span-2">
         <CardHeader title="Report templates" subtitle="Choose the default, or upload your own" action={<Button size="sm" onClick={() => setAdding(true)}><Plus size={14} /> Upload template</Button>} />
         <div className="divide-y divide-slate-100">
           {list.map((t) => (
@@ -790,7 +789,7 @@ export function WholesaleSettings() {
             </div>
             <p className="text-xs text-slate-500 mt-2">{isOwner ? 'Only you, the main administrator, can change this.' : 'Only the main administrator can change this.'}</p>
           </div>
-          {ed === 'both' && <p className="text-xs text-slate-500">Who can switch: set in Restrictions ΓåÆ Use Wholesale.</p>}
+          {ed === 'both' && <p className="text-xs text-slate-500">Who can switch: set in Restrictions → Use Wholesale.</p>}
           {ed === 'both' && <div className="flex gap-2">{wholesale ? <Button variant="outline" onClick={() => switchMode('retail')}>Open Retail</Button> : adminCan('admin_wholesale') && <Button onClick={() => switchMode('wholesale')}>Open Wholesale</Button>}</div>}
         </div>
       </Card>
@@ -838,7 +837,7 @@ function RestrictionList({ sections }: { sections: RSection[] }) {
           {([['all', `All (${total})`], ['blocked', `Blocked (${nBlocked})`], ['allowed', `Allowed (${total - nBlocked})`]] as const).map(([id, label], i) => <button key={id} type="button" role="radio" aria-checked={show === id} onClick={() => setShow(id)} className={`px-2.5 py-1.5 ${i ? 'border-l border-slate-300' : ''} ${show === id ? 'bg-brand-600 text-white' : 'bg-white text-slate-700 hover:bg-slate-50'}`}>{label}</button>)}
         </div>
       </div>
-      {none ? <p className="text-sm text-slate-500 py-6 text-center" data-testid="restrictions-empty">No match for ΓÇ£{q.trim()}ΓÇ¥.</p> : (
+      {none ? <p className="text-sm text-slate-500 py-6 text-center" data-testid="restrictions-empty">No match for “{q.trim()}”.</p> : (
         <div className="space-y-4" data-testid="restrictions-list">
           {shown.filter((sc) => sc.list.length).map((sc) => (
             <section key={sc.id} data-testid={`restrictions-${sc.id}`}>
@@ -883,19 +882,21 @@ function WorksIn({ retail, wholesale, onChange }: { retail: boolean; wholesale: 
 }
 
 function StaffSettings() {
-  const { user, isOwner, settings } = useAuth();
+  const { user, isOwner, settings, profile, adminCan, signOut } = useAuth();
+  const canManageStaff = isOwner || adminCan('admin_manage_staff');
   const sides = editionOf(settings);
-  const localMainComputer = typeof window !== 'undefined' && ['localhost', '127.0.0.1', '::1'].includes(window.location.hostname.toLowerCase());
-  const visibleAdminPermissions = localMainComputer ? ALL_ADMIN_PERMISSIONS : ALL_ADMIN_PERMISSIONS.filter((permission) => permission.key !== 'admin_network');
   const [staff, setStaff] = useState<Profile[] | null>(null);
   const [form, setForm] = useState({ email: '', username: '', full_name: '', role: 'dispenser' as Role, password: '', title: 'Cashier', customTitle: '' });
   const [busy, setBusy] = useState(false);
-  const [loginEdit, setLoginEdit] = useState<{ p: Profile; email: string; username: string } | null>(null);
-  const [loginBusy, setLoginBusy] = useState(false);
+  const [adminAccountEdit, setAdminAccountEdit] = useState<{ p: Profile; fullName: string; email: string; username: string; currentPassword: string; newPassword: string; confirmPassword: string } | null>(null);
+  const [adminAccountBusy, setAdminAccountBusy] = useState(false);
   const [perms, setPerms] = useState<{ p: Profile; draft: DispenserPermissions; draftW: DispenserPermissions; title: string } | null>(null);
   const [adminPerms, setAdminPerms] = useState<{ p: Profile; draft: AdminPermissions; draftW: AdminPermissions } | null>(null);
   const [archivePerms, setArchivePerms] = useState<{ p: Profile; draft: RecordArchivePermissions } | null>(null);
-  const load = useCallback(async () => { const { data } = await localDb.from('profiles').select('*').order('created_at'); setStaff((data || []) as Profile[]); }, []);
+  const load = useCallback(async () => {
+    const { data } = await localDb.from('profiles').select('*').order('created_at');
+    setStaff(((data || []) as Profile[]).filter((person) => !person.deleted_at));
+  }, []);
   useEffect(() => { void load(); }, [load]);
   const owner = staff?.find((p) => p.is_owner);
   const update = async (p: Profile, patch: { role?: Role; active?: boolean; perms?: DispenserPermissions; permsW?: DispenserPermissions; adminPerms?: AdminPermissions; adminPermsW?: AdminPermissions; archivePerms?: RecordArchivePermissions; title?: string | null; email?: string; username?: string }) => {
@@ -903,19 +904,44 @@ function StaffSettings() {
     if (r.error) { toast(r.error.message, 'error'); return false; }
     void load(); return true;
   };
-  const saveLoginEdit = async () => {
-    if (!loginEdit) return;
-    const email = loginEdit.email.trim().toLowerCase();
-    const username = loginEdit.username.trim().toLowerCase();
+  const saveAdminAccountEdit = async () => {
+    if (!adminAccountEdit) return;
+    const fullName = adminAccountEdit.fullName.trim();
+    const email = adminAccountEdit.email.trim().toLowerCase();
+    const username = adminAccountEdit.username.trim().toLowerCase();
+    if (!fullName) { toast('Name is required.', 'error'); return; }
     if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) { toast('Enter a valid email address.', 'error'); return; }
     if (!/^[a-z0-9][a-z0-9._-]{2,29}$/.test(username)) { toast('Username must be 3-30 characters and use letters, numbers, dots, underscores or hyphens.', 'error'); return; }
-    setLoginBusy(true);
-    const saved = await update(loginEdit.p, { email, username });
-    setLoginBusy(false);
-    if (saved) {
-      toast(`Login details updated for ${loginEdit.p.full_name}.`, 'success');
-      setLoginEdit(null);
+    if (adminAccountEdit.newPassword && adminAccountEdit.newPassword.length < 6) { toast('Password must be at least 6 characters.', 'error'); return; }
+    if (adminAccountEdit.newPassword !== adminAccountEdit.confirmPassword) { toast('The two new passwords do not match.', 'error'); return; }
+    if (adminAccountEdit.p.id === user?.id &&
+      ((email !== adminAccountEdit.p.email.trim().toLowerCase() || username !== String(adminAccountEdit.p.username || '').trim().toLowerCase() || !!adminAccountEdit.newPassword) && !adminAccountEdit.currentPassword)) {
+      toast('Enter your current password to confirm the username, email or password change.', 'error');
+      return;
     }
+    setAdminAccountBusy(true);
+    const result = adminAccountEdit.p.id === user?.id
+      ? await localDb.rpc('update_my_account', {
+        p_full_name: fullName,
+        p_email: email,
+        p_username: username,
+        p_current_password: adminAccountEdit.currentPassword,
+        p_new_password: adminAccountEdit.newPassword,
+        p_confirm_password: adminAccountEdit.confirmPassword,
+      })
+      : await localDb.rpc('admin_update_admin_account', {
+        p_user_id: adminAccountEdit.p.id,
+        p_full_name: fullName,
+        p_email: email,
+        p_username: username,
+        p_new_password: adminAccountEdit.newPassword,
+        p_confirm_password: adminAccountEdit.confirmPassword,
+      });
+    setAdminAccountBusy(false);
+    if (result.error) { toast(result.error.message, 'error'); return; }
+    toast(adminAccountEdit.p.id === user?.id ? 'Your administrator account was updated.' : `Account updated for ${fullName}${adminAccountEdit.newPassword ? '; existing sessions were signed out.' : '.'}`, 'success');
+    setAdminAccountEdit(null);
+    void load();
   };
   const create = async () => {
     if (!form.full_name.trim() || !form.email.trim() || !form.username.trim()) { toast('Enter the name, username and email.', 'error'); return; }
@@ -931,67 +957,103 @@ function StaffSettings() {
     setForm({ email: '', username: '', full_name: '', role: 'dispenser', password: '', title: 'Cashier', customTitle: '' }); void load();
   };
   const reset = async (p: Profile) => {
-    const pw = await promptDialog({ title: `New password for ${p.full_name}`, message: 'They will be signed out of other devices.', input: { label: 'New password (min 6 characters)', required: true, type: 'text' }, confirmLabel: 'Set password' });
+    if (p.id === user?.id) {
+      const currentPassword = await promptDialog({ title: 'Change my password', message: 'Enter your current password to continue.', input: { label: 'Current password', required: true, type: 'password' }, confirmLabel: 'Continue' });
+      if (!currentPassword) return;
+      const password = await promptDialog({ title: 'New password', message: 'Choose a password with at least 6 characters.', input: { label: 'New password', required: true, type: 'password' }, confirmLabel: 'Continue' });
+      if (!password) return;
+      const confirmation = await promptDialog({ title: 'Confirm new password', message: 'Enter the new password again to confirm it.', input: { label: 'Confirm new password', required: true, type: 'password' }, confirmLabel: 'Change password' });
+      if (!confirmation) return;
+      if (confirmation !== password) { toast('The two new passwords do not match.', 'error'); return; }
+      const { error } = await localDb.rpc('change_my_password', { p_current: currentPassword, p_new: password, p_confirm_password: confirmation });
+      if (error) toast(error.message, 'error'); else toast('Your password has been changed.', 'success');
+      return;
+    }
+    const pw = await promptDialog({ title: `New password for ${p.full_name}`, message: 'They will be signed out of other devices.', input: { label: 'New password (min 6 characters)', required: true, type: 'password' }, confirmLabel: 'Continue' });
     if (!pw) return;
-    const { error } = await adminResetPassword(p.id, pw);
+    const confirmation = await promptDialog({ title: `Confirm password for ${p.full_name}`, message: 'Enter the new password again to confirm it.', input: { label: 'Confirm new password', required: true, type: 'password' }, confirmLabel: 'Set password' });
+    if (!confirmation) return;
+    if (confirmation !== pw) { toast('The two new passwords do not match.', 'error'); return; }
+    const { error } = await adminResetPassword(p.id, pw, confirmation);
     if (error) toast(error, 'error'); else toast(`Password changed for ${p.full_name}.`, 'success');
   };
   const del = async (p: Profile) => {
-    if (!(await confirmDialog({ title: `Deactivate ${p.full_name}?`, message: 'They will be signed out and cannot sign in. Their profile and history will be retained.', confirmLabel: 'Deactivate account', danger: true }))) return;
+    if (!(await confirmDialog({ title: `Delete ${p.full_name}'s account?`, message: 'Their sign-in account will be permanently removed and they will disappear from this staff list. Business records and audit history are retained so past activity remains attributable. The Main Administrator cannot be deleted, and at least one active administrator must remain.', confirmLabel: 'Delete account', danger: true }))) return;
     const { error } = await adminDeleteUser(p.id);
-    if (error) toast(error, 'error'); else { toast('Account deactivated; profile and history retained.', 'success'); void load(); }
+    if (error) toast(error, 'error');
+    else {
+      toast('Account deleted. Business records and audit history were retained.', 'success');
+      if (p.id === user?.id) void signOut();
+      else void load();
+    }
   };
   if (!staff) return <Loading />;
   // Counts only the restrictions that are shown (Use Retail / Use Wholesale are hidden unless the system is both).
   // Blocked items on the side(s) the person works in.
+  const activeAdminCount = staff.filter((p) => p.role === 'admin' && p.active).length;
   const blocked = (p: Profile) => sidesShown(sides, !isBlocked(p.dispenser_permissions, 'can_use_retail'), !isBlocked(p.dispenser_permissions, 'can_use_wholesale')).reduce((t, side) => t + noSideKeys(ALL_DISPENSER_PERMISSIONS, GLOBAL_STAFF_KEYS).filter((x) => isBlocked(side === 'retail' ? p.dispenser_permissions : (p.wholesale_permissions ?? p.dispenser_permissions), x.key)).length, 0);
-  const adminBlocked = (p: Profile) => sidesShown(sides, p.admin_permissions?.admin_retail !== true, p.admin_permissions?.admin_wholesale !== true).reduce((t, side) => t + noSideKeys(visibleAdminPermissions, GLOBAL_ADMIN_KEYS).filter((x) => (side === 'retail' ? p.admin_permissions : (p.admin_permissions_ws ?? p.admin_permissions))?.[x.key] === true).length, 0) + visibleAdminPermissions.filter((x) => GLOBAL_ADMIN_KEYS.has(x.key) && !SIDE_KEYS.has(x.key) && p.admin_permissions?.[x.key] === true).length;
+  const adminBlocked = (p: Profile) => sidesShown(sides, p.admin_permissions?.admin_retail !== true, p.admin_permissions?.admin_wholesale !== true).reduce((t, side) => t + noSideKeys(ALL_ADMIN_PERMISSIONS, GLOBAL_ADMIN_KEYS).filter((x) => (side === 'retail' ? p.admin_permissions : (p.admin_permissions_ws ?? p.admin_permissions))?.[x.key] === true).length, 0) + ALL_ADMIN_PERMISSIONS.filter((x) => GLOBAL_ADMIN_KEYS.has(x.key) && !SIDE_KEYS.has(x.key) && p.admin_permissions?.[x.key] === true).length;
   return (
     <div className="space-y-4">
     <CollapsibleSection id="settings-staff-access" title="Staff accounts and access" subtitle="Accounts, role restrictions, and per-module archive permissions.">
-    <div className="grid grid-cols-1 xl:grid-cols-[minmax(0,1fr)_360px] gap-4 items-start p-3">
-      <Card><CardHeader title="Staff accounts" subtitle={<>Pick a job title for sensible restrictions, then adjust. Main administrator: <strong>{owner ? owner.full_name : '-'}</strong>.</>} />
+    <div className="space-y-4 p-3">
+      <CollapsibleSection id="settings-staff-existing-users" title="Manage existing user accounts" subtitle={<>Edit account details, roles and restrictions, activate or deactivate access from the Status column, or permanently delete an account. Main Administrator cannot be deleted, and at least one active administrator must remain. Main administrator: <strong>{owner ? owner.full_name : '-'}</strong>.</>}>
+        <p role="note" className="mx-4 mt-2 rounded-lg border border-sky-200 bg-sky-50 px-3 py-2 text-sm text-sky-900">Click an unlocked status to activate or deactivate that account. Deactivation keeps the account and history; delete removes the sign-in account from this list while preserving business records and audit attribution.</p>
         <div className="overflow-x-auto"><table className="pm-table"><thead><tr><th>Name</th><th>Role</th><th>Status</th><th>Restrictions</th><th>Archive permissions</th><th></th></tr></thead>
           <tbody>{staff.map((p) => {
             const me = p.id === user?.id;
-            // Only the main administrator may change administrator accounts; nobody changes the main administrator but themself.
             const locked = me || p.is_owner || (p.role === 'admin' && !isOwner);
+            const lastActiveAdmin = p.role === 'admin' && p.active && activeAdminCount <= 1;
+            const canEditAccount = profile?.role === 'admin' && ((!me && (!p.is_owner || isOwner)) || (me && !p.is_owner));
+            const canChangePassword = profile?.role === 'admin' && ((!me && (!p.is_owner || isOwner)) || (me && !p.is_owner));
             return (
               <tr key={p.id}>
-                <td><div className="font-medium flex items-center gap-1">{p.full_name}{p.is_owner && <span title="Main administrator"><Crown size={13} className="text-amber-500" /></span>}{me && <span className="text-xs text-brand-700 ml-1">(you)</span>}</div><div className="text-xs text-slate-500">Username: {p.username || '-'} ┬╖ Email: {p.email}</div></td>
+                <td><div className="font-medium flex items-center gap-1">{p.full_name}{p.is_owner && <span title="Main administrator"><Crown size={13} className="text-amber-500" /></span>}{me && <span className="text-xs text-brand-700 ml-1">(you)</span>}</div><div className="text-xs text-slate-500">Username: {p.username || '-'} · Email: {p.email}</div></td>
                 <td><div className="text-sm font-medium text-slate-800">{p.is_owner ? 'Main administrator' : p.job_title || (p.role === 'admin' ? 'Administrator' : 'Staff')}</div>{!p.is_owner && (locked ? <div className="text-xs text-slate-500">{p.role === 'admin' ? 'Administrator access' : 'Staff access'}</div> : <select className="mt-0.5 text-xs border border-slate-300 rounded-md px-1.5 py-0.5" aria-label={`Access level for ${p.full_name}`} value={p.role} onChange={(e) => void update(p, { role: e.target.value as Role })}><option value="dispenser">Staff access</option>{isOwner && <option value="admin">Administrator access</option>}</select>)}</td>
-                <td>{locked ? (p.active ? <Badge color="green">Active</Badge> : <Badge color="gray">Deactivated</Badge>) : <button type="button" onClick={() => void update(p, { active: !p.active })} title="Click to change">{p.active ? <Badge color="green">Active</Badge> : <Badge color="gray">Deactivated</Badge>}</button>}</td>
+                <td>{locked
+                  ? <div title={me ? 'You cannot change your own status here.' : p.is_owner ? 'The Main Administrator account must remain active.' : 'Only the Main Administrator can change another administrator’s status.'}>
+                    {p.active ? <Badge color="green">Active</Badge> : <Badge color="gray">Deactivated</Badge>}
+                    <div className="text-[0.7rem] text-slate-500">{me ? 'Status locked for your account' : p.is_owner ? 'Main Administrator status locked' : 'Only Main Administrator can change status'}</div>
+                  </div>
+                  : <button type="button" className="text-left" onClick={() => void update(p, { active: !p.active }).then((saved) => { if (saved) toast(p.active ? `${p.full_name} deactivated.` : `${p.full_name} activated.`, 'success'); })} title={p.active ? 'Click to deactivate this account' : 'Click to activate this account'} aria-label={`${p.active ? 'Active. Click to deactivate' : 'Deactivated. Click to activate'} ${p.full_name}`}>
+                    {p.active ? <Badge color="green">Active</Badge> : <Badge color="gray">Deactivated</Badge>}
+                    <div className="text-[0.7rem] text-brand-700">{p.active ? 'Click to deactivate' : 'Click to activate'}</div>
+                  </button>}</td>
                 <td>{p.role === 'admin'
                   ? (p.is_owner ? <span className="text-xs text-slate-500">Never restricted</span>
-                    : isOwner ? <Button size="sm" variant="outline" onClick={() => setAdminPerms({ p, draft: { ...(p.admin_permissions || {}) }, draftW: wsStart(p.admin_permissions_ws, p.admin_permissions, GLOBAL_ADMIN_KEYS) })}><ShieldCheck size={13} /> {adminBlocked(p) ? `${adminBlocked(p)} blocked` : 'None'}</Button>
+                    : canManageStaff && isOwner ? <Button size="sm" variant="outline" onClick={() => setAdminPerms({ p, draft: { ...(p.admin_permissions || {}) }, draftW: wsStart(p.admin_permissions_ws, p.admin_permissions, GLOBAL_ADMIN_KEYS) })}><ShieldCheck size={13} /> {adminBlocked(p) ? `${adminBlocked(p)} blocked` : 'None'}</Button>
                     : <span className="text-xs text-slate-500">{adminBlocked(p) ? `${adminBlocked(p)} blocked by main admin` : 'None'}</span>)
-                  : <Button size="sm" variant="outline" onClick={() => setPerms({ p, draft: { ...(p.dispenser_permissions || {}) }, draftW: wsStart(p.wholesale_permissions, p.dispenser_permissions, GLOBAL_STAFF_KEYS), title: p.job_title || '' })}><ShieldCheck size={13} /> {blocked(p) ? `${blocked(p)} blocked` : 'None'}</Button>}</td>
+                  : canManageStaff ? <Button size="sm" variant="outline" onClick={() => setPerms({ p, draft: { ...(p.dispenser_permissions || {}) }, draftW: wsStart(p.wholesale_permissions, p.dispenser_permissions, GLOBAL_STAFF_KEYS), title: p.job_title || '' })}><ShieldCheck size={13} /> {blocked(p) ? `${blocked(p)} blocked` : 'None'}</Button> : <span className="text-xs text-slate-500">{blocked(p) ? `${blocked(p)} blocked` : 'None'}</span>}</td>
                 <td>{p.is_owner ? <span className="text-xs text-slate-500">Always allowed</span> : isOwner
                   ? <Button size="sm" variant="outline" aria-label={`Manage archive permissions for ${p.full_name}`} onClick={() => setArchivePerms({ p, draft: { ...(p.archive_permissions || {}) } })}>{RECORD_ARCHIVE_MODULES.filter((module) => p.archive_permissions?.[module.key] === true).length}/{RECORD_ARCHIVE_MODULES.length} modules</Button>
                   : <span className="text-xs text-slate-500">{RECORD_ARCHIVE_MODULES.filter((module) => p.archive_permissions?.[module.key] === true).length}/{RECORD_ARCHIVE_MODULES.length} modules</span>}</td>
-                <td className="text-right whitespace-nowrap">{!p.is_owner && !me && (p.role !== 'admin' || isOwner) && <Button size="sm" variant="ghost" onClick={() => setLoginEdit({ p, email: p.email, username: p.username || '' })} title="Edit sign-in username and email" aria-label={`Edit login details for ${p.full_name}`}><Pencil size={14} /></Button>}{!locked && <><Button size="sm" variant="ghost" onClick={() => void reset(p)} title="Reset password"><KeyRound size={14} /></Button><Button size="sm" variant="ghost" onClick={() => void del(p)} title="Deactivate account"><Trash2 size={14} className="text-red-500" /></Button></>}</td>
+                <td className="text-right whitespace-nowrap">{canEditAccount && <Button size="sm" variant="ghost" onClick={() => setAdminAccountEdit({ p, fullName: p.full_name, email: p.email, username: p.username || '', currentPassword: '', newPassword: '', confirmPassword: '' })} title={me ? 'Edit my account name, username and email' : 'Edit account name, username, email or password'} aria-label={`Edit account for ${p.full_name}`}><Pencil size={14} /></Button>}{canChangePassword && <Button size="sm" variant="ghost" onClick={() => void reset(p)} title={me ? 'Change my password' : 'Reset password'} aria-label={`${me ? 'Change' : 'Reset'} password for ${p.full_name}`}><KeyRound size={14} /></Button>}{!p.is_owner && <Button size="sm" variant="ghost" disabled={lastActiveAdmin} onClick={() => void del(p)} title={lastActiveAdmin ? 'Cannot delete the last active administrator' : 'Permanently delete sign-in account'} aria-label={`Delete account for ${p.full_name}`}><Trash2 size={14} className="text-red-500" /></Button>}</td>
               </tr>
             );
           })}</tbody></table></div>
-      </Card>
-      <Card><CardHeader title="Add a staff member" subtitle="One login per person" />
-        <form className="px-4 pb-4 space-y-3" onSubmit={(e) => { e.preventDefault(); void create(); }}>
+      </CollapsibleSection>
+      {canManageStaff && <CollapsibleSection id="settings-staff-add-user" title="Add new staff" subtitle="Create a separate login for each person." defaultOpen={false}>
+        <form className="p-4 space-y-3" onSubmit={(e) => { e.preventDefault(); void create(); }}>
           <Input label="Full name" value={form.full_name} onChange={(e) => setForm({ ...form, full_name: e.target.value })} />
           <Input label="Username (used to sign in)" autoComplete="username" minLength={3} maxLength={30} pattern={'[A-Za-z0-9][A-Za-z0-9._\\x2D]{2,29}'} value={form.username} onChange={(e) => setForm({ ...form, username: e.target.value })} hint="3-30 letters, numbers, dots, underscores or hyphens." />
           <Input label="Email (for account creation)" type="email" autoComplete="email" value={form.email} onChange={(e) => setForm({ ...form, email: e.target.value })} />
           <Input label="Starting password" type="text" value={form.password} onChange={(e) => setForm({ ...form, password: e.target.value })} hint="They can change it from the account menu after signing in." />
-          <Select label="Job title" value={form.title} onChange={(e) => setForm({ ...form, title: e.target.value })} hint={form.role === 'admin' ? undefined : (JOB_TITLES.find((j) => j.title === form.title)?.description || 'Starts with no restrictions - set them in the list') + '. You can change what they may do afterwards.'}>{JOB_TITLES.map((j) => <option key={j.title} value={j.title}>{j.title}</option>)}<option value="Other">Other - type a titleΓÇª</option></Select>
+          <Select label="Job title" value={form.title} onChange={(e) => setForm({ ...form, title: e.target.value })} hint={form.role === 'admin' ? undefined : (JOB_TITLES.find((j) => j.title === form.title)?.description || 'Starts with no restrictions - set them in the list') + '. You can change what they may do afterwards.'}>{JOB_TITLES.map((j) => <option key={j.title} value={j.title}>{j.title}</option>)}<option value="Other">Other - type a title…</option></Select>
           {form.title === 'Other' && <Input label="Type the job title" value={form.customTitle} maxLength={40} onChange={(e) => setForm({ ...form, customTitle: e.target.value })} placeholder="e.g. Lab technician, Clinical officer" />}
           <Select label="Access level" value={form.role} onChange={(e) => setForm({ ...form, role: e.target.value as Role })} hint={isOwner ? 'Can do everything unless restricted.' : 'Only the main administrator can add administrators.'}><option value="dispenser">Staff - only what the job title allows</option>{isOwner && <option value="admin">Administrator / Director</option>}</Select>
           <Button type="submit" loading={busy} className="w-full"><Plus size={15} /> Create account</Button>
         </form>
-      </Card>
+      </CollapsibleSection>}
     </div>
     </CollapsibleSection>
-      {loginEdit && <Modal open onClose={() => setLoginEdit(null)} title={`Edit login details - ${loginEdit.p.full_name}`} subtitle="Changing these details does not change the account password." footer={<><Button variant="secondary" onClick={() => setLoginEdit(null)}>Cancel</Button><Button loading={loginBusy} onClick={() => void saveLoginEdit()}><Save size={15} /> Save login details</Button></>}>
+      {adminAccountEdit && <Modal open onClose={() => setAdminAccountEdit(null)} title={adminAccountEdit.p.id === user?.id ? 'Edit my administrator account' : `Edit account - ${adminAccountEdit.p.full_name}`} subtitle={adminAccountEdit.p.id === user?.id ? 'Update your name and sign-in details. Credential changes require your current password.' : 'Update their name, sign-in username, email and optional password. Password changes sign out their existing sessions.'} footer={<><Button variant="secondary" onClick={() => setAdminAccountEdit(null)}>Cancel</Button><Button loading={adminAccountBusy} onClick={() => void saveAdminAccountEdit()}><Save size={15} /> Save account</Button></>}>
         <div className="grid gap-3">
-          <Input label="Sign-in username" autoComplete="username" minLength={3} maxLength={30} pattern={'[A-Za-z0-9][A-Za-z0-9._\\x2D]{2,29}'} required value={loginEdit.username} onChange={(event) => setLoginEdit({ ...loginEdit, username: event.target.value })} hint="3-30 letters, numbers, dots, underscores or hyphens." />
-          <Input label="Email address" type="email" autoComplete="email" required value={loginEdit.email} onChange={(event) => setLoginEdit({ ...loginEdit, email: event.target.value })} />
+          <Input label="Full name" autoComplete="name" required value={adminAccountEdit.fullName} onChange={(event) => setAdminAccountEdit({ ...adminAccountEdit, fullName: event.target.value })} />
+          <Input label="Sign-in username" autoComplete="username" minLength={3} maxLength={30} pattern={'[A-Za-z0-9][A-Za-z0-9._\\x2D]{2,29}'} required value={adminAccountEdit.username} onChange={(event) => setAdminAccountEdit({ ...adminAccountEdit, username: event.target.value })} hint="3-30 letters, numbers, dots, underscores or hyphens." />
+          <Input label="Email address" type="email" autoComplete="email" required value={adminAccountEdit.email} onChange={(event) => setAdminAccountEdit({ ...adminAccountEdit, email: event.target.value })} />
+          {adminAccountEdit.p.id === user?.id && <Input label="Current password (required for username/email/password changes)" type="password" autoComplete="current-password" value={adminAccountEdit.currentPassword} onChange={(event) => setAdminAccountEdit({ ...adminAccountEdit, currentPassword: event.target.value })} />}
+          <Input label="New password (optional)" type="password" autoComplete="new-password" value={adminAccountEdit.newPassword} onChange={(event) => setAdminAccountEdit({ ...adminAccountEdit, newPassword: event.target.value })} hint="At least 6 characters." />
+          <Input label="Confirm new password" type="password" autoComplete="new-password" value={adminAccountEdit.confirmPassword} onChange={(event) => setAdminAccountEdit({ ...adminAccountEdit, confirmPassword: event.target.value })} />
         </div>
       </Modal>}
       {perms && (
@@ -1010,13 +1072,13 @@ function StaffSettings() {
         </Modal>
       )}
       {adminPerms && (
-        <Modal open onClose={() => setAdminPerms(null)} title={`Administrator restrictions for ${adminPerms.p.full_name}`} subtitle="Tick what they must NOT do." size="lg" footer={<><Button variant="ghost" className="mr-auto" onClick={() => setAdminPerms({ ...adminPerms, draft: { ...adminPerms.draft, ...Object.fromEntries(visibleAdminPermissions.map((x) => [x.key, false])) }, draftW: {} })}>Clear all</Button><Button variant="secondary" onClick={() => setAdminPerms(null)}>Cancel</Button><Button onClick={async () => { if (await update(adminPerms.p, { adminPerms: adminPerms.draft, adminPermsW: adminPerms.draftW })) { toast('Administrator restrictions saved.', 'success'); setAdminPerms(null); } }}>Save restrictions</Button></>}>
+        <Modal open onClose={() => setAdminPerms(null)} title={`Administrator restrictions for ${adminPerms.p.full_name}`} subtitle="Tick what they must NOT do." size="lg" footer={<><Button variant="ghost" className="mr-auto" onClick={() => setAdminPerms({ ...adminPerms, draft: Object.fromEntries(ALL_ADMIN_PERMISSIONS.map((x) => [x.key, false])), draftW: {} })}>Clear all</Button><Button variant="secondary" onClick={() => setAdminPerms(null)}>Cancel</Button><Button onClick={async () => { if (await update(adminPerms.p, { adminPerms: adminPerms.draft, adminPermsW: adminPerms.draftW })) { toast('Administrator restrictions saved.', 'success'); setAdminPerms(null); } }}>Save restrictions</Button></>}>
           <p className="text-sm text-slate-600 mb-3">Only the main administrator manages administrators.</p>
           {sides === 'both' && <WorksIn retail={adminPerms.draft.admin_retail !== true} wholesale={adminPerms.draft.admin_wholesale !== true} onChange={(r, w) => setAdminPerms({ ...adminPerms, draft: { ...adminPerms.draft, admin_retail: !r, admin_wholesale: !w } })} />}
           <RestrictionList sections={[...sidesShown(sides, adminPerms.draft.admin_retail !== true, adminPerms.draft.admin_wholesale !== true).map((side): RSection => side === 'retail'
-            ? { id: 'retail', title: 'Retail', items: noSideKeys(visibleAdminPermissions, GLOBAL_ADMIN_KEYS), isBlocked: (k) => adminPerms.draft[k as AdminPermission] === true, onChange: (k, v) => setAdminPerms({ ...adminPerms, draft: { ...adminPerms.draft, [k]: v } }) }
-            : { id: 'wholesale', title: 'Wholesale', items: noSideKeys(visibleAdminPermissions, GLOBAL_ADMIN_KEYS), isBlocked: (k) => adminPerms.draftW[k as AdminPermission] === true, onChange: (k, v) => setAdminPerms({ ...adminPerms, draftW: { ...adminPerms.draftW, [k]: v } }) }),
-            { id: 'general', title: 'Both sides', items: visibleAdminPermissions.filter((x) => GLOBAL_ADMIN_KEYS.has(x.key) && !SIDE_KEYS.has(x.key)), isBlocked: (k) => adminPerms.draft[k as AdminPermission] === true, onChange: (k, v) => setAdminPerms({ ...adminPerms, draft: { ...adminPerms.draft, [k]: v } }) }]} />
+            ? { id: 'retail', title: 'Retail', items: noSideKeys(ALL_ADMIN_PERMISSIONS, GLOBAL_ADMIN_KEYS), isBlocked: (k) => adminPerms.draft[k as AdminPermission] === true, onChange: (k, v) => setAdminPerms({ ...adminPerms, draft: { ...adminPerms.draft, [k]: v } }) }
+            : { id: 'wholesale', title: 'Wholesale', items: noSideKeys(ALL_ADMIN_PERMISSIONS, GLOBAL_ADMIN_KEYS), isBlocked: (k) => adminPerms.draftW[k as AdminPermission] === true, onChange: (k, v) => setAdminPerms({ ...adminPerms, draftW: { ...adminPerms.draftW, [k]: v } }) }),
+            { id: 'general', title: 'Both sides', items: ALL_ADMIN_PERMISSIONS.filter((x) => GLOBAL_ADMIN_KEYS.has(x.key) && !SIDE_KEYS.has(x.key)), isBlocked: (k) => adminPerms.draft[k as AdminPermission] === true, onChange: (k, v) => setAdminPerms({ ...adminPerms, draft: { ...adminPerms.draft, [k]: v } }) }]} />
         </Modal>
       )}
       {archivePerms && (
@@ -1032,7 +1094,6 @@ function StaffSettings() {
 }
 
 function BackupSettings() {
-  const { settings } = useAuth();
   const [status, setStatus] = useState<Awaited<ReturnType<typeof localStorageStatus>> | null>(null);
   const [auto, setAuto] = useState<ServerBackupFile[] | null>(null);
   const [busy, setBusy] = useState<string | null>(null);
@@ -1041,51 +1102,62 @@ function BackupSettings() {
     setAuto(await listServerBackups().then((r) => r.files).catch(() => []));
   }, []);
   useEffect(() => { void refresh(); }, [refresh]);
-  const excel = async () => { setBusy('excel'); try { const r = await downloadExcelBackup(settings.pharmacy_name || 'My Pharmacy'); toast(`Backup saved: ${r.file} (${r.records.toLocaleString()} records). Keep a copy on USB.`, 'success'); } catch (e) { toast(e instanceof Error ? e.message : String(e), 'error'); } finally { setBusy(null); } };
-  const json = async () => { setBusy('json'); try { await exportLocalBackup(); toast('Technical copy downloaded.', 'success'); } catch (e) { toast(e instanceof Error ? e.message : String(e), 'error'); } finally { setBusy(null); } };
-  const confirmRestore = (what: React.ReactNode) => promptDialog({ title: 'Restore this backup?', message: <>This <strong>replaces all pharmacy records</strong> (products, stock, sales, customersΓÇª) with the ones in {what}. Staff logins are kept. A safety copy of the current data is saved first, so this can be undone.</>, input: { label: 'Type RESTORE to confirm', required: true, mustEqual: 'RESTORE' }, confirmLabel: 'Restore', danger: true });
+  const exportBackup = async (kind: 'csv' | 'json') => {
+    setBusy(kind);
+    try {
+      const result = kind === 'csv' ? await downloadCsvBackup() : await downloadJsonBackup();
+      if (result.save === 'cancelled') toast('Backup save cancelled.', 'info');
+      else toast(`Backup ${result.save === 'saved' ? 'saved' : 'downloaded'}: ${result.file} (${result.records.toLocaleString()} records).`, 'success');
+    } catch (e) { toast(e instanceof Error ? e.message : String(e), 'error'); }
+    finally { setBusy(null); }
+  };
+  const confirmRestore = (what: React.ReactNode) => promptDialog({ title: 'Restore this backup?', message: <>This <strong>replaces all pharmacy records</strong> (products, stock, sales, customers…) with the ones in {what}. Staff logins are kept. A safety copy of the current data is saved first, so this can be undone.</>, input: { label: 'Type RESTORE to confirm', required: true, mustEqual: 'RESTORE' }, confirmLabel: 'Restore', danger: true });
   const restoreFile = async (file: File) => {
     setBusy('restore');
+    await new Promise<void>((resolve) => window.requestAnimationFrame(() => resolve()));
     let read: Awaited<ReturnType<typeof readBackupFile>>;
     try { read = await readBackupFile(file); } catch (e) { toast(e instanceof Error ? e.message : String(e), 'error'); setBusy(null); return; }
     setBusy(null);
     if (!(await confirmRestore(<><em>{file.name}</em> ({read.records.toLocaleString()} records)</>))) return;
     setBusy('restore');
-    try { const r = await restoreBackup(read.backup); toast(`Restored ${r.imported.toLocaleString()} records. ReloadingΓÇª`, 'success'); window.setTimeout(() => window.location.reload(), 1200); }
+    try { const r = await restoreBackup(read.backup); toast(`Restored ${r.imported.toLocaleString()} records. Reloading…`, 'success'); window.setTimeout(() => window.location.reload(), 1200); }
     catch (e) { toast(e instanceof Error ? e.message : String(e), 'error'); setBusy(null); }
   };
   const restoreAuto = async (f: ServerBackupFile) => {
     if (!(await confirmRestore(<>the automatic backup <em>{autoLabel(f)}</em></>))) return;
     setBusy(`auto:${f.name}`);
-    try { const r = await restoreServerBackup(f.name); toast(`Restored ${r.imported.toLocaleString()} records. ReloadingΓÇª`, 'success'); window.setTimeout(() => window.location.reload(), 1200); }
+    try { const r = await restoreServerBackup(f.name); toast(`Restored ${r.imported.toLocaleString()} records. Reloading…`, 'success'); window.setTimeout(() => window.location.reload(), 1200); }
     catch (e) { toast(e instanceof Error ? e.message : String(e), 'error'); setBusy(null); }
   };
   const autoLabel = (f: ServerBackupFile) => f.kind === 'daily' ? (() => { const m = f.name.match(/^pharmacy-manager-(\d{4}-\d{2}-\d{2})(?:-(startup|manual)-?(\d{2})?(\d{2})?)?\.json$/); if (!m) return f.name; return m[2] === 'manual' ? `Back up now - ${formatDate(m[1])} ${m[3]}:${m[4]}` : m[2] === 'startup' ? `Catch-up backup - ${formatDate(m[1])}` : `Daily backup - ${formatDate(m[1])}`; })() : `Safety copy before ${f.name.replace(/-\d{4}-\d{2}-\d{2}T.*$/, '').replace(/^pre-/, '').replace(/-/g, ' ')} - ${formatDateTime(f.modified)}`;
   useEffect(() => { const h = () => void refresh(); window.addEventListener('pharmacy-backup-event', h); return () => window.removeEventListener('pharmacy-backup-event', h); }, [refresh]);
   return (
-    <div className="grid grid-cols-1 xl:grid-cols-2 gap-4 items-start">
-      <AutoBackupCard onChanged={() => void refresh()} />
-      <Card><CardHeader title="Back up your data" subtitle="One Excel file with all records" />
-        <div className="px-4 pb-4 space-y-3 text-sm">
-          <p className="text-slate-600">An <strong>Excel file</strong> with all records. Use it in <strong>Restore</strong> below, here or on a new computer.</p>
+    <div className="space-y-4">
+      <CollapsibleSection id="settings-backup-automatic" title="Automatic backup" subtitle="Daily schedule, destination, and notifications">
+        <AutoBackupCard onChanged={() => void refresh()} />
+      </CollapsibleSection>
+      <CollapsibleSection id="settings-backup-download" title="Download backups" subtitle="Export complete saved pharmacy data as CSV ZIP or JSON">
+        <div className="p-4 space-y-3 text-sm">
+          <p className="text-slate-600">Export actual saved pharmacy records, including related sales, stock, payments and books—not app files or training data. Choose where to save when your browser supports it; otherwise the browser downloads the file normally. Staff sign-in credentials are never included.</p>
           <div className="flex flex-wrap gap-2">
-            <Button loading={busy === 'excel'} onClick={() => void excel()}><FileSpreadsheet size={15} /> Download backup (Excel)</Button>
-            <Button variant="ghost" loading={busy === 'json'} onClick={() => void json()} title="Exact copy for technical support"><Download size={14} /> Technical copy (.json)</Button>
+            <Button variant="outline" loading={busy === 'csv'} disabled={!!busy} onClick={() => void exportBackup('csv')}><Archive size={15} /> CSV bundle (.zip)</Button>
+            <Button variant="ghost" loading={busy === 'json'} disabled={!!busy} onClick={() => void exportBackup('json')}><Download size={14} /> JSON (.json)</Button>
           </div>
-          <p className="text-xs text-slate-500">Download one weekly and keep it <strong>off this computer</strong> (USB, Google Drive).</p>
+          <p className="text-xs text-slate-500">The CSV ZIP contains one restorable CSV per data table. JSON is also a complete backup; keep a copy off this computer.</p>
           <div className="rounded-lg bg-slate-50 p-3 space-y-1 text-xs text-slate-600">
-            <div className="flex items-center gap-2"><HardDrive size={14} className="text-slate-500" /> <span className="break-all">{status?.database || 'ΓÇª'}</span></div>
+            <div className="flex items-center gap-2"><HardDrive size={14} className="text-slate-500" /> <span className="break-all">{status?.database || '…'}</span></div>
             <div>{status ? `${status.recordCount.toLocaleString()} records in the database` : ''}</div>
           </div>
         </div>
-      </Card>
-      <Card><CardHeader title="Restore from a backup" subtitle="Put back the data from a backup file" />
-        <div className="px-4 pb-4 space-y-3 text-sm">
-          <p className="text-slate-600">Choose a backup made by this system: the <strong>Excel (.xlsx)</strong> file, a technical copy <strong>(.json)</strong>, or an automatic backup file. You will be asked to confirm first.</p>
-          <label className={`inline-flex items-center gap-2 cursor-pointer rounded-lg bg-brand-600 hover:bg-brand-700 text-white px-3.5 py-2 text-sm font-medium ${busy ? 'opacity-50 pointer-events-none' : ''}`}><Upload size={15} /> {busy === 'restore' ? 'ReadingΓÇª' : 'Restore from a backup file'}<input type="file" accept=".xlsx,.xls,.json,application/json,application/vnd.openxmlformats-officedocument.spreadsheetml.sheet" className="hidden" onChange={(e) => { const f = e.target.files?.[0]; e.target.value = ''; if (f) void restoreFile(f); }} /></label>
+      </CollapsibleSection>
+      <CollapsibleSection id="settings-backup-restore-file" title="Restore from a backup file" subtitle="Restore a complete CSV ZIP, JSON, or automatic backup">
+        <div className="p-4 space-y-3 text-sm">
+          <p className="text-slate-600">Choose a complete table-by-table <strong>CSV bundle (.zip)</strong> or <strong>JSON backup (.json)</strong>. The file is checked before you confirm replacing pharmacy records; a safety copy is saved first and staff sign-ins are kept.</p>
+          <label className={`inline-flex items-center gap-2 cursor-pointer rounded-lg bg-brand-600 hover:bg-brand-700 text-white px-3.5 py-2 text-sm font-medium ${busy ? 'opacity-50 pointer-events-none' : ''}`}><Upload size={15} /> {busy === 'restore' ? 'Reading / restoring…' : 'Restore from a backup file'}<input type="file" accept=".zip,.json,application/zip,application/json" className="hidden" onChange={(e) => { const f = e.target.files?.[0]; e.target.value = ''; if (f) void restoreFile(f); }} /></label>
+          {busy === 'restore' && <p role="status" aria-live="polite" className="text-xs text-slate-600">Validating the complete backup and restoring records. Please keep this window open.</p>}
         </div>
-      </Card>
-      <Card><CardHeader title="Automatic backups on this computer" subtitle="Daily (last 30) and before updates" action={<Button variant="ghost" size="sm" onClick={() => void refresh()}><RefreshCw size={14} /> Refresh</Button>} />
+      </CollapsibleSection>
+      <CollapsibleSection id="settings-backup-history" title="Automatic backup history" subtitle="Daily backups and copies made before updates" action={<Button variant="ghost" size="sm" onClick={() => void refresh()}><RefreshCw size={14} /> Refresh</Button>}>
         {!auto ? <Loading /> : auto.length === 0 ? <p className="px-4 pb-4 text-sm text-slate-500">None yet - the first one is saved today.</p> : (
           <div className="max-h-80 overflow-y-auto divide-y divide-slate-100">{auto.map((f) => (
             <div key={f.name} className="px-4 py-2 flex items-center justify-between gap-3 text-sm">
@@ -1095,7 +1167,8 @@ function BackupSettings() {
           ))}</div>
         )}
         {status?.backupFolder && <p className="px-4 pb-3 pt-2 text-xs text-slate-500 break-all">Folder: {status.backupFolder}</p>}
-      </Card>
+      </CollapsibleSection>
+      <ConnectDevicesCard />
     </div>
   );
 }
@@ -1120,9 +1193,8 @@ function AutoBackupCard({ onChanged }: { onChanged: () => void }) {
   };
   const allowNotes = async () => { const r = await askNotificationPermission(); setPerm(r as NotificationPermission); if (r === 'granted') { try { new Notification('Backup notifications are on', { body: 'You will be told when the daily backup starts and when it is finished.' }); } catch { /* ignore */ } } else if (r === 'denied') toast('Notifications are blocked in this browser. Allow them in the browser site settings.', 'error'); };
   return (
-    <Card>
-      <CardHeader title="Automatic backup" subtitle="Daily" />
-      <div className="px-4 pb-4 space-y-4 text-sm" data-testid="auto-backup">
+    <>
+      <div className="p-4 space-y-4 text-sm" data-testid="auto-backup">
         <div className="flex flex-wrap items-end gap-2">
           <Input label="Backup time (every day)" type="time" value={time} onChange={(e) => setTime(e.target.value)} hint="Missed? Done at next start." />
           <Button loading={busy === 'time'} disabled={!info || time === info.time} onClick={() => void save({ time }, `Automatic backup set for ${time} every day.`)}><Clock size={15} /> Save time</Button>
@@ -1131,10 +1203,10 @@ function AutoBackupCard({ onChanged }: { onChanged: () => void }) {
           <div className="text-[0.8rem] font-medium text-slate-700 mb-1">Backup location</div>
           <div className="rounded-lg bg-slate-50 border border-slate-200 p-3 flex items-start gap-2">
             <FolderOpen size={16} className="text-brand-600 shrink-0 mt-0.5" />
-            <div className="min-w-0 flex-1"><div className="font-medium text-slate-800 break-all" data-testid="backup-folder">{info ? info.effectiveFolder : 'ΓÇª'}</div><div className="text-xs text-slate-500">{info?.folder ? 'Your folder' : 'Default folder'}</div></div>
+            <div className="min-w-0 flex-1"><div className="font-medium text-slate-800 break-all" data-testid="backup-folder">{info ? info.effectiveFolder : '…'}</div><div className="text-xs text-slate-500">{info?.folder ? 'Your folder' : 'Default folder'}</div></div>
           </div>
           <div className="flex flex-wrap gap-2 mt-2">
-            <Button variant="outline" onClick={() => setPicker(true)}><Folder size={15} /> Choose folderΓÇª</Button>
+            <Button variant="outline" onClick={() => setPicker(true)}><Folder size={15} /> Choose folder…</Button>
             {info?.folder && <Button variant="ghost" loading={busy === 'folder'} onClick={() => void save({ folder: null }, 'Backups go to the default folder again.')}>Use default folder</Button>}
           </div>
           <p className="text-xs text-slate-500 mt-1">For an online copy, choose a OneDrive, Google Drive or Dropbox folder that is synced on this main computer. The provider app uploads the backup when it is online; if it is paused or offline, the file waits in the folder. Keep a separate backup as well.</p>
@@ -1146,7 +1218,7 @@ function AutoBackupCard({ onChanged }: { onChanged: () => void }) {
         <p className="text-xs text-slate-500">You are told when it starts and finishes.{info?.last && !info.last.error ? ` Last backup: ${formatDateTime(info.last.at)}.` : ''}{info?.last?.error ? ` Last backup failed: ${info.last.error}` : ''}</p>
       </div>
       {picker && <FolderPicker start={info?.folder || null} onClose={() => setPicker(false)} onPick={(f) => { setPicker(false); void save({ folder: f }, `Backups will be saved in ${f}.`); }} />}
-    </Card>
+    </>
   );
 }
 
@@ -1190,16 +1262,13 @@ function GlobalFeedbackSoundCard() {
   };
   if (!canEdit) return null;
   return (
-    <div data-testid="global-feedback-sounds">
-      <Card>
-        <CardHeader title="System-wide feedback sounds" subtitle="All staff and devices" />
-        <div className="px-4 pb-4 space-y-3">
+    <CollapsibleSection id="settings-appearance-feedback-sounds" title="System-wide feedback sounds" subtitle="All staff and devices" defaultOpen={false}>
+        <div className="p-4 space-y-3" data-testid="global-feedback-sounds">
           <p className="text-sm text-slate-600">Brief success/error feedback tones and in-app alert chimes follow this shared setting for every signed-in user in Retail and Wholesale. Text and accessible notifications remain available when sounds are off or blocked by the browser.</p>
           <Checkbox label="Play notification sounds" description="Success, error, and in-app alert chimes apply globally after saving." checked={enabled} disabled={saving} onChange={(value) => void save(value)} />
           {!configured && <p role="status" className="rounded-lg bg-blue-50 p-3 text-xs text-blue-900">Sounds are off until an authorized administrator saves the system-wide setting.</p>}
         </div>
-      </Card>
-    </div>
+    </CollapsibleSection>
   );
 }
 
@@ -1213,38 +1282,40 @@ function NotificationsCard() {
   };
   const allow = async () => { const r = await askNotificationPermission(); setPerm(r as NotificationPermission); if (r === 'granted') { try { new Notification('Notifications are on', { body: 'You will be told when a product falls below its minimum stock.' }); } catch { /* ignore */ } } else toast('Notifications are blocked in this browser. Allow them in the browser site settings.', 'error'); };
   return (
-    <Card><CardHeader title="Stock alerts & pop-up notifications" subtitle="This computer" />
-      <div className="px-4 pb-4 text-sm space-y-2">
+    <CollapsibleSection id="settings-appearance-notifications" title="Stock alerts & pop-up notifications" subtitle="This computer" defaultOpen={false}>
+      <div className="p-4 text-sm space-y-2">
         <p className="text-slate-600">Choose which stock alerts this device receives. Low-stock alerts use each product's minimum stock level. System sounds are managed centrally above.</p>
         <Checkbox label="Low-stock alerts" description="Alert when stock reaches a product's minimum." checked={preferences.lowStock} onChange={(value) => updatePreference({ lowStock: value })} />
         <Checkbox label="Out-of-stock alerts" description="Alert when a product has no usable stock remaining." checked={preferences.outOfStock} onChange={(value) => updatePreference({ outOfStock: value })} />
         {perm === 'unsupported' ? <p className="text-xs text-slate-500">This browser does not support desktop pop-up notifications; in-app alerts remain available.</p> :
           perm === 'granted' ? <span className="text-xs text-emerald-700 inline-flex items-center gap-1"><Bell size={13} /> Desktop pop-ups are allowed for this computer</span> : <Button variant="outline" onClick={() => void allow()}><Bell size={15} /> Turn on desktop pop-ups</Button>}
       </div>
-    </Card>
+    </CollapsibleSection>
   );
 }
 
 function AppearanceSettings() {
   const read = (k: string, d: string) => { try { return localStorage.getItem(k) || d; } catch { return d; } };
-  const [font, setFont] = useState(read('pm-font-family', 'Inter, "Segoe UI", system-ui, sans-serif'));
-  const [size, setSize] = useState(Number(read('pm-font-size', '14')));
+  const [font, setFont] = useState(() => normalizeFontFamily(read('pm-font-family', FONT_FAMILIES[0].value)));
+  const [size, setSize] = useState(() => normalizeFontSize(read('pm-font-size', String(DEFAULT_FONT_SIZE))));
   const apply = (f: string, s: number) => {
-    try { localStorage.setItem('pm-font-family', f); localStorage.setItem('pm-font-size', String(s)); } catch { toast('This browser blocked saving display settings.', 'error'); }
-    window.dispatchEvent(new CustomEvent('pharmacy-appearance-updated', { detail: { fontFamily: f, fontSize: s } }));
+    const family = normalizeFontFamily(f);
+    const fontSize = normalizeFontSize(s);
+    try { localStorage.setItem('pm-font-family', family); localStorage.setItem('pm-font-size', String(fontSize)); } catch { toast('This browser blocked saving display settings.', 'error'); }
+    window.dispatchEvent(new CustomEvent('pharmacy-appearance-updated', { detail: { fontFamily: family, fontSize } }));
   };
   return (
-    <Card><CardHeader title="Text size & typeface" subtitle="Saved on this device only" />
-      <div className="px-4 pb-4 space-y-4">
+    <CollapsibleSection id="settings-appearance-typeface" title="Text size & typeface" subtitle="Saved on this device only" defaultOpen={false}>
+      <div className="p-4 space-y-4">
         <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-          <Select label="Typeface" value={font} onChange={(e) => { setFont(e.target.value); apply(e.target.value, size); }}>
-            <option value={'Inter, "Segoe UI", system-ui, sans-serif'}>Inter (default)</option><option value={'"Segoe UI", system-ui, sans-serif'}>Segoe UI</option><option value="Arial, Helvetica, sans-serif">Arial</option><option value="Verdana, Geneva, sans-serif">Verdana (wide, easy to read)</option><option value="Tahoma, Geneva, sans-serif">Tahoma</option>
+          <Select label="Typeface" value={font} onChange={(e) => { const family = normalizeFontFamily(e.target.value); setFont(family); apply(family, size); }}>
+            {FONT_FAMILIES.map((family) => <option key={family.value} value={family.value}>{family.label}</option>)}
           </Select>
-          <div><label className="block text-[0.8rem] font-medium text-slate-700 mb-1">Text size: {size}px</label><input type="range" min={12} max={18} value={size} onChange={(e) => { const v = Number(e.target.value); setSize(v); apply(font, v); }} className="w-full accent-brand-600" /><div className="flex justify-between text-xs text-slate-400"><span>Compact</span><span>Large</span></div></div>
+          <div><label className="block text-[0.8rem] font-medium text-slate-700 mb-1">Text size: {size}px</label><input type="range" min={FONT_SIZE_MIN} max={FONT_SIZE_MAX} value={size} onChange={(e) => { const v = normalizeFontSize(e.target.value); setSize(v); apply(font, v); }} className="w-full accent-brand-600" /><div className="flex justify-between text-xs text-slate-400"><span>Compact ({FONT_SIZE_MIN}px)</span><span>Large ({FONT_SIZE_MAX}px)</span></div></div>
         </div>
-        <p className="text-xs text-slate-500">The business logo is set once for all devices in Admin Controls ΓåÆ Reports & letterhead.</p>
+        <p className="text-xs text-slate-500">The business logo is set once for all devices in Admin Controls → Reports & letterhead.</p>
       </div>
-    </Card>
+    </CollapsibleSection>
   );
 }
 
@@ -1284,7 +1355,7 @@ export function DemoData() {
       await localDb.rpc('receive_customer_payment', { p_customer_id: cus.data.id, p_amount: 5000, p_method: 'cash', p_reference: 'DEMO' });
       await localDb.rpc('record_expense', { p_category: 'Electricity (UMEME / Yaka)', p_amount: 50000, p_payment_method: 'mobile_money', p_description: 'DEMO Yaka tokens', p_reference: 'DEMO-EXP-1' });
       await localDb.rpc('record_expense', { p_category: 'Transport & Delivery', p_amount: 15000, p_payment_method: 'cash', p_description: 'DEMO boda delivery', p_reference: 'DEMO-EXP-2' });
-      toast('Test data loaded. Look for items starting with ΓÇ£DEMOΓÇ¥.', 'success');
+      toast('Test data loaded. Look for items starting with “DEMO”.', 'success');
     } catch (e) { toast(`Test data could not be fully loaded: ${e instanceof Error ? e.message : String(e)}`, 'error'); }
     finally { setBusy(false); }
   };
@@ -1328,7 +1399,7 @@ function FreshStart() {
     const r = await localDb.rpc('erase_all_business_data', { p_confirm: 'ERASE', p_password: pw });
     setBusy(null);
     if (r.error) { toast(r.error.message, 'error'); return; }
-    toast(`Done - ${Number(r.data?.records || 0).toLocaleString()} records erased. ReloadingΓÇª`, 'success');
+    toast(`Done - ${Number(r.data?.records || 0).toLocaleString()} records erased. Reloading…`, 'success');
     window.setTimeout(() => window.location.reload(), 1500);
   };
   return (
@@ -1336,18 +1407,15 @@ function FreshStart() {
       <div className="px-4 pb-4 space-y-4 text-sm text-slate-600">
         <div className="rounded-lg border border-slate-200 p-3 space-y-2">
           <div className="font-medium text-slate-800">1. Remove test data</div>
-          <p>{demo === null ? 'CheckingΓÇª' : demo.records ? <>Found <strong>{demo.records}</strong> test records ({demo.products} products, {demo.sales} sales, {demo.purchases} purchases, {demo.expenses} expensesΓÇª).</> : 'No test (DEMO) data in the system.'}</p>
+          <p>{demo === null ? 'Checking…' : demo.records ? <>Found <strong>{demo.records}</strong> test records ({demo.products} products, {demo.sales} sales, {demo.purchases} purchases, {demo.expenses} expenses…).</> : 'No test (DEMO) data in the system.'}</p>
           <Button variant="outline" loading={busy === 'demo'} disabled={!demo?.records} onClick={() => void removeDemo()}><Trash2 size={14} /> Remove test data</Button>
         </div>
         <div className="rounded-lg border border-red-200 p-3 space-y-2">
           <div className="font-medium text-slate-800">2. Or erase everything and start fresh</div>
           <p>Use if you practised with made-up records. Staff and settings are kept.</p>
-          {isOwner ? <Button variant="danger" loading={busy === 'erase'} onClick={() => void erase()}><Eraser size={14} /> Erase all recordsΓÇª</Button> : <p className="text-xs text-slate-500">Only the main administrator can do this.</p>}
+          {isOwner ? <Button variant="danger" loading={busy === 'erase'} onClick={() => void erase()}><Eraser size={14} /> Erase all records…</Button> : <p className="text-xs text-slate-500">Only the main administrator can do this.</p>}
         </div>
       </div>
     </Card>
   );
 }
-
-
-

@@ -6,7 +6,6 @@ import { previewDocument, printHtml } from '@/lib/printFrame';
 import type { ReceiptData } from '@/components/POS';
 import { formatMoney, formatNumber, formatDate, PAYMENT_LABELS } from '@/lib/local-db';
 import { letterheadHtml, pageTemplateCss, footerHtml, templateById, getBranding, documentTitleAlign } from '@/lib/letterhead';
-import { documentQrDataUrl } from '@/lib/documentQr';
 import { reportColourHex } from '@/lib/theme';
 import { getMode } from '@/lib/mode';
 import { normalizePrintItemsPerPage, splitPrintItems } from '@/lib/invoiceLayout';
@@ -27,7 +26,6 @@ export function invoiceHtml(d: ReceiptData, s: any, kind: DocKind = 'invoice', l
   const itemsPerPage = normalizePrintItemsPerPage(s?.a4_receipt_items_per_page);
   const isProforma = kind === 'invoice' && d.status === 'proforma';
   const title = kind === 'delivery' ? 'DELIVERY NOTE' : kind === 'receipt' ? 'CASH RECEIPT' : isProforma ? 'PROFORMA INVOICE' : taxed || b.tin ? 'TAX INVOICE' : 'INVOICE';
-  const qr = documentQrDataUrl(b, kind === 'delivery' ? 'Delivery note' : kind === 'receipt' ? 'Cash receipt' : isProforma ? 'Proforma invoice' : 'Invoice', d.ref, d.items.map((it) => ({ name: it.name, quantity: it.qty, unit: it.unit })));
   const titleAlign = documentTitleAlign(tpl);
   const watermark = s?.report_watermark !== false && typeof b.logo === 'string' && /^data:image\/(?:png|jpeg);base64,/i.test(b.logo);
   const paid = d.payments.reduce((t, p) => t + Number(p.amount || 0), 0) - Number(d.change || 0);
@@ -66,7 +64,7 @@ export function invoiceHtml(d: ReceiptData, s: any, kind: DocKind = 'invoice', l
       ${letterheadHtml(tpl)}${pageTitle}${recipient}
       ${d.status === 'voided' ? '<div class="void">VOIDED</div>' : ''}
       <div class="compact-items"><table class="items">${itemCols}<thead>${head}</thead><tbody>${renderRows(items, pageIndex * itemsPerPage)}</tbody></table></div>
-      ${lastPage ? `${totals}${isProforma ? '<div class="note"><b>PROFORMA ONLY:</b> This document is not a confirmed sale or tax invoice. No stock has been reserved or removed. Availability will be checked again when the sale is confirmed.</div>' : ''}${d.notes ? `<div class="note"><b>Notes:</b> ${esc(d.notes)}</div>` : ''}${(kind === 'invoice' || kind === 'receipt') && (d.footer ?? s?.receipt_footer) ? `<div class="note">${esc(d.footer ?? s?.receipt_footer)}</div>` : ''}${kind === 'receipt' && receiptNotice ? `<div class="note">${esc(receiptNotice)}</div>` : ''}<div class="doc-qr"><span>Scan for pharmacy and document details</span><img src="${qr}" alt="QR code with pharmacy, document and product quantities"></div>${sign}` : '<div class="continuation">Continued on the next page</div>'}
+      ${lastPage ? `${totals}${isProforma ? '<div class="note"><b>PROFORMA ONLY:</b> This document is not a confirmed sale or tax invoice. No stock has been reserved or removed. Availability will be checked again when the sale is confirmed.</div>' : ''}${d.notes ? `<div class="note"><b>Notes:</b> ${esc(d.notes)}</div>` : ''}${(kind === 'invoice' || kind === 'receipt') && (d.footer ?? s?.receipt_footer) ? `<div class="note">${esc(d.footer ?? s?.receipt_footer)}</div>` : ''}${kind === 'receipt' && receiptNotice ? `<div class="note">${esc(receiptNotice)}</div>` : ''}${sign}` : '<div class="continuation">Continued on the next page</div>'}
     </section>`;
   }).join('') : '';
   return `<!DOCTYPE html><html><head><meta charset="utf-8"><title>${title} ${esc(d.ref)}</title><style>
@@ -97,13 +95,10 @@ export function invoiceHtml(d: ReceiptData, s: any, kind: DocKind = 'invoice', l
   .compact-page table.items tbody tr{height:calc(100% / var(--row-count))}
   .compact-page .tot{margin-top:2mm}
   .compact-page .note{margin-top:2mm}
-  .compact-page .doc-qr{margin-top:2mm;font-size:7pt}
-  .compact-page .doc-qr img{width:16mm;height:16mm}
   .compact-page .sign{margin-top:2mm;font-size:7.5pt}
   .continuation{text-align:right;font-size:8pt;color:#6b7770;margin-top:2mm}
   @media print{.compact-page{box-shadow:none;margin:0}.compact-page:last-of-type{page-break-after:auto;break-after:auto}}
   .pm-page{position:relative}.pm-page:before{${watermark ? `content:"";position:absolute;inset:30mm;z-index:0;pointer-events:none;background:url("${b.logo}") center center/70mm auto no-repeat;opacity:.045` : 'content:none'}}.pm-page>*{position:relative;z-index:1}
-  .doc-qr{display:flex;justify-content:flex-end;align-items:center;gap:3mm;margin-top:7mm;page-break-inside:avoid;break-inside:avoid;color:#5f6b63;font-size:8pt}.doc-qr img{width:28mm;height:28mm;object-fit:contain}
   </style></head><body>${layout === 'compact' ? compactHtml : `<div class="pm-page">
   ${letterheadHtml(tpl)}
   <div class="t"><div><h1>${title}</h1>${getMode() === 'wholesale' ? '<div class="s">Wholesale</div>' : ''}</div><table class="meta">${meta.map(([a, v]) => `<tr><td>${esc(a)}</td><td><b>${esc(v)}</b></td></tr>`).join('')}</table></div>
@@ -115,7 +110,6 @@ export function invoiceHtml(d: ReceiptData, s: any, kind: DocKind = 'invoice', l
   ${d.notes ? `<div class="note"><b>Notes:</b> ${esc(d.notes)}</div>` : ''}
   ${(kind === 'invoice' || kind === 'receipt') && (d.footer ?? s?.receipt_footer) ? `<div class="note">${esc(d.footer ?? s?.receipt_footer)}</div>` : ''}
   ${kind === 'receipt' && receiptNotice ? `<div class="note">${esc(receiptNotice)}</div>` : ''}
-  <div class="doc-qr"><span>Scan for pharmacy and document details</span><img src="${qr}" alt="QR code with pharmacy, document and product quantities"></div>
   ${sign}
   </div>`} ${footerHtml(tpl)}<script>window.onload=function(){setTimeout(function(){window.print()},250)}<${'/'}script></body></html>`;
 }

@@ -1,4 +1,4 @@
-﻿export type Role = 'admin' | 'dispenser';
+export type Role = 'admin' | 'dispenser';
 export type RecordArchiveModule = 'products' | 'purchases' | 'sales' | 'customers' | 'suppliers' | 'expenses' | 'stocktake' | 'finance' | 'glovo';
 export type RecordArchivePermissions = Partial<Record<RecordArchiveModule, boolean>>;
 export const RECORD_ARCHIVE_MODULES: { key: RecordArchiveModule; label: string; description: string }[] = [
@@ -18,6 +18,7 @@ export type DispenserPermission =
   | 'can_edit_suppliers'
   | 'can_record_expenses'
   | 'can_manage_products'
+  | 'can_view_pos_costs'
   | 'can_view_stocktake_variances'
   | 'can_adjust_stock_from_stocktake'
   | 'can_view_costs'
@@ -47,9 +48,9 @@ export type DispenserPermission =
   | 'can_sell';
 
 export type DispenserPermissions = Partial<Record<DispenserPermission, boolean>>;
-/** Restrictions are stored as `true` = blocked. Profit permissions remain as blocked legacy
+/** Restrictions are stored as `true` = blocked. Profit and POS buying-cost permissions remain blocked
  *  fields for old profiles; dispensers can never be granted profit visibility. */
-export const DEFAULT_BLOCKED: DispenserPermission[] = ['can_change_prices', 'can_edit_purchases', 'can_edit_sales', 'can_void_sales', 'can_backdate', 'can_use_wholesale', 'can_view_profits', 'can_view_net_profit', 'can_submit_efris', 'can_process_glovo_orders', 'can_view_stocktake_variances', 'can_adjust_stock_from_stocktake'];
+export const DEFAULT_BLOCKED: DispenserPermission[] = ['can_change_prices', 'can_edit_purchases', 'can_edit_sales', 'can_void_sales', 'can_backdate', 'can_use_wholesale', 'can_view_profits', 'can_view_net_profit', 'can_submit_efris', 'can_process_glovo_orders', 'can_view_stocktake_variances', 'can_adjust_stock_from_stocktake', 'can_view_pos_costs'];
 export function isBlocked(perms: DispenserPermissions | null | undefined, key: DispenserPermission): boolean {
   return DEFAULT_BLOCKED.includes(key) ? perms?.[key] !== false : perms?.[key] === true;
 }
@@ -63,6 +64,7 @@ export const ALL_DISPENSER_PERMISSIONS: { key: DispenserPermission; label: strin
   { key: 'can_edit_suppliers', label: 'Add & edit suppliers', description: 'Add and edit suppliers' },
   { key: 'can_record_expenses', label: 'Record expenses', description: 'Add expenses' },
   { key: 'can_manage_products', label: 'Manage products & stock', description: 'Products, batches, import' },
+  { key: 'can_view_pos_costs', label: 'View buying costs at POS', description: 'See the product buying cost in POS selection only; does not grant other cost or profit access' },
   { key: 'can_view_costs', label: 'View purchase and stock costs', description: 'See item purchase costs and stock value; profit figures stay hidden' },
   { key: 'can_view_reports', label: 'View full reports', description: 'Stock and purchase reports' },
   { key: 'can_create_stocktake', label: 'Create stocktakes', description: 'Count stock' },
@@ -98,7 +100,7 @@ export const ALL_ADMIN_PERMISSIONS: { key: AdminPermission; label: string; descr
   { key: 'admin_manage_staff', label: 'Manage dispenser accounts', description: 'Add, change or remove staff' },
   { key: 'admin_settings', label: 'Change business settings', description: 'Pharmacy details, VAT, alerts and dispensing rules' },
   { key: 'admin_backups', label: 'Download or restore backups', description: 'Download or restore backups' },
-  { key: 'admin_network', label: 'Network access', description: 'Legacy network access permission (device blocking is controlled separately)' },
+  { key: 'admin_network', label: 'Network & Tailscale VPN', description: 'View network addresses and manage Tailscale; device blocking is controlled separately' },
   { key: 'admin_device_access', label: 'Block or unblock browser devices', description: 'Manage device access and revoke its active sessions' },
   { key: 'admin_stocktake', label: 'Use Stocktake module', description: 'View, create, count and complete stocktakes' },
   { key: 'admin_view_stocktake_variances', label: 'View stocktake variances', description: 'Access the Variances subsection and its item-level POS correction links' },
@@ -125,6 +127,7 @@ export interface Profile {
   username?: string;
   role: Role;
   active: boolean;
+  deleted_at?: string | null;
   created_at: string;
   dispenser_permissions?: DispenserPermissions | null;
   /** Job title shown on screens, e.g. Cashier, Pharmacist, Store keeper. */
@@ -145,7 +148,7 @@ export interface Profile {
   glovo_visible?: boolean;
 };
 
-/* Private controls within Admin Controls â†’ Main Administrator Only. */
+/* Private controls within Admin Controls → Main Administrator Only. */
 export type OwnerArea = 'wholesale_page' | 'updates' | 'test_data';
 export const OWNER_AREAS: { key: OwnerArea; label: string; description: string }[] = [
   { key: 'wholesale_page', label: 'Retail & Wholesale', description: 'Copy settings, invoice terms' },
@@ -155,7 +158,6 @@ export const OWNER_AREAS: { key: OwnerArea; label: string; description: string }
 
 export interface Settings {
   id: number;
-  pharmacy_id?: string;
   pharmacy_name: string;
   address: string | null;
   phone: string | null;
@@ -172,12 +174,8 @@ export interface Settings {
   hide_settings_from_dispenser?: boolean;
   /** Hides the Glovo sales dashboard card for every user when enabled by an administrator. */
   hide_glovo_sales_card?: boolean;
-  /** Hides EFRIS screens and actions for this pharmacy when enabled by the platform administrator. */
-  hide_efris?: boolean;
   /** Hides the main administrator from ordinary staff lists while keeping audit attribution. */
   hide_owner_account?: boolean;
-  /** Sends detected tampering incidents to the configured security notification service (default on). */
-  security_notifications_enabled?: boolean;
   /** Enables brief success/error sounds for all signed-in users (default to the legacy device preference until saved). */
   feedback_sounds?: boolean;
   receipt_width?: 58 | 80;
@@ -185,7 +183,7 @@ export interface Settings {
   receipt_margin_mm?: number;
   /** Maximum rows per page for the full-page A4 cash receipt (default 15, allowed 1-50). */
   a4_receipt_items_per_page?: number;
-  /** Colour theme for every device (Admin Controls â†’ Appearance), e.g. 'blue' or 'custom:#0d9488'. */
+  /** Colour theme for every device (Admin Controls → Appearance), e.g. 'blue' or 'custom:#0d9488'. */
   theme?: string | null;
   /** Shared display preferences for dates and common screen labels. */
   date_format?: 'dd MMM yyyy' | 'dd/MM/yyyy' | 'MM/dd/yyyy' | 'yyyy-MM-dd';
@@ -340,6 +338,8 @@ export interface Product {
   max_stock?: number | null;
   purchase_price: number;
   sell_price: number;
+  /** Persisted factor used for the last bulk selling-price assignment; null means manual/unassigned. */
+  sell_price_multiplier?: number | null;
   wholesale_price: number;
   /** Price for a whole purchase pack (box, carton) - bulk / wholesale selling. 0 = worked out from the selling price. */
   pack_price?: number | null;
@@ -598,12 +598,12 @@ export interface StocktakeItemRow {
 
 /*
  * Job titles for staff. Each comes with a starting set of blocked features, which the administrator
- * can still change per person (Admin Controls â†’ Staff & access â†’ Restrictions). "Other" lets you type any title.
+ * can still change per person (Admin Controls → Staff & access → Restrictions). "Other" lets you type any title.
  */
 const B = (...keys: DispenserPermission[]): DispenserPermissions => Object.fromEntries(keys.map((k) => [k, true]));
 /** The full restriction set for a job title: listed keys blocked, everything else allowed. */
 /* Rights that stay blocked in every job-title preset unless the preset lists them as allowed. */
-const PRESET_KEEP_BLOCKED: DispenserPermission[] = ['can_use_wholesale', 'can_view_profits', 'can_view_net_profit', 'can_submit_efris', 'can_process_glovo_orders', 'can_view_stocktake_variances', 'can_adjust_stock_from_stocktake'];
+const PRESET_KEEP_BLOCKED: DispenserPermission[] = ['can_use_wholesale', 'can_view_profits', 'can_view_net_profit', 'can_submit_efris', 'can_process_glovo_orders', 'can_view_stocktake_variances', 'can_adjust_stock_from_stocktake', 'can_view_pos_costs'];
 export const presetPermissions = (blocks: DispenserPermissions, allows: DispenserPermission[] = []): DispenserPermissions => Object.fromEntries(ALL_DISPENSER_PERMISSIONS.map((x) => [x.key, PRESET_KEEP_BLOCKED.includes(x.key) ? !allows.includes(x.key) : blocks[x.key] === true]));
 export const JOB_TITLES: { title: string; description: string; blocks: DispenserPermissions; allows?: DispenserPermission[] }[] = [
   { title: 'Dispenser', description: 'Sells and manages stock', blocks: B('can_change_prices', 'can_edit_purchases', 'can_edit_sales', 'can_void_sales', 'can_backdate') },

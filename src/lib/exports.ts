@@ -6,7 +6,6 @@ import * as XLSX from 'xlsx';
 import { reportColour, reportColourHex, reportTint, reportTintRgb } from '@/lib/theme';
 import { reportColumnWidths, reportLandscape, reportSummaryRowSizes, reportTableDensity, reportTableFitCss, uploadedTemplateLandscape } from '@/lib/reportLayout';
 import { formatDisplayDate } from '@/lib/displayPreferences';
-import { documentQrDataUrl } from '@/lib/documentQr';
 
 export type ColumnType = 'text' | 'money' | 'number' | 'date' | 'datetime';
 export interface ExportColumn {
@@ -135,7 +134,6 @@ export function exportPDF(title: string, filename: string, columns: ExportColumn
   const doc = new jsPDF({ orientation: landscape ? 'landscape' : 'portrait', unit: 'pt', format: 'a4' });
   const W = doc.internal.pageSize.getWidth(); const H = doc.internal.pageSize.getHeight();
   const branding = getBranding();
-  const qrData = documentQrDataUrl(branding, 'Report', title);
   const titleAlign = documentTitleAlign(tpl);
   // Letterhead on every page; the first page gets the full one.
   const decorated = new Set<number>();
@@ -218,9 +216,6 @@ export function exportPDF(title: string, filename: string, columns: ExportColumn
     doc.text(`${branding.name} - ${title}`, M, fy); doc.text(printedLine(), W / 2, fy, { align: 'center' }); doc.text(`Page ${p} of ${pages}`, W - M, fy, { align: 'right' });
   }
   doc.setPage(pages);
-  doc.addImage(qrData, 'PNG', W - M - 68, y + 4, 60, 60);
-  doc.setFont('helvetica', 'normal'); doc.setFontSize(6.5); doc.setTextColor(100);
-  doc.text('Scan for company details', W - M - 38, y + 67, { align: 'center', maxWidth: 76 });
   doc.save(filename.endsWith('.pdf') ? filename : `${filename}.pdf`);
 }
 
@@ -240,7 +235,6 @@ function htmlTable(cols: ExportColumn[], data: any[]) {
 }
 function reportHtml(title: string, columns: ExportColumn[], rows: any[], options: ExportOptions | undefined, forPrint: boolean) {
   const branding = getBranding(); const tpl = templateById(options?.templateId);
-  const qr = documentQrDataUrl(branding, 'Report', title);
   const titleAlign = documentTitleAlign(tpl);
   const templateLandscape = tpl.kind === 'page' ? uploadedTemplateLandscape(tpl.page_ratio) : null;
   const landscape = reportLandscape(columns.length, (options?.sections || []).map((section) => section.columns.length), templateLandscape, options?.landscape);
@@ -267,14 +261,13 @@ function reportHtml(title: string, columns: ExportColumn[], rows: any[], options
     table.data{border-collapse:collapse;margin:0 0 14pt} table.data th{background:${brandHex};color:#fff;text-align:left;font-weight:bold} table.data th,table.data td{border:1px solid #dfe7df;padding:7pt 8pt;font-size:9.5pt;line-height:1.35;vertical-align:middle}
     table.data.compact th,table.data.compact td{padding:4pt 5pt;font-size:8pt;line-height:1.25} table.data.tight th,table.data.tight td{padding:3pt 2pt;font-size:8pt;line-height:1.2}
     table.data tr:nth-child(even) td{background:#f7f9f6} table.data tfoot td{font-weight:bold;background:${tint.mid};border-top:1.5pt solid ${brandHex}} .n{text-align:right} .c{text-align:center}
-    .printed{color:#5f6b63;font-size:8.5pt;text-align:right;margin-top:10pt;border-top:1px solid #dfe7df;padding-top:7pt}.doc-qr{display:flex;justify-content:flex-end;align-items:center;gap:3mm;margin-top:6mm;page-break-inside:avoid;break-inside:avoid;color:#5f6b63;font-size:7.5pt}.doc-qr img{width:26mm;height:26mm;object-fit:contain}
     ${watermark}
     @media screen{body{background:#f3f5f2;padding:20pt}.pm-page{background:#fff;max-width:900px;padding:28pt 34pt;box-shadow:0 2pt 14pt #18231818;border:1pt solid #e4e9e3;border-radius:8pt}}
     ${reportTableFitCss()}
     @media print{body{print-color-adjust:exact;-webkit-print-color-adjust:exact}.pm-page{margin-left:auto;margin-right:auto}.summary td,.summary .v,table.data th,table.data tr:nth-child(even) td,table.data tfoot td{print-color-adjust:exact;-webkit-print-color-adjust:exact}}
     </style></head><body><main class="pm-page">${head}
     <h1>${escapeHtml(title)}</h1><div class="meta">${options?.subtitle ? escapeHtml(options.subtitle) + '<br>' : ''}${escapeHtml(printedLine())}</div>
-    ${summary}${htmlTable(columns, rows)}${(options?.sections || []).map((s) => `<h2>${escapeHtml(s.title)}</h2>${htmlTable(s.columns, s.rows)}`).join('')}<div class="doc-qr"><span>Scan for pharmacy and document details</span><img src="${qr}" alt="QR code with pharmacy and document details"></div><div class="printed">${escapeHtml(printedLine())} · Signature ____________________</div></main>${footerHtml(tpl)}${forPrint ? `<script>window.onload=function(){setTimeout(function(){window.print()},300)}<${'/'}script>` : ''}</body></html>`;
+    ${summary}${htmlTable(columns, rows)}${(options?.sections || []).map((s) => `<h2>${escapeHtml(s.title)}</h2>${htmlTable(s.columns, s.rows)}`).join('')}<div class="printed">${escapeHtml(printedLine())} · Signature ____________________</div></main>${footerHtml(tpl)}${forPrint ? `<script>window.onload=function(){setTimeout(function(){window.print()},300)}<${'/'}script>` : ''}</body></html>`;
   return html;
 }
 export function exportWord(title: string, filename: string, columns: ExportColumn[], rows: any[], options?: ExportOptions) {

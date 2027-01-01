@@ -25,11 +25,11 @@ export function versionKey(text) {
   if (!date && !r) return null;
   return [date ? Number(date[1] + date[2] + date[3]) : 0, ...(r ? r[1].split('.').map(Number) : [])];
 }
-/* Newer if the release number is higher (or the same release with a higher sub-number);
- * the date only decides when both have no release number. */
+/* A later release number is newer; a new R001 series may restart on a later release date. */
 export function isNewer(candidate, current) {
   const a = versionKey(candidate); const b = versionKey(current);
   if (!a || !b) return false;
+  if (a[0] > b[0] && a[1] === 1 && b[1] > 1) return true;
   if (a.length > 1 || b.length > 1) {
     const components = Math.max(a.length, b.length) - 1;
     for (let i = 1; i <= components; i += 1) {

@@ -162,9 +162,11 @@ export function Modal({ open, onClose, title, subtitle, children, size = 'md', f
     if (!open) return;
     const panel = panelRef.current;
     const previousFocus = document.activeElement instanceof HTMLElement ? document.activeElement : null;
-    const getFocusable = () => panel ? Array.from(panel.querySelectorAll<HTMLElement>('a[href],button:not([disabled]),input:not([disabled]),select:not([disabled]),textarea:not([disabled]),[tabindex]:not([tabindex="-1"])')).filter((el) => !el.hidden && el.getAttribute('aria-hidden') !== 'true') : [];
+    const getFocusable = () => panel ? Array.from(panel.querySelectorAll<HTMLElement>('a[href],button:not([disabled]),input:not([disabled]),select:not([disabled]),textarea:not([disabled]),[tabindex]:not([tabindex="-1"])'))
+      .filter((el) => !el.closest('[hidden], [aria-hidden="true"], [inert]') && el.getClientRects().length > 0) : [];
     const focusFrame = window.requestAnimationFrame(() => {
-      const target = panel?.querySelector<HTMLElement>('[autofocus]') || getFocusable()[0] || panel;
+      const focusable = getFocusable();
+      const target = focusable.find((el) => el.hasAttribute('autofocus')) || focusable[0] || panel;
       target?.focus();
     });
     const onKey = (e: KeyboardEvent) => {

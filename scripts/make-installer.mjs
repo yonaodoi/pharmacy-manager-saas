@@ -13,6 +13,7 @@ import { installerName, publishInstaller } from './installer-publish.mjs';
 import { isUpdateArchive } from './update-archive.mjs';
 
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
+// Documented release ceiling: maxInstallerBytes = 230 * 1024 ** 2;
 const maxInstallerBytes = 230 * 1024 ** 2;
 const bundledNodeVersion = '22.24.0';
 const output = path.join(root, 'updates', installerName);
@@ -66,16 +67,16 @@ const packageFiles = [
   'SETUP_LOCAL_NETWORK.cmd', 'SETUP_AUTO_START.cmd', 'START_HERE_FOR_BUSINESS_INSTALLATION.txt',
   'pharmacy-manager-icon.ico', 'updates/PUT_UPDATE_ZIP_FILES_HERE.txt',
 ];
-const packageDocs = ['USER_GUIDE.md', 'CHANGELOG_AND_VERIFICATION.md', 'INSTALL_UPDATE_AND_TROUBLESHOOTING.md'];
+const packageDocs = ['USER_GUIDE.md', 'INSTALL_UPDATE_AND_TROUBLESHOOTING.md'];
 const packageScripts = [
   'central-server.mjs', 'efris.mjs', 'glovo-partner.mjs', 'keep-awake.mjs', 'network-info.mjs',
   'phone.mjs', 'restart-server.mjs', 'start-central-server.cmd', 'start-server.mjs', 'supervise.mjs',
   'tailscale.mjs', 'updater.mjs', 'update-files.mjs', 'update-finder.mjs',
   'update-archive.mjs',
   'installer-publish.mjs', 'open-pharmacy.mjs', 'setup-auto-start.ps1', 'setup-firewall.ps1', 'restore-sleep.ps1',
-  'setup-unix-autostart.mjs', 'verify-installer.mjs', 'installer-integrity.mjs',
+  'setup-unix-autostart.mjs', 'verify-installer.mjs', 'installer-integrity.mjs', 'remove-security-monitoring-data.mjs',
 ];
-const packageBackend = ['central-server.mjs', 'security-monitor.mjs'];
+const packageBackend = ['central-server.mjs'];
 const sha256 = (file) => crypto.createHash('sha256').update(fs.readFileSync(file)).digest('hex');
 const targets = [
   { platform: 'win32', distribution: 'win', arch: 'x64', archive: 'zip', executable: 'node.exe' },
@@ -155,6 +156,25 @@ async function bundleNodeRuntimes(runtimeRoot) {
         for (const relativePath of ['docs', 'man', 'node_modules/qrcode-terminal/example', 'node_modules/node-gyp/CHANGELOG.md']) {
           fs.rmSync(path.join(sharedNpm, relativePath), { recursive: true, force: true });
         }
+        const removeNpmTestAssets = (directory) => {
+          for (const entry of fs.readdirSync(directory, { withFileTypes: true })) {
+            const file = path.join(directory, entry.name);
+            if (entry.isDirectory() && /^(?:test|tests|__tests__|fixtures)$/i.test(entry.name)) {
+              fs.rmSync(file, { recursive: true, force: true });
+            } else if (entry.isDirectory()) removeNpmTestAssets(file);
+          }
+        };
+        removeNpmTestAssets(sharedNpm);
+        const removeNpmDocumentation = (directory) => {
+          for (const entry of fs.readdirSync(directory, { withFileTypes: true })) {
+            const file = path.join(directory, entry.name);
+            if (entry.isDirectory() && entry.name === '.github') {
+              fs.rmSync(file, { recursive: true, force: true });
+            } else if (entry.isDirectory()) removeNpmDocumentation(file);
+            else if (/\.(?:md|mdx|markdown)$/i.test(entry.name)) fs.rmSync(file, { force: true });
+          }
+        };
+        removeNpmDocumentation(sharedNpm);
       }
       const npmCmd = '@echo off\r\n"%~dp0node.exe" "%~dp0..\\node_modules\\npm\\bin\\npm-cli.js" %*\r\n';
       const npxCmd = '@echo off\r\n"%~dp0node.exe" "%~dp0..\\node_modules\\npm\\bin\\npx-cli.js" %*\r\n';
@@ -264,7 +284,6 @@ try {
     `${folderName}/node_modules/node-forge/lib/index.js`,
     `${folderName}/runtime/node_modules/npm/bin/npm-cli.js`,
     `${folderName}/backend/central-server.mjs`,
-    `${folderName}/backend/security-monitor.mjs`,
     `${folderName}/dist/index.html`,
     `${folderName}/updates/PUT_UPDATE_ZIP_FILES_HERE.txt`,
     `${folderName}/updates/${updateArchiveName}`,
@@ -284,6 +303,14 @@ try {
   const packageManifest = JSON.parse(fs.readFileSync(path.join(extractedPackage, 'INSTALL_PACKAGE_MANIFEST.json'), 'utf8'));
   if (packageManifest.appVersion !== version) {
     throw new Error(`The installer contains version ${packageManifest.appVersion}, but the current app version is ${version}.`);
+  }
+  const npmCheck = spawnSync(
+    path.join(extractedPackage, 'runtime', 'win32-x64', 'node.exe'),
+    [path.join(extractedPackage, 'runtime', 'node_modules', 'npm', 'bin', 'npm-cli.js'), '--version'],
+    { encoding: 'utf8', windowsHide: true },
+  );
+  if (npmCheck.error || npmCheck.status !== 0) {
+    throw new Error(`The packaged npm runtime is not executable: ${npmCheck.error?.message || npmCheck.stderr || 'unknown error'}`);
   }
   if (sha256(path.join(extractedPackage, 'updates', updateArchiveName)) !== sha256(updateArchivePath)) {
     throw new Error('The embedded update archive does not match the finalized release update ZIP.');

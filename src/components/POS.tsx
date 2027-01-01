@@ -6,7 +6,7 @@ import { Product, Batch, Customer, PaymentInput, Category, StocktakePOSAdjustmen
 import { ArchiveRecordAction } from '@/components/ArchiveRecords';
 import { activeRecords } from '@/lib/recordArchive';
 import { Button, Card, Input, Select, Textarea, Modal, Badge, PageHeader, SearchInput, Tabs, EmptyState, Loading, PhoneInput, toast, promptDialog, confirmDialog, CollapsibleSection } from '@/components/ui';
-import { Plus, Minus, Trash2, ShoppingCart, Printer, CheckCircle2, Download, Pill, AlertTriangle, Receipt, X, Lock, Layers, UserPlus, Pencil, WifiOff, HandCoins, ArrowUp, FileText, Truck } from 'lucide-react';
+import { Plus, Minus, Trash2, ShoppingCart, Printer, CheckCircle2, Download, Pill, AlertTriangle, Receipt, X, Lock, Layers, UserPlus, Pencil, WifiOff, HandCoins, ArrowUp, FileText } from 'lucide-react';
 import { jsPDF } from 'jspdf';
 import { printInvoice, printInvoiceDirect } from '@/lib/invoice';
 import { printHtml } from '@/lib/printFrame';
@@ -18,7 +18,6 @@ import { getSnapshot, refreshSnapshot, queueOfflineSale, isServerOnline, isUnrea
 import { getTillId } from '@/lib/till';
 import { takeAuditTarget } from '@/lib/auditTarget';
 import type { AuditTarget } from '@/lib/auditTarget';
-import { documentQrDataUrl } from '@/lib/documentQr';
 import { stockDisplayMeasure, type StockDisplayScale } from '@/lib/stockUnits';
 import { hasLoose, hasPack, modeFactor, modeUnit, saleUnitIsAllowed, saleUnitModes, type SaleUnitMode } from '@/lib/productSaleUnits';
 
@@ -41,9 +40,103 @@ const listPrice = (p: Product, mode: UnitMode) => {
   if (mode === 'pack') return Number(p.pack_price) > 0 ? Number(p.pack_price) : Math.round((Number(p.sell_price || 0) / (Number(p.sell_to_base) || 1)) * (Number(p.purchase_to_base) || 1));
   return mode === 'base' ? Math.round(Number(p.sell_price || 0) / (Number(p.sell_to_base) || 1)) : Number(p.sell_price || 0);
 };
+type BuyingPriceUnit = { unit: string; factor: number; value: string };
+const buyingPriceUnits = (product: Product): BuyingPriceUnit[] => {
+  const choices = [
+    { unit: product.purchase_unit, factor: Number(product.purchase_to_base) },
+    { unit: product.sell_unit, factor: Number(product.sell_to_base) },
+    { unit: product.base_unit, factor: 1 },
+  ].filter((choice): choice is { unit: string; factor: number } =>
+    !!choice.unit && Number.isFinite(choice.factor) && choice.factor > 0);
+  const seen = new Set<string>();
+  return choices
+    .sort((a, b) => b.factor - a.factor)
+    .filter((choice) => {
+      const key = `${choice.unit.trim().toLocaleLowerCase()}:${choice.factor}`;
+      if (seen.has(key)) return false;
+      seen.add(key);
+      return true;
+    })
+    .map((choice) => ({ ...choice, value: `${choice.unit}:${choice.factor}` }));
+};
 const productLabel = (p: Product) => productDisplayName(p);
 const newClientId = () => `pos-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 10)}`;
 const PRODUCT_FIELDS = 'id, name, generic_name, brand_name, strength, dosage_form, barcode, product_code, category_id, sell_unit, sell_to_base, base_unit, sell_price, purchase_price, prescription, controlled, min_stock, location, status, item_type, track_expiry, purchase_unit, purchase_to_base, pack_price, restrict_small_unit_sales, restrict_to_small_unit_sales';
+
+function SaleLineBuyingPrice({ line, parts, offline }: { line: CartLine; parts: Allocation[]; offline: boolean }) {
+  const units = useMemo(() => buyingPriceUnits(line.product), [line.product]);
+  const defaultUnit = units.find((unit) => unit.unit === lineUnit(line) && unit.factor === lineFactor(line)) || units[0];
+  const [selectedUnit, setSelectedUnit] = useState(defaultUnit?.value || '');
+  const [expanded, setExpanded] = useState(false);
+  const [loading, setLoading] = useState(false);
+  const [entries, setEntries] = useState<{ batchNo: string | null; cost: number | null }[] | null>(null);
+  const [error, setError] = useState('');
+  const unit = units.find((candidate) => candidate.value === selectedUnit) || defaultUnit;
+
+  const loadCosts = async () => {
+    if (entries || loading) return;
+    setLoading(true);
+    setError('');
+    try {
+      const selectedParts: (Allocation | null)[] = parts.length ? parts : [null];
+      const next = await Promise.all(selectedParts.map(async (part) => {
+        if (offline) {
+          const rawCost = part?.batch.purchase_cost != null ? part.batch.purchase_cost : line.product.purchase_price;
+          const cost = rawCost == null || !Number.isFinite(Number(rawCost)) ? null : Number(rawCost);
+          return { batchNo: part?.batch.batch_no || null, cost };
+        }
+        const { data, error: rpcError } = await localDb.rpc('pos_buying_price', {
+          p_product_id: line.product.id,
+          p_batch_id: part?.batch.id || null,
+        });
+        if (rpcError) throw rpcError;
+        const cost = data?.cost;
+        return {
+          batchNo: typeof data?.batch_no === 'string' ? data.batch_no : null,
+          cost: cost == null || !Number.isFinite(Number(cost)) ? null : Number(cost),
+        };
+      }));
+      setEntries(next);
+    } catch (reason) {
+      setError(reason instanceof Error ? reason.message : 'Could not load the buying price.');
+    } finally {
+      setLoading(false);
+    }
+  };
+
+  const toggle = () => {
+    const next = !expanded;
+    setExpanded(next);
+    if (next) void loadCosts();
+  };
+
+  return (
+    <div className="mt-1">
+      <div className="flex flex-wrap items-center gap-2">
+        <button type="button" aria-expanded={expanded} aria-label={`Buying price for ${line.product.name}`} onClick={toggle} className="text-[0.7rem] font-medium text-brand-700 hover:underline">
+          Buying price
+        </button>
+        {expanded && units.length > 1 && (
+          <select aria-label={`Buying price unit for ${line.product.name}`} value={unit?.value || ''} onChange={(event) => setSelectedUnit(event.target.value)} className="h-7 max-w-36 rounded border border-slate-300 bg-white px-1.5 text-[0.7rem] text-slate-700">
+            {units.map((choice) => <option key={choice.value} value={choice.value}>{choice.unit} ({formatNumber(choice.factor)} {line.product.base_unit})</option>)}
+          </select>
+        )}
+      </div>
+      {expanded && (
+        <div className="mt-1 space-y-0.5 text-[0.7rem] text-slate-600" aria-live="polite" data-testid="pos-buying-price-details">
+          {loading && <div>Loading buying price…</div>}
+          {error && <div role="alert" className="text-red-700">{error}</div>}
+          {entries?.map((entry, index) => (
+            <div key={`${entry.batchNo || 'product'}-${index}`} data-testid="pos-buying-price-value">
+              {entry.batchNo ? `Batch ${entry.batchNo}: ` : ''}
+              {entry.cost == null ? 'No buying cost recorded.' : `${formatUGX(entry.cost * (unit?.factor || 1))} / ${unit?.unit || line.product.base_unit}`}
+            </div>
+          ))}
+        </div>
+      )}
+    </div>
+  );
+}
 
 export function POS({ initialCustomerId, onCustomerPrefillHandled, stocktakeAdjustment, onStocktakeAdjustmentHandled, onReturnToStocktake }: {
   initialCustomerId?: string | null;
@@ -69,6 +162,8 @@ export function POS({ initialCustomerId, onCustomerPrefillHandled, stocktakeAdju
   const canEditSale = profile?.role === 'admin' ? adminCan('admin_void') : hasPermission('can_edit_sales');
   const canChangePrice = hasPermission('can_change_prices');
   const canSeeCosts = hasPermission('can_view_costs');
+  const canSeePosCosts = profile?.role === 'admin' ? adminCan('admin_view_profits') : hasPermission('can_view_pos_costs');
+  const canSeePosBuyingPrice = profile?.is_owner === true || (profile?.role !== 'admin' && hasPermission('can_view_pos_costs'));
   const canSeeCustomers = hasPermission('can_view_customers') || hasPermission('can_edit_customers');
   const canAddCustomers = hasPermission('can_edit_customers');
   const [tab, setTab] = useState<'sell' | 'stock' | 'history' | 'proformas'>('sell');
@@ -366,7 +461,6 @@ export function POS({ initialCustomerId, onCustomerPrefillHandled, stocktakeAdju
   };
   const onSearchKey = (e: React.KeyboardEvent<HTMLInputElement>) => {
     if (e.key === 'Escape') { setSearch(''); setHighlightedResult(-1); return; }
-    if (e.key === 'F4') { e.preventDefault(); openPayment(); return; }
     if (e.key === 'ArrowDown' || e.key === 'ArrowUp') {
       if (results.length < 2) return;
       e.preventDefault();
@@ -636,7 +730,7 @@ export function POS({ initialCustomerId, onCustomerPrefillHandled, stocktakeAdju
               <div className="font-medium text-slate-900 text-sm">{p.name} {p.strength && !p.name.includes(p.strength) ? <span className="text-slate-500 font-normal">{p.strength}</span> : null}</div>
               <div className="text-xs text-slate-500">{[p.generic_name, p.dosage_form, p.location && `Shelf ${p.location}`].filter(Boolean).join(' · ')}</div>
             </div>
-            <div className="text-right shrink-0"><div className="font-semibold text-brand-700 text-sm tabular">{formatUGX(listPrice(p, tileMode(p)))}</div><div className="text-[0.7rem] text-slate-500">per {modeUnit(p, tileMode(p))}</div></div>
+            <div className="text-right shrink-0"><div className="font-semibold text-brand-700 text-sm tabular">{formatUGX(listPrice(p, tileMode(p)))}</div><div className="text-[0.7rem] text-slate-500">per {modeUnit(p, tileMode(p))}</div>{canSeePosCosts && p.purchase_price != null && Number.isFinite(Number(p.purchase_price)) && <div className="mt-1 text-[0.7rem] text-slate-600 tabular"><span className="font-medium">Buying cost:</span> {formatUGX(Number(p.purchase_price))} / {p.base_unit}</div>}</div>
           </div>
           <div className="mt-2 flex flex-wrap items-center gap-1.5 text-xs">
             {p.prescription ? <Badge color="violet">POM / Rx</Badge> : <Badge color="blue">OTC</Badge>}
@@ -703,7 +797,7 @@ export function POS({ initialCustomerId, onCustomerPrefillHandled, stocktakeAdju
           </div>}
           <div className="min-w-0">
             <SearchInput inputRef={searchRef} autoFocus value={search} onChange={(value) => { setSearch(value); setHighlightedResult(-1); }} onKeyDown={onSearchKey} placeholder="Scan or search…" className="mb-1" />
-            <p className="mb-2 text-[0.7rem] text-slate-500">Enter adds · ↑/↓ chooses a match · F4 takes payment</p>
+            <p className="mb-2 text-[0.7rem] text-slate-500">Enter adds · ↑/↓ chooses a match</p>
             <div className="flex flex-wrap items-center gap-2 mb-3" role="group" aria-label="Sell by product type">
               {classChips.map(([id, label]) => <button key={id} type="button" onClick={() => setClassFilter(id)} aria-pressed={classFilter === id} className={`px-3 py-1.5 rounded-full text-xs font-medium border ${classFilter === id ? 'bg-brand-600 border-brand-600 text-white' : 'bg-white border-slate-300 text-slate-700 hover:border-brand-400'}`}>{label}</button>)}
               {categories.length > 0 && <select value={categoryFilter} onChange={(e) => setCategoryFilter(e.target.value)} aria-label="Category" className="h-8 rounded-full border border-slate-300 bg-white px-3 text-xs outline-none focus:border-brand-500"><option value="">All categories</option>{categories.map((c) => <option key={c.id} value={c.id}>{c.name}</option>)}</select>}
@@ -792,6 +886,7 @@ export function POS({ initialCustomerId, onCustomerPrefillHandled, stocktakeAdju
                         </div>
                         {al?.short > 0 && <div className="text-[0.7rem] text-red-600 flex items-center gap-1"><AlertTriangle size={11} /> Short by {formatNumber(al.short)} {l.product.base_unit} - only {formatNumber(stockOf(l.product.id))} in stock</div>}
                         {many && <button type="button" onClick={() => setChoosing(l)} className="mt-0.5 text-[0.7rem] text-brand-700 hover:underline inline-flex items-center gap-1"><Layers size={11} /> Choose {tracksBatch(l.product) ? 'batches' : 'lots'}</button>}
+                        {canSeePosBuyingPrice && <SaleLineBuyingPrice line={l} parts={al?.parts || []} offline={offline} />}
                       </div>
                       <button type="button" aria-label={`Remove ${l.product.name}`} onClick={() => setCart((c) => c.filter((x) => x.key !== l.key))} className="text-slate-400 hover:text-red-600 p-0.5"><X size={15} /></button>
                     </div>
@@ -835,7 +930,7 @@ export function POS({ initialCustomerId, onCustomerPrefillHandled, stocktakeAdju
               {blockers.length > 0 && cart.length > 0 && <div className="text-xs text-amber-800 bg-amber-50 rounded-lg px-3 py-2 space-y-0.5">{blockers.map((b) => <div key={b}>{b}</div>)}</div>}
               <Button variant="outline" className="w-full mt-2" disabled={!cart.length || blockers.length > 0 || offline || !!glovoOrder || proformaSaving} loading={proformaSaving} onClick={() => void createProforma()}><FileText size={16} /> {proformaSaving ? (editingProforma ? 'Saving changes…' : 'Saving proforma…') : editingProforma ? 'Save invoice changes' : 'Generate proforma invoice'}</Button>
               {(offline || !!glovoOrder) && <div className="text-xs text-slate-500 text-center">{offline ? 'Reconnect to save a proforma. No stock is reserved.' : 'Proformas are unavailable for Glovo orders.'}</div>}
-              <Button size="lg" className="w-full mt-2" disabled={!cart.length || blockers.length > 0} onClick={openPayment}><Receipt size={17} /> Take payment <kbd className="ml-auto rounded border border-white/40 px-1.5 py-0.5 text-xs">F4</kbd></Button>
+              <Button size="lg" className="w-full mt-2" disabled={!cart.length || blockers.length > 0} onClick={openPayment}><Receipt size={17} /> Take payment</Button>
             </div>
           </Card></div>
         </div>
@@ -1554,7 +1649,7 @@ function ReceiptModal({ data, onClose, onChange }: { data: ReceiptData; onClose:
     </Modal>
   );
   return (
-    <Modal open onClose={onClose} title={data.status === 'proforma' ? 'Proforma invoice' : data.status === 'voided' ? 'Receipt (VOIDED)' : data.offlineId ? 'Sale saved on this device' : 'Sale completed'} subtitle={data.status === 'proforma' ? 'Not a sale. Inventory is unchanged and not reserved.' : data.offlineId ? 'Main computer offline. This sale is sent when it is back.' : undefined} size="md" footer={data.status === 'proforma' ? <><Button variant="outline" onClick={() => { if (!printInvoice(data, settings, 'invoice')) toast('Allow pop-ups for this site to print.', 'error'); }} title="Print proforma invoice on headed paper"><FileText size={15} /> Print proforma</Button><Button onClick={onClose}>Close</Button></> : <><Button variant="ghost" className="mr-auto" onClick={() => setEditing(true)}><Pencil size={14} /> Edit receipt</Button><Button variant="outline" onClick={() => downloadReceiptPDF(data, settings)}><Download size={15} /> PDF</Button><Button variant="outline" onClick={() => { if (!printInvoice(data, settings, 'delivery')) toast('Allow pop-ups for this site to print.', 'error'); }} title="A4 delivery note"><Truck size={15} /> Delivery note</Button><Button variant="outline" onClick={() => printReceipt(data, settings)} title="Print using the existing thermal receipt size"><Printer size={15} /> Print</Button><Button variant="outline" onClick={() => printInvoiceDirect(data, settings, 'receipt', 'compact')} title="Print on A4 paper using the item count configured in Business settings"><Printer size={15} /> A4 print</Button><Button onClick={onClose}>New sale</Button></>}>
+    <Modal open onClose={onClose} title={data.status === 'proforma' ? 'Proforma invoice' : data.status === 'voided' ? 'Receipt (VOIDED)' : data.offlineId ? 'Sale saved on this device' : 'Sale completed'} subtitle={data.status === 'proforma' ? 'Not a sale. Inventory is unchanged and not reserved.' : data.offlineId ? 'Main computer offline. This sale is sent when it is back.' : undefined} size="md" footer={data.status === 'proforma' ? <><Button variant="outline" onClick={() => { if (!printInvoice(data, settings, 'invoice')) toast('Allow pop-ups for this site to print.', 'error'); }} title="Print proforma invoice on headed A4 paper"><FileText size={15} /> A4 print</Button><Button onClick={onClose}>Close</Button></> : <><Button variant="ghost" className="mr-auto" onClick={() => setEditing(true)}><Pencil size={14} /> Edit receipt</Button><Button variant="outline" onClick={() => downloadReceiptPDF(data, settings)} title="Save the thermal receipt as PDF"><Download size={15} /> PDF</Button><Button variant="outline" onClick={() => printReceipt(data, settings)} title={settings?.receipt_width === 58 ? 'Print on 58 mm thermal paper (A1)' : 'Print on 80 mm thermal paper (A2)'}><Printer size={15} /> {settings?.receipt_width === 58 ? 'A1 thermal print' : 'A2 thermal print'}</Button><Button variant="outline" onClick={() => printInvoiceDirect(data, settings, 'receipt', 'compact')} title="Print on A4 paper using the item count configured in Business settings"><Printer size={15} /> A4 print</Button><Button onClick={onClose}>New sale</Button></>}>
       {data.change ? <div className="mb-3 rounded-xl bg-brand-50 px-4 py-3 flex justify-between"><span className="font-medium text-brand-900">Give change</span><span className="text-xl font-bold text-brand-800 tabular">{formatUGX(data.change)}</span></div> : null}
       <div className="border border-slate-200 rounded-lg p-4 bg-white" dangerouslySetInnerHTML={{ __html: receiptBody(data, settings) }} />
     </Modal>
@@ -1577,11 +1672,9 @@ function receiptBody(d: ReceiptData, s: any): string {
   const notice = s?.receipt_notice === undefined ? DEFAULT_RECEIPT_NOTICE : s.receipt_notice || '';
   const fontSize = s?.receipt_font_size === 'small' ? 10 : s?.receipt_font_size === 'large' ? 14 : 12;
   const logo = typeof s?.logo_data_url === 'string' && /^data:image\/(?:png|jpeg);base64,/i.test(s.logo_data_url) ? `<div class="c"><img class="logo" src="${esc(s.logo_data_url)}" alt=""></div>` : '';
-  const documentKind = d.status === 'proforma' ? 'Proforma invoice' : 'POS receipt';
   const documentLabel = d.status === 'proforma' ? 'Proforma' : 'Receipt';
-  const qr = documentQrDataUrl({ name: s?.pharmacy_name || 'Pharmacy', address: s?.address, phone: s?.phone, email: s?.email, tin: s?.tin, logo: s?.logo_data_url }, documentKind, d.ref, d.items.map((it) => ({ name: it.name, quantity: it.qty, unit: it.unit })));
   return `<div class="rc" style="font-family:'Courier New',monospace;font-size:${fontSize}px;color:#111;line-height:1.35;max-width:100%">
-  <style>.rc .c{text-align:center}.rc .logo{display:block;max-width:42mm;max-height:18mm;object-fit:contain;margin:0 auto 4px}.rc .r{display:flex;justify-content:space-between;gap:.45em}.rc .r span:last-child{text-align:right;word-break:break-word}.rc .b{font-weight:bold}.rc hr{border:0;border-top:1px dashed #888;margin:.5em 0}.rc .s{font-size:.83em;color:#444;overflow-wrap:anywhere}.rc .big{font-size:1.17em;font-weight:bold}.rc .doc-qr{text-align:center;margin:8px auto 2px;page-break-inside:avoid}.rc .doc-qr img{display:block;width:26mm;height:26mm;object-fit:contain;margin:0 auto 2px}.rc .doc-qr span{font-size:.75em;color:#555}</style>
+  <style>.rc .c{text-align:center}.rc .logo{display:block;max-width:42mm;max-height:18mm;object-fit:contain;margin:0 auto 4px}.rc .r{display:flex;justify-content:space-between;gap:.45em}.rc .r span:last-child{text-align:right;word-break:break-word}.rc .b{font-weight:bold}.rc hr{border:0;border-top:1px dashed #888;margin:.5em 0}.rc .s{font-size:.83em;color:#444;overflow-wrap:anywhere}.rc .big{font-size:1.17em;font-weight:bold}</style>
   ${logo}<div class="c b" style="font-size:1.25em">${esc(s?.pharmacy_name || 'Pharmacy')}</div>
   ${s?.address ? `<div class="c s">${esc(s.address)}</div>` : ''}${s?.phone ? `<div class="c s">Tel: ${esc(s.phone)}</div>` : ''}${s?.email ? `<div class="c s">${esc(s.email)}</div>` : ''}${s?.tin ? `<div class="c s">TIN: ${esc(s.tin)}</div>` : ''}
   <hr>${row(documentLabel, esc(d.ref))}${row('Date', esc(formatDateTime(d.date)))}${d.servedBy ? row('Served by', esc(d.servedBy)) : ''}${d.rx ? row('Rx', esc(d.rx)) : ''}
@@ -1594,7 +1687,7 @@ function receiptBody(d: ReceiptData, s: any): string {
   ${d.tendered ? row('Cash given', formatMoney(d.tendered)) : ''}${d.change ? row('Change', formatMoney(d.change), 'b') : ''}${Number(d.balance) > 0 ? row(d.status === 'proforma' ? 'AMOUNT DUE' : 'ON CREDIT / BALANCE DUE', formatMoney(d.balance), 'b') : ''}
   ${d.status === 'proforma' ? '<hr><div class="c b">PROFORMA ONLY - NOT A CONFIRMED SALE. STOCK IS NOT RESERVED.</div>' : ''}
   ${d.notes ? `<hr><div class="s">${esc(d.notes)}</div>` : ''}
-  ${footer ? `<hr><div class="c s">${esc(footer)}</div>` : ''}${notice ? `<div class="c s" style="margin-top:6px">${esc(notice)}</div>` : ''}<div class="doc-qr"><img src="${qr}" alt="QR code with pharmacy, receipt and product quantities"><span>Scan for pharmacy and receipt details</span></div></div>`;
+  ${footer ? `<hr><div class="c s">${esc(footer)}</div>` : ''}${notice ? `<div class="c s" style="margin-top:6px">${esc(notice)}</div>` : ''}</div>`;
 }
 function printReceipt(d: ReceiptData, s: any) {
   printHtml(`<!DOCTYPE html><html><head><meta charset="utf-8"><title>Receipt ${esc(d.ref)}</title><style>${centeredReceiptPageCss(s?.receipt_width === 58 ? 58 : 80, Number(s?.receipt_margin_mm ?? 3))}</style></head><body>${receiptBody(d, s)}</body></html>`);
@@ -1605,7 +1698,6 @@ function downloadReceiptPDF(d: ReceiptData, s: any) {
   const margin = Number.isFinite(requestedMargin) ? Math.min(8, Math.max(0, requestedMargin)) : 3;
   const contentW = W - margin * 2;
   const fontSize = s?.receipt_font_size === 'small' ? 6.2 : s?.receipt_font_size === 'large' ? 8.2 : 7.2;
-  const qr = documentQrDataUrl({ name: s?.pharmacy_name || 'Pharmacy', address: s?.address, phone: s?.phone, email: s?.email, tin: s?.tin, logo: s?.logo_data_url }, 'POS receipt', d.ref, d.items.map((it) => ({ name: it.name, quantity: it.qty, unit: it.unit })));
   const probe = new jsPDF({ unit: 'mm', format: [W, 200] });
   probe.setFontSize(fontSize);
   const custRows = customerLines(d);
@@ -1619,7 +1711,7 @@ function downloadReceiptPDF(d: ReceiptData, s: any) {
   const notice = s?.receipt_notice === undefined ? DEFAULT_RECEIPT_NOTICE : s.receipt_notice || '';
   const lines = 12 + headerLines + customerLinesCount + itemLines + paymentLines + (d.servedBy ? rowLines('Served by', d.servedBy) : 0) + (d.rx ? rowLines('Rx', d.rx) : 0) + (d.notes ? wraps(d.notes) : 0) + (footer ? wraps(footer) : 0) + (notice ? wraps(notice) : 0);
   const hasLogo = typeof s?.logo_data_url === 'string' && /^data:image\/(?:png|jpeg);base64,/i.test(s.logo_data_url);
-  const doc = new jsPDF({ unit: 'mm', format: [W, Math.max(120, margin * 2 + 12 + (hasLogo ? 14 : 0) + lines * 4.2 + 35)] });
+  const doc = new jsPDF({ unit: 'mm', format: [W, Math.max(120, margin * 2 + 12 + (hasLogo ? 14 : 0) + lines * 4.2 + 8)] });
   let y = Math.max(3, margin);
   const center = (t: string, size = fontSize, bold = false) => { doc.setFont('helvetica', bold ? 'bold' : 'normal'); doc.setFontSize(size); const parts = doc.splitTextToSize(t, contentW) as string[]; doc.text(parts, W / 2, y, { align: 'center' }); y += Math.max(1, parts.length) * size * 0.5; };
   const row = (a: string, b: string, bold = false) => { doc.setFont('helvetica', bold ? 'bold' : 'normal'); doc.setFontSize(bold ? fontSize + 1.3 : fontSize); const labels = doc.splitTextToSize(a, Math.max(15, contentW - 22)) as string[]; const values = doc.splitTextToSize(b, Math.max(18, contentW - 25)) as string[]; doc.text(labels, margin, y); values.forEach((t, i) => { doc.text(t, W - margin, y + i * 3.2, { align: 'right' }); }); y += (bold ? 4.6 : 3.8) + (Math.max(labels.length, values.length) - 1) * 3.2; };
@@ -1652,9 +1744,5 @@ function downloadReceiptPDF(d: ReceiptData, s: any) {
   if (d.notes) { rule(); small(d.notes); }
   if (footer) { rule(); doc.setFontSize(Math.max(5, fontSize - 0.7)); doc.setFont('helvetica', 'normal'); (doc.splitTextToSize(footer, contentW) as string[]).forEach((t) => { doc.text(t, W / 2, y, { align: 'center' }); y += 3; }); }
   if (notice) { y += 2; small(notice); }
-  y += 2;
-  const qrSize = W === 58 ? 24 : 27;
-  doc.addImage(qr, 'PNG', (W - qrSize) / 2, y, qrSize, qrSize);
-  y += qrSize + 2; doc.setFontSize(5); doc.setFont('helvetica', 'normal'); doc.setTextColor(80); doc.text('Scan for pharmacy and receipt details', W / 2, y, { align: 'center' }); doc.setTextColor(0);
   doc.save(`receipt-${d.ref}.pdf`);
 }

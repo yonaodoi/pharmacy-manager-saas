@@ -7,7 +7,7 @@ const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const serverFile = path.join(root, 'backend', 'central-server.mjs');
 const supervisor = path.join(root, 'scripts', 'supervise.mjs');
 const logFile = path.join(root, 'pharmacy-manager-server.log');
-const port = Number(process.env.PHARMACY_PORT || process.env.PORT || 4174);
+const port = Number(process.env.PHARMACY_PORT || 4174);
 const healthUrl = `http://127.0.0.1:${port}/api/health`;
 const startupLog = (message) => { try { appendFileSync(logFile, `[${new Date().toISOString()}] ${message}\n`); } catch { /* The launcher still reports the log path if writing fails. */ } };
 if (!existsSync(serverFile) || !existsSync(path.join(root, 'dist', 'index.html'))) {

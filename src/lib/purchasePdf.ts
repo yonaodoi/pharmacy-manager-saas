@@ -11,6 +11,8 @@ export interface PurchaseOcrLine {
 const HEADER_FIELDS: Record<string, keyof BulkPurchaseItemRow> = {
   'product code': 'product_code',
   'product code (optional)': 'product_code',
+  'item and pack size': 'name',
+  'item and package size': 'name',
   'product name': 'name',
   product: 'name',
   item: 'name',
@@ -47,6 +49,8 @@ const HEADER_FIELDS: Record<string, keyof BulkPurchaseItemRow> = {
   'cost per unit': 'unit_cost',
   'cost/unit': 'unit_cost',
   'unit price': 'unit_cost',
+  'unit price ugx': 'unit_cost',
+  'price ugx': 'unit_cost',
   'price per unit': 'unit_cost',
   price: 'unit_cost',
   rate: 'unit_cost',
@@ -58,15 +62,31 @@ const HEADER_FIELDS: Record<string, keyof BulkPurchaseItemRow> = {
   'min stock': 'min_stock',
 };
 
-function headerField(text: string): keyof BulkPurchaseItemRow | undefined {
+type PurchasePdfField = keyof BulkPurchaseItemRow | 'amount' | 'row_number';
+
+const PDF_EXTRA_HEADER_FIELDS: Record<string, PurchasePdfField> = {
+  amount: 'amount',
+  'amount ugx': 'amount',
+  'line total': 'amount',
+  'total amount': 'amount',
+  'no': 'row_number',
+  'no.': 'row_number',
+  number: 'row_number',
+  's no': 'row_number',
+  'sr no': 'row_number',
+};
+
+function headerField(text: string): PurchasePdfField | undefined {
   const key = text.trim().toLowerCase().replace(/\s+/g, ' ');
-  return HEADER_FIELDS[key];
+  const normalized = key.replace(/[().:]/g, '').replace(/\s+/g, ' ').trim();
+  return HEADER_FIELDS[key] || PDF_EXTRA_HEADER_FIELDS[key]
+    || HEADER_FIELDS[normalized] || PDF_EXTRA_HEADER_FIELDS[normalized];
 }
 
 export function parsePurchasePdfRows(layout: PurchasePdfLine[]): BulkPurchaseItemRow[] {
-  const fields = new Set<keyof BulkPurchaseItemRow>(['name', 'product_code', 'batch_no', 'manufacture_date', 'expiry_date', 'unit', 'quantity', 'unit_cost', 'sell_price', 'min_stock']);
+  const fields = new Set<PurchasePdfField>(['name', 'product_code', 'batch_no', 'manufacture_date', 'expiry_date', 'unit', 'quantity', 'unit_cost', 'sell_price', 'min_stock', 'amount', 'row_number']);
   let headerIndex = -1;
-  let columns: Array<{ x: number; field: keyof BulkPurchaseItemRow }> = [];
+  let columns: Array<{ x: number; field: PurchasePdfField }> = [];
   for (let i = 0; i < layout.length; i++) {
     const recognized = layout[i].items.flatMap((item) => {
       const field = headerField(item.text);
@@ -83,26 +103,37 @@ export function parsePurchasePdfRows(layout: PurchasePdfLine[]): BulkPurchaseIte
   }
   if (headerIndex < 0) return [];
 
-  const parsed: Array<Record<string, string>> = [];
-  for (const line of layout.slice(headerIndex + 1)) {
-    const values: Record<string, string> = {};
-    for (const item of line.items) {
-      const column = columns.reduce<{ x: number; field: keyof BulkPurchaseItemRow } | null>((nearest, candidate) =>
-        !nearest || Math.abs(candidate.x - item.x) < Math.abs(nearest.x - item.x) ? candidate : nearest, null);
-      if (!column || !item.text.trim()) continue;
-      values[column.field] = [values[column.field], item.text.trim()].filter(Boolean).join(' ');
-    }
-    const text = Object.values(values).join(' ').toLowerCase();
-    if (/\b(grand total|subtotal|total due|amount due|tax total|vat total)\b/.test(text)) break;
-    if (!Object.values(values).some(Boolean)) continue;
-    parsed.push(values);
-  }
   const number = (value?: string) => {
     if (!value) return undefined;
     const cleaned = value.replace(/[,\s]/g, '').replace(/[^\d.-]/g, '');
     const parsedNumber = cleaned ? Number(cleaned) : Number.NaN;
     return Number.isFinite(parsedNumber) ? parsedNumber : Number.NaN;
   };
+  const parsed: Array<Record<string, string>> = [];
+  for (const line of layout.slice(headerIndex + 1)) {
+    const lineText = line.items.map((item) => item.text).join(' ').toLowerCase();
+    if (/\b(?:payment summary|subtotal|grand total|total payable|amount paid|balance due|terms|signatures?)\b/.test(lineText)) break;
+    const values: Record<string, string> = {};
+    for (const item of line.items) {
+      const column = columns.reduce<{ x: number; field: PurchasePdfField } | null>((nearest, candidate) =>
+        !nearest || Math.abs(candidate.x - item.x) < Math.abs(nearest.x - item.x) ? candidate : nearest, null);
+      if (!column || column.field === 'amount' || column.field === 'row_number' || !item.text.trim()) continue;
+      values[column.field] = [values[column.field], item.text.trim()].filter(Boolean).join(' ');
+    }
+    const text = Object.values(values).join(' ').toLowerCase();
+    if (/\b(grand total|subtotal|total due|amount due|tax total|vat total)\b/.test(text)) break;
+    if (!Object.values(values).some(Boolean)) continue;
+    const rawName = values.name?.trim() || '';
+    const quantity = number(values.quantity);
+    const unitCost = number(values.unit_cost);
+    if (quantity === undefined && unitCost === undefined) {
+      if (rawName && parsed.length) parsed[parsed.length - 1].name = `${parsed[parsed.length - 1].name} ${rawName}`.trim();
+      continue;
+    }
+    const name = rawName.replace(/^\s*#?\d{1,3}\s+/, '');
+    if (!name) continue;
+    parsed.push({ ...values, name });
+  }
   return parsed.map((row) => {
     const quantityText = row.quantity?.replace(/,/g, '').trim() || '';
     const quantityMatch = /^(\d+(?:\.\d+)?)\s*(.*)$/.exec(quantityText);
@@ -111,7 +142,7 @@ export function parsePurchasePdfRows(layout: PurchasePdfLine[]): BulkPurchaseIte
       product_code: row.product_code?.trim(),
       batch_no: row.batch_no?.trim(),
       manufacture_date: row.manufacture_date?.trim(),
-      expiry_date: row.expiry_date?.trim(),
+      expiry_date: row.expiry_date?.trim() ? parseInvoiceExpiry(row.expiry_date) || row.expiry_date.trim() : undefined,
       unit: row.unit?.trim() || quantityMatch?.[2]?.trim() || undefined,
       quantity: number(row.quantity),
       unit_cost: number(row.unit_cost),

@@ -1,18 +1,165 @@
 import { useEffect, useState, useMemo, useCallback, useRef } from 'react';
-import { localDb, formatUGX, formatNumber, formatDate, formatDateTime, daysUntil } from '@/lib/local-db';
+import { localDb, formatUGX, formatNumber, formatDate, formatDateTime, daysUntil, createUuid } from '@/lib/local-db';
 import { useAuth } from '@/lib/auth';
-import { Product, Batch, Stocktake as StocktakeType, StocktakeItemRow, StocktakeStatus, StocktakePOSAdjustment, tracksExpiry, tracksBatch, tracksManufactureDate } from '@/lib/types';
+import { Product, Batch, Category, Supplier, Stocktake as StocktakeType, StocktakeItemRow, StocktakeStatus, StocktakePOSAdjustment, tracksExpiry, tracksBatch, tracksManufactureDate } from '@/lib/types';
 import { ArchiveRecordAction } from '@/components/ArchiveRecords';
 import { activeRecords } from '@/lib/recordArchive';
-import { Button, Card, Textarea, Modal, Badge, PageHeader, EmptyState, ExportMenu, StatPill, toast, confirmDialog, CollapsibleSection } from '@/components/ui';
+import { Button, Card, Textarea, Modal, Badge, PageHeader, EmptyState, ExportMenu, StatPill, toast, confirmDialog, CollapsibleSection, Input } from '@/components/ui';
 import { ExportColumn } from '@/lib/exports';
 import { stocktakePriceValues } from '@/lib/stocktakeReport';
 import { takeAuditTarget } from '@/lib/auditTarget';
 import { readLocalJson, writeLocalJson } from '@/lib/offlineStorage';
 import { reconcileStocktakeDraft, StocktakeDraftItem } from '@/lib/stocktakeDraft';
-import { Plus, ClipboardList, ArrowLeft, Search, Check, X, Edit2, Lock, CheckCircle2, Package, Save, ShoppingCart } from 'lucide-react';
+import * as XLSX from 'xlsx';
+import { buildStocktakeWorkbook, parseStocktakeWorkbook, StocktakeWorkbookImport } from '@/lib/stocktakeWorkbook';
+import { readStocktakeDocument } from '@/lib/stocktakeDocumentImport';
+import { downloadWorkbookWithDropdowns } from '@/lib/workbookDropdowns';
+import { PRODUCT_UNIT_OPTIONS } from '@/lib/productOptions';
+import { Plus, ClipboardList, ArrowLeft, Search, Check, ChevronDown, X, Edit2, Lock, CheckCircle2, Package, Save, ShoppingCart, FileSpreadsheet, Upload } from 'lucide-react';
+import { ProductModal } from '@/components/Products';
 
 type ProductWithStock = Product & { system_stock: number; batch_count: number };
+
+const blankFieldClass = (isBlank: boolean, isTarget = false) =>
+  isBlank
+    ? isTarget
+      ? 'border-indigo-600 bg-indigo-50 ring-2 ring-indigo-100'
+      : 'border-indigo-300 bg-indigo-50/60'
+    : 'border-slate-300 bg-white';
+
+const fieldHint = (required: boolean) =>
+  required
+    ? 'Required field — enter a value before saving this section.'
+    : 'Optional field — enter N/A or leave it blank and use the skip option.';
+
+function StocktakeUnitField({ label, value, onChange, field, optional = false, targetField = '' }: {
+  label: string;
+  value: string;
+  onChange: (value: string) => void;
+  field?: string;
+  optional?: boolean;
+  targetField?: string;
+}) {
+  const normalizedValue = String(value || '').trim().toLowerCase();
+  const initialCustom = normalizedValue !== '' && !PRODUCT_UNIT_OPTIONS.some((option) => option.toLowerCase() === normalizedValue);
+  const [custom, setCustom] = useState(initialCustom);
+  const [open, setOpen] = useState(false);
+  const [search, setSearch] = useState('');
+  const ref = useRef<HTMLDivElement>(null);
+  useEffect(() => {
+    const close = (event: MouseEvent) => {
+      if (ref.current && !ref.current.contains(event.target as Node)) setOpen(false);
+    };
+    document.addEventListener('mousedown', close);
+    return () => document.removeEventListener('mousedown', close);
+  }, []);
+  useEffect(() => {
+    setCustom(normalizedValue !== '' && !PRODUCT_UNIT_OPTIONS.some((option) => option.toLowerCase() === normalizedValue));
+  }, [normalizedValue]);
+  const filtered = PRODUCT_UNIT_OPTIONS.filter((option) => option.toLowerCase().includes(search.trim().toLowerCase()));
+  const normalizeValue = (option: string) => option.trim().toLowerCase();
+  return (
+    <div ref={ref} className="relative space-y-2">
+      <div className="mb-1 flex items-center gap-1.5">
+        <label className="block text-[0.8rem] font-medium text-slate-700" title={fieldHint(!optional)}>
+          {label}{optional ? '' : <span className="ml-0.5 text-red-600" title={fieldHint(true)}>*</span>}
+        </label>
+        {optional && <span className="text-[0.65rem] text-slate-400" title={fieldHint(false)}>Optional</span>}
+      </div>
+      <button
+        type="button"
+        data-import-field={field}
+        onClick={() => setOpen((current) => !current)}
+        title={fieldHint(!optional)}
+        className={`flex w-full items-center justify-between rounded-lg border px-3 py-2 text-left text-sm text-slate-800 shadow-sm transition hover:border-indigo-400 focus:border-indigo-500 focus:outline-none focus:ring-2 focus:ring-indigo-100 ${blankFieldClass(normalizedValue === '' || custom, targetField === field)}`}
+        aria-haspopup="listbox"
+        aria-expanded={open}
+      >
+        <span>{custom ? 'Other — enter your own unit' : value || 'Choose a unit…'}</span>
+        <ChevronDown size={16} className={`text-slate-400 transition ${open ? 'rotate-180' : ''}`} />
+      </button>
+      {open && (
+        <div className="absolute z-30 mt-1 w-full overflow-hidden rounded-xl border border-slate-200 bg-white shadow-xl">
+          <div className="border-b border-slate-100 p-2">
+            <input
+              autoFocus
+              value={search}
+              onChange={(event) => setSearch(event.target.value)}
+              placeholder="Search units"
+              className="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm outline-none focus:border-indigo-500 focus:ring-2 focus:ring-indigo-100"
+            />
+          </div>
+          <div className="max-h-48 overflow-y-auto p-1" role="listbox">
+            {filtered.map((option) => (
+              <button
+                key={option}
+                type="button"
+                role="option"
+                aria-selected={normalizeValue(option) === normalizedValue}
+                onClick={() => { setCustom(false); onChange(option); setOpen(false); setSearch(''); }}
+                className="flex w-full items-center justify-between rounded-lg px-3 py-2 text-left text-sm text-slate-700 hover:bg-indigo-50 hover:text-indigo-800"
+              >
+                <span>{option}</span>
+                {normalizeValue(option) === normalizedValue && <Check size={15} className="text-indigo-600" />}
+              </button>
+            ))}
+            {filtered.length === 0 && <div className="px-3 py-2 text-xs text-slate-500">No standard unit matches</div>}
+            <button
+              type="button"
+              role="option"
+              onClick={() => { setCustom(true); setOpen(false); setSearch(''); }}
+              className="mt-1 flex w-full items-center justify-between rounded-lg border-t border-slate-100 px-3 py-2 text-left text-sm text-indigo-700 hover:bg-indigo-50"
+            >
+              <span>Other — enter your own unit</span>
+              <Plus size={15} />
+            </button>
+          </div>
+        </div>
+      )}
+      {custom && (
+        <Input
+          label={`Other ${label.toLowerCase()}`}
+          value={value || ''}
+          onChange={(event) => onChange(event.target.value)}
+          placeholder="Type the unit you use"
+          title={fieldHint(!optional)}
+          inputClassName={blankFieldClass(String(value || '').trim() === '', targetField === field)}
+          data-import-field={field}
+          required
+        />
+      )}
+    </div>
+  );
+}
+
+function stocktakeWorkbookImportId(stocktakeId: string, contents: ArrayBuffer) {
+  let first = 0xdeadbeef ^ stocktakeId.length;
+  let second = 0x41c6ce57 ^ stocktakeId.length;
+  let third = 0xc0decafe ^ stocktakeId.length;
+  let fourth = 0x12345678 ^ stocktakeId.length;
+  const mix = (value: number) => {
+    first = Math.imul(first ^ value, 2654435761);
+    second = Math.imul(second ^ value, 1597334677);
+    third = Math.imul(third ^ value, 2246822507);
+    fourth = Math.imul(fourth ^ value, 3266489909);
+  };
+  for (let index = 0; index < stocktakeId.length; index += 1) mix(stocktakeId.charCodeAt(index));
+  mix(0);
+  for (const value of new Uint8Array(contents)) mix(value);
+  const finalize = (value: number) => {
+    let result = Math.imul(value ^ (value >>> 16), 2246822507);
+    result = Math.imul(result ^ (result >>> 13), 3266489909);
+    return (result ^ (result >>> 16)) >>> 0;
+  };
+  const hex = [first, second, third, fourth]
+    .map((value) => finalize(value).toString(16).padStart(8, '0'))
+    .join('')
+    .split('');
+  hex[12] = '4';
+  hex[16] = ((parseInt(hex[16], 16) & 3) | 8).toString(16);
+  const value = hex.join('');
+  return `${value.slice(0, 8)}-${value.slice(8, 12)}-${value.slice(12, 16)}-${value.slice(16, 20)}-${value.slice(20)}`;
+}
 
 export function Stocktake({ onAdjustInPOS, resumeStocktakeId, onResumeHandled }: {
   onAdjustInPOS?: (request: StocktakePOSAdjustment) => void;
@@ -346,7 +493,7 @@ type SavedDraft = { items: Record<string, StocktakeDraftItem> };
 type DraftSaveState = 'saved' | 'pending' | 'saving' | 'error';
 
 function StocktakeDetail({ stocktake, onBack, onAdjustInPOS }: { stocktake: StocktakeType; onBack: () => void; onAdjustInPOS?: (request: StocktakePOSAdjustment) => void }) {
-  const { hasPermission, profile, adminCan, settings } = useAuth();
+  const { hasPermission, profile, adminCan, settings, isOwner } = useAuth();
   const canManage = hasPermission('can_manage_products');
   const canExport = hasPermission('can_export_reports');
   const canViewVariances = profile?.role === 'admin'
@@ -356,6 +503,7 @@ function StocktakeDetail({ stocktake, onBack, onAdjustInPOS }: { stocktake: Stoc
     ? adminCan('admin_stocktake') && adminCan('admin_adjust_stock_from_stocktake')
     : canManage && hasPermission('can_adjust_stock_from_stocktake');
   const stockAdjustmentsEnabled = settings.stock_adjustments_enabled !== false;
+  const canImportWorkbook = canManage && canAdjustFromStocktake && stockAdjustmentsEnabled;
   const canEditSavedResults = profile?.role !== 'admin' || adminCan('admin_edit_stocktake');
   const [items, setItems] = useState<StocktakeItemRow[]>([]);
   const [products, setProducts] = useState<Record<string, ProductWithStock>>({});
@@ -363,6 +511,7 @@ function StocktakeDetail({ stocktake, onBack, onAdjustInPOS }: { stocktake: Stoc
   const [loading, setLoading] = useState(true);
   const [search, setSearch] = useState('');
   const [status, setStatus] = useState<StocktakeStatus>(stocktake.status);
+  const [adjustmentsPosted, setAdjustmentsPosted] = useState(stocktake.adjustments_posted === true);
   const [notes, setNotes] = useState(stocktake.notes || '');
   const [savingNotes, setSavingNotes] = useState(false);
   const [savingProgress, setSavingProgress] = useState(false);
@@ -376,6 +525,27 @@ function StocktakeDetail({ stocktake, onBack, onAdjustInPOS }: { stocktake: Stoc
   const [draftConflicts, setDraftConflicts] = useState<Set<string>>(new Set());
   const [savingForPOS, setSavingForPOS] = useState(false);
   const [batchModalProduct, setBatchModalProduct] = useState<string | null>(null);
+  const [importPreview, setImportPreview] = useState<StocktakeWorkbookImport | null>(null);
+  const [importFileName, setImportFileName] = useState('');
+  const [importBusy, setImportBusy] = useState(false);
+  const [skipOptionalFields, setSkipOptionalFields] = useState(false);
+  const [importVerified, setImportVerified] = useState(false);
+  const [importReviewTab, setImportReviewTab] = useState<'existing' | 'new'>('existing');
+  const [importReviewIndex, setImportReviewIndex] = useState(0);
+  const [importExistingExpandedKey, setImportExistingExpandedKey] = useState('');
+  const [importNewExpanded, setImportNewExpanded] = useState(false);
+  const [importVerifiedRows, setImportVerifiedRows] = useState<Set<string>>(new Set());
+  const [importActiveSection, setImportActiveSection] = useState<'identity' | 'units' | 'batch' | 'count'>('identity');
+  const [importCompletedSections, setImportCompletedSections] = useState<Set<string>>(new Set());
+  const [importTargetField, setImportTargetField] = useState('');
+  const [importCatalog, setImportCatalog] = useState<Product[]>([]);
+  const [importCategories, setImportCategories] = useState<Category[]>([]);
+  const [importSuppliers, setImportSuppliers] = useState<Supplier[]>([]);
+  const [addProductRowIndex, setAddProductRowIndex] = useState<number | null>(null);
+  const [unresolvedMatchSearch, setUnresolvedMatchSearch] = useState('');
+  const [unresolvedMatchProductId, setUnresolvedMatchProductId] = useState('');
+  const [unresolvedMatchBatchId, setUnresolvedMatchBatchId] = useState('');
+  const importFileRef = useRef<HTMLInputElement>(null);
   const draftKey = `pharmacy:stocktake-draft:${stocktake.id}`;
   const countsRef = useRef<Record<string, string>>({});
   const itemNotesRef = useRef<Record<string, string>>({});
@@ -730,8 +900,440 @@ function StocktakeDetail({ stocktake, onBack, onAdjustInPOS }: { stocktake: Stoc
     }
     if (dirtyRef.current.size > 0) throw new Error('Some counts changed while saving. Wait for the save to finish, then complete the stocktake.');
   };
+  const downloadStocktakeWorkbook = async () => {
+    if (!canImportWorkbook) return;
+    setImportBusy(true);
+    try {
+      await saveDirty();
+      const productIds = itemsRef.current.map((item) => item.product_id);
+      const [batchResult, categoryResult, supplierResult] = await Promise.all([
+        productIds.length ? localDb.from('batches').select('*').in('product_id', productIds).eq('status', 'active') : Promise.resolve({ data: [], error: null }),
+        localDb.from('categories').select('id, name'),
+        localDb.from('suppliers').select('id, name'),
+      ]);
+      if (batchResult.error) throw new Error(batchResult.error.message);
+      if (categoryResult.error) throw new Error(categoryResult.error.message);
+      if (supplierResult.error) throw new Error(supplierResult.error.message);
+      const workbookRows = itemsRef.current.map((item) => {
+        const product = products[item.product_id] || item.product;
+        if (!product) throw new Error('A product in this stocktake is no longer available. Reload the stocktake before downloading a workbook.');
+        return { product, item };
+      });
+      const templateResponse = await fetch(`${import.meta.env.BASE_URL}new-and-existing-blank.xlsx`);
+      if (!templateResponse.ok) throw new Error('The stocktake Excel template could not be loaded. Try again or contact support.');
+      const templateWorkbook = XLSX.read(await templateResponse.arrayBuffer(), { type: 'array', cellStyles: true });
+      const { workbook, lists, rules, dropdownPlacement } = buildStocktakeWorkbook(
+        XLSX, templateWorkbook, stocktake, workbookRows, (batchResult.data || []) as Batch[],
+        (categoryResult.data || []) as Category[], (supplierResult.data || []) as Supplier[], createUuid(),
+      );
+      downloadWorkbookWithDropdowns(XLSX, workbook, `pharmacy-stocktake-${stocktake.reference || stocktake.id}.xlsx`, lists, rules, dropdownPlacement);
+      toast('Stocktake workbook downloaded using the supplied Stocktake, Lists, and Help template.', 'success');
+    } catch (error) {
+      toast(error instanceof Error ? error.message : String(error), 'error');
+    } finally {
+      setImportBusy(false);
+    }
+  };
+  const readStocktakeWorkbook = async (file: File) => {
+    setImportBusy(true);
+    setImportFileName(file.name);
+    try {
+      const contents = await file.arrayBuffer();
+      const workbook = await readStocktakeDocument(file, contents);
+      const productIds = itemsRef.current.map((item) => item.product_id);
+      const [supplierResult, catalogResult, categoryResult, batchResult] = await Promise.all([
+        localDb.from('suppliers').select('id, name'),
+        localDb.from('products').select('*'),
+        localDb.from('categories').select('*').order('name'),
+        productIds.length
+          ? localDb.from('batches').select('*').in('product_id', productIds).eq('status', 'active')
+          : Promise.resolve({ data: [], error: null }),
+      ]);
+      if (supplierResult.error) throw new Error(supplierResult.error.message);
+      if (catalogResult.error) throw new Error(catalogResult.error.message);
+      if (categoryResult.error) throw new Error(categoryResult.error.message);
+      if (batchResult.error) throw new Error(batchResult.error.message);
+      const catalog = (catalogResult.data || []) as Product[];
+      setImportCatalog(catalog);
+      setImportSuppliers((supplierResult.data || []) as Supplier[]);
+      setImportCategories((categoryResult.data || []) as Category[]);
+      const currentBatches = (batchResult.data || []) as Batch[];
+      setBatchDetails((previous) => ({
+        ...previous,
+        ...Object.fromEntries(productIds.map((productId) => [
+          productId,
+          currentBatches.filter((batch) => batch.product_id === productId),
+        ])),
+      }));
+      const productsById = new Map(catalog.map((product) => [product.id, product]));
+      const stocktakeProducts = itemsRef.current.map((item) => {
+        const product = productsById.get(item.product_id) || item.product;
+        if (!product) throw new Error('A product in this stocktake is no longer available. Reload the stocktake and upload again.');
+        return { product, item };
+      });
+      const preview = parseStocktakeWorkbook(
+        XLSX, workbook, stocktake.id, catalog, (supplierResult.data || []) as Supplier[],
+        {
+          importId: stocktakeWorkbookImportId(stocktake.id, contents),
+          stocktakeProducts,
+          stocktakeBatches: currentBatches,
+        },
+      );
+      preview.mode = 'new_products_only';
+      preview.existingProducts = [];
+      preview.unresolvedExistingRows = [];
+      preview.existingProductCount = 0;
+      preview.errors = preview.errors.filter((error) =>
+        /New Products/i.test(error)
+        && !/Existing|Current Stock|could not be matched|open stocktake/i.test(error));
+      setSkipOptionalFields(false);
+      setImportVerified(false);
+      setImportVerifiedRows(new Set());
+      setImportCompletedSections(new Set());
+      setImportActiveSection('identity');
+      setImportReviewIndex(0);
+      setImportExistingExpandedKey('');
+      setImportNewExpanded(false);
+      setUnresolvedMatchSearch('');
+      setUnresolvedMatchProductId('');
+      setUnresolvedMatchBatchId('');
+      setImportReviewTab('new');
+      setImportPreview(preview);
+    } catch (error) {
+      toast(error instanceof Error ? error.message : String(error), 'error');
+    } finally {
+      setImportBusy(false);
+    }
+  };
+  const newImportRowCount = importPreview?.newProducts.length || 0;
+  const savedNewCount = [...importVerifiedRows].filter((key) => key.startsWith('new:')).length;
+  const remainingImportCount = Math.max(
+    0,
+    Math.max(0, newImportRowCount - savedNewCount),
+  );
+  const allImportRowsVerified = !!importPreview
+    && importVerifiedRows.size >= newImportRowCount
+    && importPreview.newProducts.every((product) => {
+      const lots = Array.isArray(product.lots) ? product.lots as Record<string, unknown>[] : [];
+      return String(product.name || '').trim() !== ''
+        && String(product.base_unit || '').trim() !== ''
+        && String(product.sell_unit || '').trim() !== ''
+        && String(product.purchase_unit || '').trim() !== ''
+        && Number(product.sell_to_base) > 0
+        && Number(product.purchase_to_base) > 0
+        && String(product.reorder_unit || '').trim() !== ''
+        && Number(product.reorder_to_base) > 0
+        && lots.every((lot) =>
+          lot.initial_quantity != null
+          && String(lot.batch_no || '').trim() !== ''
+          && String(lot.expiry_date || '').trim() !== ''
+        );
+    })
+    && newImportRowCount > 0;
+  const updateExistingImportCount = (entryIndex: number, batchIndex: number, value: string) => {
+    const counted = value.trim() === '' ? 0 : Number(value);
+    if (!Number.isFinite(counted) || counted < 0) return;
+    setImportPreview((preview) => {
+      if (!preview) return preview;
+      return {
+        ...preview,
+        existingProducts: preview.existingProducts.map((entry, entryPosition) => entryPosition !== entryIndex
+          ? entry
+          : {
+              ...entry,
+              batches: entry.batches.map((batch, batchPosition) => batchPosition !== batchIndex
+                ? batch
+                : { ...batch, counted_quantity: counted }),
+            }),
+      };
+    });
+  };
+  const updateNewImportProduct = (index: number, field: string, value: unknown) => {
+    setImportPreview((preview) => {
+      if (!preview) return preview;
+      const next = {
+        ...preview,
+        newProducts: preview.newProducts.map((product, productIndex) =>
+          productIndex === index ? { ...product, [field]: value } : product),
+      };
+      const sourceRow = index + 2;
+      next.errors = next.errors.filter((error) => {
+        if (!error.toLowerCase().includes(`row ${sourceRow}`)) return true;
+        const lower = error.toLowerCase();
+        if (field === 'sell_price') {
+          const raw = value == null ? '' : String(value).trim();
+          const validOptional = raw === '' || /^n\s*\/?\s*a$/i.test(raw) || (Number.isFinite(Number(raw)) && Number(raw) >= 0 && Number(raw) <= 1_000_000_000);
+          return validOptional ? !/selling price/.test(lower) : true;
+        }
+        if (field === 'name') return !/product name|name is required/.test(lower);
+        if (field === 'base_unit') return !/smallest stock unit|base unit/.test(lower);
+        if (field === 'sell_unit') return !/selling unit/.test(lower);
+        if (field === 'purchase_unit') return !/purchase unit/.test(lower);
+        if (field === 'reorder_unit') return !/reorder/.test(lower);
+        if (field === 'sell_to_base') return !/stock units in 1 selling|selling unit/.test(lower);
+        if (field === 'purchase_to_base') return !/stock units in 1 purchase|purchase unit/.test(lower);
+        if (field === 'reorder_to_base') return !/reorder/.test(lower);
+        return true;
+      });
+      return next;
+    });
+  };
+  const updateNewImportLot = (productIndex: number, lotIndex: number, field: string, value: unknown) => {
+    setImportPreview((preview) => {
+      if (!preview) return preview;
+      const next = {
+        ...preview,
+        newProducts: preview.newProducts.map((product, index) => {
+          if (index !== productIndex) return product;
+          const lots = Array.isArray(product.lots) ? product.lots as Record<string, unknown>[] : [];
+          return {
+            ...product,
+            lots: lots.map((lot, lotPosition) =>
+              lotPosition === lotIndex ? { ...lot, [field]: value } : lot),
+          };
+        }),
+      };
+      const sourceRow = productIndex + 2;
+      next.errors = next.errors.filter((error) => {
+        const isRowError = error.includes(`row ${sourceRow}`) || error.includes(`row ${sourceRow + 1}`);
+        if (!isRowError) return true;
+        if (field === 'batch_no') return !/batch|lot/i.test(error);
+        if (field === 'expiry_date') return !/expiry|expiration/i.test(error);
+        if (field === 'sell_price') return !/selling price/i.test(error);
+        if (field === 'sell_to_base') return !/selling unit|stock units in 1 selling/i.test(error);
+        if (field === 'purchase_to_base') return !/purchase unit|stock units in 1 purchase/i.test(error);
+        if (field === 'reorder_to_base') return !/reorder/i.test(error);
+        return true;
+      });
+      return next;
+    });
+  };
+  const saveAndNextImportRow = (key: string) => {
+    setImportVerifiedRows((previous) => {
+      const next = new Set(previous);
+      next.add(key);
+      return next;
+    });
+  };
+  const removeNewImportProduct = async (position: number) => {
+    if (!importPreview) return;
+    const product = importPreview.newProducts[position];
+    if (!product) return;
+    if (!(await confirmDialog({
+      title: 'Delete this new product entry?',
+      message: `${String(product.name || 'This product')} will be removed from this stocktake workbook review. It will not delete any product already in the system.`,
+      confirmLabel: 'Delete entry',
+    }))) return;
+    const sourceRow = Number(product.__source_row || 0);
+    setImportPreview((preview) => {
+      if (!preview) return preview;
+      return {
+        ...preview,
+        newProducts: preview.newProducts.filter((_, index) => index !== position),
+        newProductCount: Math.max(0, preview.newProductCount - 1),
+        errors: sourceRow
+          ? preview.errors.filter((error) => !new RegExp(`New Products row ${sourceRow}(?:\\D|$)`, 'i').test(error))
+          : preview.errors,
+      };
+    });
+    setImportVerifiedRows((previous) => {
+      const next = new Set<string>();
+      previous.forEach((key) => {
+        if (key.startsWith('new:')) {
+          const match = /^new:(\d+)/.exec(key);
+          if (!match) return;
+          const index = Number(match[1]);
+          if (index === position) return;
+          next.add(key.replace(`new:${index}`, `new:${index > position ? index - 1 : index}`));
+        } else {
+          next.add(key);
+        }
+      });
+      return next;
+    });
+    setImportCompletedSections((previous) => {
+      const next = new Set<string>();
+      previous.forEach((key) => {
+        if (key.startsWith('new:')) {
+          const match = /^new:(\d+):(identity|units|batch)$/.exec(key);
+          if (!match) return;
+          const index = Number(match[1]);
+          if (index === position) return;
+          next.add(`new:${index > position ? index - 1 : index}:${match[2]}`);
+        } else {
+          next.add(key);
+        }
+      });
+      return next;
+    });
+    setImportReviewIndex((current) => Math.max(0, Math.min(current, importPreview.newProducts.length - 2)));
+    setImportNewExpanded(false);
+  };
+  const removeUnresolvedExistingImportRow = async (position: number) => {
+    if (!importPreview) return;
+    const row = importPreview.unresolvedExistingRows[position];
+    if (!row) return;
+    if (!(await confirmDialog({
+      title: 'Delete this unresolved entry?',
+      message: `${row.name || 'This uploaded row'} will be removed and will not change stock. No existing product or batch will be deleted.`,
+      confirmLabel: 'Delete entry',
+    }))) return;
+    setImportPreview((preview) => preview ? {
+      ...preview,
+      unresolvedExistingRows: preview.unresolvedExistingRows.filter((_, index) => index !== position),
+    } : preview);
+    setImportReviewIndex((current) => Math.max(0, current));
+    setImportExistingExpandedKey('');
+  };
+  const removeExistingImportBatch = async (entryIndex: number, batchIndex: number) => {
+    if (!importPreview) return;
+    if (!(await confirmDialog({
+      title: 'Delete this Existing entry?',
+      message: 'This batch count will be removed from the stocktake review. It will not change system stock until Apply.',
+      confirmLabel: 'Delete entry',
+    }))) return;
+    setImportPreview((preview) => {
+      if (!preview) return preview;
+      const existingProducts = preview.existingProducts.map((entry, index) => index === entryIndex
+        ? { ...entry, batches: entry.batches.filter((_, index) => index !== batchIndex) }
+        : entry).filter((entry) => entry.batches.length > 0);
+      return {
+        ...preview,
+        existingProducts,
+        existingProductCount: existingProducts.length,
+      };
+    });
+    setImportVerifiedRows((previous) => {
+      const next = new Set(previous);
+      const entry = importPreview.existingProducts[entryIndex];
+      const batch = entry?.batches[batchIndex];
+      if (entry && batch) next.delete(`existing:${entry.product_id}:${batch.batch_id || entryIndex}`);
+      next.forEach((key) => {
+        if (key.startsWith(`existing:${entry?.product_id}:`)) next.delete(key);
+      });
+      if (entry) {
+        const remainingBatches = entry.batches.filter((_, index) => index !== batchIndex);
+        remainingBatches.forEach((remaining, remainingIndex) => {
+          next.add(`existing:${entry.product_id}:${remaining.batch_id || remainingIndex}`);
+        });
+      }
+      return next;
+    });
+    setImportExistingExpandedKey('');
+    setImportReviewIndex(0);
+  };
+  const addUnresolvedRowToNewProducts = (position: number) => {
+    if (!importPreview) return;
+    if (!importPreview.unresolvedExistingRows[position]) return;
+    setAddProductRowIndex(position);
+  };
+  const openOptionalField = (field: string) => {
+    if (!importPreview) return;
+    const position = importPreview.newProducts.findIndex((product) => {
+      if (['batch_no', 'manufacture_date', 'expiry_date'].includes(field)) {
+        const lots = Array.isArray(product.lots) ? product.lots as Record<string, unknown>[] : [];
+        return lots.some((lot) => lot[field] == null || String(lot[field]).trim() === '');
+      }
+      return product[field] == null || String(product[field]).trim() === '';
+    });
+    const resolvedPosition = position >= 0 ? position : 0;
+    const batchFields = new Set(['batch_no', 'manufacture_date', 'expiry_date']);
+    setImportReviewTab('new');
+    setImportReviewIndex(resolvedPosition);
+    setImportActiveSection(batchFields.has(field) ? 'batch' : ['strength', 'generic_name', 'active_ingredient', 'barcode', 'nda_number', 'location', 'status', 'strength'].includes(field) ? 'identity' : 'units');
+    setImportTargetField(field);
+    setImportNewExpanded(true);
+    window.setTimeout(() => {
+      const target = document.querySelector<HTMLInputElement | HTMLSelectElement>(`[data-import-field="${field}"]`);
+      target?.scrollIntoView({ behavior: 'smooth', block: 'center' });
+      target?.focus();
+    }, 80);
+  };
+  const openImportError = (error: string) => {
+    const rowMatch = /(?:New Products|Stocktake) row (\d+)/i.exec(error);
+    const position = rowMatch ? Math.max(0, Number(rowMatch[1]) - 2) : 0;
+    let field = '';
+    let section: 'identity' | 'units' | 'batch' | 'count' = 'identity';
+    const lower = error.toLowerCase();
+    if (/selling price/.test(lower)) { field = 'sell_price'; section = 'units'; }
+    else if (/purchase pack price|wholesale price|last cost|minimum stock|maximum stock/.test(lower)) { field = lower.includes('minimum stock') ? 'min_stock' : lower.includes('maximum stock') ? 'max_stock' : lower.includes('wholesale') ? 'wholesale_price' : lower.includes('purchase pack') ? 'pack_price' : 'purchase_price'; section = 'units'; }
+    else if (/batch|lot/.test(lower)) { field = 'batch_no'; section = 'batch'; }
+    else if (/expiry|expiration/.test(lower)) { field = 'expiry_date'; section = 'batch'; }
+    else if (/manufactur|mfg/.test(lower)) { field = 'manufacture_date'; section = 'batch'; }
+    else if (/selling unit|sell to base|stock units in 1 selling/.test(lower)) { field = lower.includes('stock units') ? 'sell_to_base' : 'sell_unit'; section = 'units'; }
+    else if (/purchase unit|purchase to base|stock units in 1 purchase/.test(lower)) { field = lower.includes('stock units') ? 'purchase_to_base' : 'purchase_unit'; section = 'units'; }
+    else if (/reorder/.test(lower)) { field = lower.includes('stock units') ? 'reorder_to_base' : 'reorder_unit'; section = 'units'; }
+    else if (/barcode/.test(lower)) { field = 'barcode'; section = 'identity'; }
+    else if (/product code|sku/.test(lower)) { field = 'product_code'; section = 'identity'; }
+    else if (/strength|generic name|active ingredient|nda|unbs/.test(lower)) { field = lower.includes('generic') ? 'generic_name' : lower.includes('ingredient') ? 'active_ingredient' : lower.includes('nda') || lower.includes('unbs') ? 'nda_number' : 'strength'; section = 'identity'; }
+    else if (/name|product/.test(lower)) { field = 'name'; section = 'identity'; }
+    if (/existing row|could not be matched|not part of this open stocktake/.test(lower) && importPreview?.unresolvedExistingRows.length) {
+      setImportReviewTab('existing');
+      setImportReviewIndex(0);
+      setImportActiveSection('count');
+      setImportTargetField('');
+      setImportExistingExpandedKey(importPreview.unresolvedExistingRows.length ? 'unresolved:0' : '');
+    } else if (importPreview?.newProducts.length) {
+      setImportReviewTab('new');
+      setImportReviewIndex(Math.min(position, importPreview.newProducts.length - 1));
+      setImportActiveSection(field ? section : 'identity');
+      setImportTargetField(field);
+      setImportNewExpanded(true);
+    }
+    window.setTimeout(() => {
+      const target = document.querySelector<HTMLInputElement | HTMLSelectElement>(`[data-import-field="${field}"]`);
+      target?.scrollIntoView({ behavior: 'smooth', block: 'center' });
+      target?.focus();
+    }, 120);
+  };
+  const applyStocktakeWorkbook = async () => {
+    if (!importPreview || importPreview.errors.length || !canImportWorkbook) return;
+    if (importPreview.optionalFieldsMissing.length && !skipOptionalFields) return;
+    setImportBusy(true);
+    try {
+      await saveDirty();
+      const { data, error } = await localDb.rpc('import_stocktake_workbook', {
+        p_stocktake_id: stocktake.id,
+        p_import_id: importPreview.importId,
+        p_import_mode: 'new_products_only',
+        p_existing_products: [],
+        p_new_products: importPreview.newProducts,
+      });
+      if (error) throw new Error(error.message);
+      setAdjustmentsPosted(true);
+      const skipped = importPreview.optionalFieldsMissing.length > 0 && skipOptionalFields
+        ? ' Blank optional fields were skipped; values provided in the workbook were kept.'
+        : '';
+      if (importPreview.mode === 'new_products_only') {
+        toast(`Added ${data?.new_products?.length || 0} new product(s) with opening stock. Existing stock was not changed; this stocktake remains open.${skipped}`, 'success');
+      } else {
+        setStatus('completed');
+        setSummary(data?.summary || null);
+        dirtyRef.current = new Set();
+        setDirty(new Set());
+        draftRef.current = { items: {} };
+        writeLocalJson(draftKey, { items: {} });
+      }
+      setImportPreview(null);
+      setImportVerified(false);
+      setImportVerifiedRows(new Set());
+      setImportCompletedSections(new Set());
+      setImportActiveSection('identity');
+      setImportReviewIndex(0);
+      setImportExistingExpandedKey('');
+      setImportNewExpanded(false);
+      await loadItems();
+      if (importPreview.mode !== 'new_products_only') {
+        toast(`Stocktake applied: ${data?.updated_products || 0} existing product(s) counted, ${data?.new_products?.length || 0} new product(s) added.${skipped}`, 'success');
+      }
+    } catch (error) {
+      toast(error instanceof Error ? error.message : String(error), 'error');
+    } finally {
+      setImportBusy(false);
+    }
+  };
   const correctFromPOS = async (item: StocktakeItemRow) => {
-    const countOnlyCompleted = status === 'completed' && stocktake.adjustments_posted !== true;
+    const countOnlyCompleted = status === 'completed' && !adjustmentsPosted;
     if (!onAdjustInPOS || !canAdjustFromStocktake || !stockAdjustmentsEnabled || (status !== 'in_progress' && !countOnlyCompleted)) return;
     if (!(await confirmDialog({
       title: 'Correct this quantity in POS?',
@@ -781,7 +1383,7 @@ function StocktakeDetail({ stocktake, onBack, onAdjustInPOS }: { stocktake: Stoc
   };
   const completeStocktake = async () => {
     const message = (
-      <div className="space-y-2">
+      <div className="grid grid-cols-1 gap-2">
         <p>{stats.counted} of {stats.total} products counted{stats.counted < stats.total ? ' - uncounted products are left unchanged' : ''}.</p>
         <p><strong>{stats.shortageCount}</strong> shortage(s) and <strong>{stats.surplusCount}</strong> surplus(es) will be recorded only. Inventory changes only when you use Correct in POS on a variance row.</p>
         <p className="text-slate-500">The stocktake is then locked. You can still correct a recorded variance in POS if your account permits it.</p>
@@ -822,7 +1424,7 @@ function StocktakeDetail({ stocktake, onBack, onAdjustInPOS }: { stocktake: Stoc
   };
 
   const isLocked = status === 'completed' || status === 'cancelled';
-  const canLaunchPOS = !!onAdjustInPOS && (status === 'in_progress' || (status === 'completed' && stocktake.adjustments_posted !== true));
+  const canLaunchPOS = !!onAdjustInPOS && (status === 'in_progress' || (status === 'completed' && !adjustmentsPosted));
   const canCorrectInPOS = canLaunchPOS && stockAdjustmentsEnabled && canAdjustFromStocktake;
   const showQuickActions = !isLocked;
   const showPOSCorrectionColumn = canViewVariances && filterMode === 'variances';
@@ -869,13 +1471,36 @@ function StocktakeDetail({ stocktake, onBack, onAdjustInPOS }: { stocktake: Stoc
   return (
     <div>
       {/* Top bar */}
-      <div className="flex flex-col sm:flex-row sm:items-center gap-3 mb-4">
-        <Button variant="ghost" size="sm" onClick={onBack} className="shrink-0"><ArrowLeft size={16} /> Back</Button>
-        <div className="flex-1 min-w-0">
-          <h1 className="text-2xl font-bold text-gray-900 tracking-tight">{stocktake.reference}</h1>
-          <p className="text-sm text-gray-500">Created {formatDateTime(stocktake.created_at)}</p>
+      <div className="flex flex-col gap-3 mb-4">
+        <div className="flex items-start gap-3 min-w-0">
+          <Button variant="ghost" size="sm" onClick={onBack} className="shrink-0"><ArrowLeft size={16} /> Back</Button>
+          <div className="min-w-0 flex-1">
+            <h1 className="text-2xl font-bold text-gray-900 tracking-tight break-words">{stocktake.reference}</h1>
+            <p className="text-sm text-gray-500">Created {formatDateTime(stocktake.created_at)}</p>
+          </div>
         </div>
-        <div className="flex items-center gap-2 flex-wrap">
+        <div className="flex flex-wrap items-center gap-2">
+          {!isLocked && canImportWorkbook && (
+            <>
+              <Button variant="outline" onClick={() => void downloadStocktakeWorkbook()} disabled={importBusy || loading}>
+                <FileSpreadsheet size={16} /> {importBusy ? 'Preparing…' : 'Download Excel sheet'}
+              </Button>
+              <Button variant="outline" onClick={() => importFileRef.current?.click()} disabled={importBusy || loading}>
+                <Upload size={16} /> Upload completed sheet or document
+              </Button>
+              <input
+                ref={importFileRef}
+                type="file"
+                accept=".xlsx,.xls,.xlsm,.xlsb,.csv,.txt,.docx,.pdf,application/vnd.openxmlformats-officedocument.spreadsheetml.sheet,application/vnd.ms-excel,text/csv,text/plain,application/pdf,application/vnd.openxmlformats-officedocument.wordprocessingml.document"
+                className="hidden"
+                onChange={(event) => {
+                  const file = event.target.files?.[0];
+                  event.target.value = '';
+                  if (file) void readStocktakeWorkbook(file);
+                }}
+              />
+            </>
+          )}
           {canExport && <ExportMenu baseName={`stocktake-${stocktake.reference}`} columns={exportCols} rows={exportRows} options={{ title: `Stocktake ${stocktake.reference}`, sheetName: 'Stocktake', summary: [
             { label: 'Products', value: String(stats.total) },
             { label: 'Counted', value: `${stats.counted}/${stats.total}` },
@@ -1224,6 +1849,801 @@ function StocktakeDetail({ stocktake, onBack, onAdjustInPOS }: { stocktake: Stoc
           </div>
         )}
       </Card>
+
+      {importPreview && (
+        <Modal
+          open
+          onClose={() => {
+            setImportPreview(null);
+            setImportVerified(false);
+            setImportVerifiedRows(new Set());
+            setImportCompletedSections(new Set());
+            setImportActiveSection('identity');
+            setImportReviewIndex(0);
+            setImportExistingExpandedKey('');
+            setImportNewExpanded(false);
+          }}
+          title="Review stocktake workbook"
+          subtitle={importFileName}
+          size="xl"
+          footer={(
+            <>
+              <Button variant="secondary" onClick={() => {
+                setImportPreview(null);
+                setImportVerified(false);
+                setImportVerifiedRows(new Set());
+                setImportCompletedSections(new Set());
+                setImportActiveSection('identity');
+                setImportReviewIndex(0);
+              }}>Cancel</Button>
+              <Button
+                onClick={() => void applyStocktakeWorkbook()}
+                disabled={importBusy || !importVerified || !allImportRowsVerified || importPreview.errors.length > 0
+                  || (importPreview.optionalFieldsMissing.length > 0 && !skipOptionalFields)}
+              >
+                {importBusy ? 'Applying…' : importPreview.mode === 'new_products_only'
+                  ? `Add new products${importPreview.optionalFieldsMissing.length && !skipOptionalFields ? ' (confirm blank-field skip)' : ''}`
+                  : `Apply counts and add products${importPreview.optionalFieldsMissing.length && !skipOptionalFields ? ' (confirm blank-field skip)' : ''}`}
+              </Button>
+            </>
+          )}
+        >
+          <div className="space-y-4">
+            <div className="rounded-lg border border-amber-200 bg-amber-50 p-3 text-sm text-amber-900">
+              <p className="font-semibold">
+                Applying this workbook adds only new products with their opening counted quantities. Existing stock and counts are not changed.
+              </p>
+              <p className="mt-1">Only rows on the New Products sheet are reviewed and added.</p>
+            </div>
+            <div className="grid grid-cols-1 gap-3">
+              <StatPill label="New products to add" value={String(importPreview.newProductCount)} tone={importPreview.newProductCount ? 'emerald' : 'gray'} />
+            </div>
+            <div className="flex items-center justify-between rounded-xl border border-slate-200 bg-slate-50 px-4 py-3">
+              <div>
+                <div className="text-xs font-medium uppercase tracking-wide text-slate-500">New products left to review</div>
+                <div className="mt-0.5 text-sm text-slate-600">Open one product, complete the required fields, then confirm</div>
+              </div>
+              <div className="text-3xl font-semibold tabular-nums text-slate-800" aria-live="polite">
+                {remainingImportCount}
+              </div>
+            </div>
+            <div className="flex gap-2 border-b border-slate-200" role="tablist" aria-label="Stocktake review groups">
+              <button
+                type="button"
+                role="tab"
+                aria-selected={importReviewTab === 'new'}
+                className={`border-b-2 px-4 py-2 text-sm font-medium ${importReviewTab === 'new' ? 'border-brand-600 text-brand-700' : 'border-transparent text-slate-500 hover:text-slate-800'}`}
+                onClick={() => { setImportReviewTab('new'); setImportReviewIndex(0); setImportNewExpanded(false); setImportActiveSection('identity'); }}
+              >
+                New products ({Math.max(0, newImportRowCount - savedNewCount)} left)
+              </button>
+            </div>
+            {importReviewTab === 'existing' && (importPreview.unresolvedExistingRows?.length || 0) > 0 && (() => {
+              const unresolved = importPreview.unresolvedExistingRows;
+              const position = Math.min(importReviewIndex, unresolved.length - 1);
+              const row = unresolved[position];
+              const search = unresolvedMatchSearch.trim().toLowerCase();
+              const matches = importCatalog.filter((product) => !search || [product.name, product.generic_name, product.brand_name, product.strength, product.product_code, product.barcode]
+                .some((value) => String(value || '').toLowerCase().includes(search))).slice(0, 50);
+              const selectedProduct = importCatalog.find((product) => product.id === unresolvedMatchProductId);
+              const openItem = selectedProduct ? itemsRef.current.find((item) => item.product_id === selectedProduct.id) : undefined;
+              const batches = selectedProduct ? batchDetails[selectedProduct.id] || [] : [];
+              const selectedBatch = batches.find((batch) => batch.id === unresolvedMatchBatchId);
+              const counted = row.counted_quantity;
+              const productError = unresolvedMatchProductId && !openItem ? 'This product is not part of the open stocktake. Choose an existing stocktake product.' : '';
+              const batchError = openItem && batches.length > 1 && !selectedBatch ? 'Choose the batch / lot number for this counted quantity.' : '';
+              return (
+                <>
+                  <div className="grid grid-cols-1 gap-2">
+                    {unresolved.map((unresolvedRow, unresolvedPosition) => {
+                      const rowKey = `unresolved:${unresolvedPosition}`;
+                      const expanded = importExistingExpandedKey === rowKey;
+                      return (
+                        <div key={`${rowKey}-${unresolvedRow.source_row}`} style={{ gridRow: unresolvedPosition * 2 + 1 }}>
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setImportReviewIndex(unresolvedPosition);
+                            setImportExistingExpandedKey(expanded ? '' : rowKey);
+                            setImportActiveSection('count');
+                          }}
+                          className={`flex w-full items-center gap-3 rounded-lg border px-3 py-2.5 text-left transition ${
+                            expanded
+                              ? 'border-amber-400 bg-amber-50 shadow-[0_0_0_2px_rgba(251,191,36,0.18)]'
+                              : 'border-slate-200 bg-white hover:border-indigo-300 hover:bg-indigo-50/40'
+                          }`}
+                          aria-expanded={expanded}
+                        >
+                          <div className="min-w-0 flex-1">
+                            <div className="truncate text-sm font-semibold text-slate-900">{unresolvedRow.name || 'Unnamed product'}</div>
+                            <div className="mt-0.5 truncate text-xs text-slate-500">
+                              {[unresolvedRow.strength, unresolvedRow.code || unresolvedRow.barcode, unresolvedRow.batch_no].filter(Boolean).join(' · ') || `Workbook row ${unresolvedRow.source_row}`}
+                            </div>
+                          </div>
+                          <span className="whitespace-nowrap rounded-full bg-amber-100 px-2 py-1 text-xs font-semibold text-amber-800">Needs matching</span>
+                          <ChevronDown size={16} className={`shrink-0 text-slate-400 transition ${expanded ? 'rotate-180' : ''}`} />
+                        </button>
+                        </div>
+                      );
+                    })}
+                  {importExistingExpandedKey.startsWith('unresolved:') && (
+                    <div style={{ gridRow: position * 2 + 2 }}>
+                    <section className="mt-3 rounded-xl border border-amber-300 bg-amber-50/40 p-4" role="alert">
+                  <div className="mb-3 flex items-start justify-between gap-3">
+                    <div>
+                      <h3 className="text-sm font-semibold text-slate-900">Resolve Existing product row {row.source_row}</h3>
+                      <p className="mt-1 text-xs text-slate-600">Search the system and confirm the exact product and batch for this uploaded row.</p>
+                    </div>
+                    <span className="rounded-full border border-indigo-200 bg-indigo-50 px-3 py-1 text-xs font-bold text-indigo-800" aria-live="polite">
+                      {position + 1} of {unresolved.length} unresolved
+                    </span>
+                  </div>
+                  <div className="rounded-lg border border-amber-200 bg-white p-3">
+                    <div className="grid grid-cols-1 gap-3 sm:grid-cols-3">
+                      <div><div className="text-xs text-slate-500">Uploaded product</div><strong>{row.name || 'Unnamed product'}</strong>{row.strength && <div className="text-xs text-slate-500">{row.strength}</div>}</div>
+                      <div><div className="text-xs text-slate-500">Code / barcode</div><strong>{row.code || row.barcode || 'Not provided'}</strong></div>
+                      <div><div className="text-xs text-slate-500">Batch / counted quantity</div><strong>{row.batch_no || 'No batch shown'} · {counted == null ? 'Not provided' : counted}</strong></div>
+                    </div>
+                  </div>
+                  <div className="mt-3 grid grid-cols-1 gap-3 sm:grid-cols-2">
+                    <label className="text-xs font-medium text-slate-700">Search system products
+                      <input autoFocus value={unresolvedMatchSearch} onChange={(event) => setUnresolvedMatchSearch(event.target.value)} placeholder="Name, strength, code or barcode" className="mt-1 w-full rounded-md border border-slate-300 px-3 py-2 text-sm" />
+                    </label>
+                    <label className="text-xs font-medium text-slate-700">Match to system product
+                      <select value={unresolvedMatchProductId} onChange={(event) => { setUnresolvedMatchProductId(event.target.value); setUnresolvedMatchBatchId(''); }} className="mt-1 w-full rounded-md border border-slate-300 px-3 py-2 text-sm">
+                        <option value="">Choose a product…</option>
+                        {matches.map((product) => <option key={product.id} value={product.id}>{product.name}{product.strength ? ` · ${product.strength}` : ''}{product.product_code ? ` · ${product.product_code}` : ''}</option>)}
+                      </select>
+                    </label>
+                  </div>
+                  {selectedProduct && openItem && <label className="mt-3 block text-xs font-medium text-slate-700">Batch / lot
+                    <select value={unresolvedMatchBatchId} onChange={(event) => setUnresolvedMatchBatchId(event.target.value)} className="mt-1 w-full rounded-md border border-slate-300 px-3 py-2 text-sm" disabled={batches.length === 0}>
+                      <option value="">Choose a batch…</option>
+                      {batches.map((batch) => <option key={batch.id} value={batch.id}>{batch.batch_no || 'Untracked batch'}{batch.expiry_date ? ` · expires ${formatDate(batch.expiry_date)}` : ''}</option>)}
+                    </select>
+                  </label>}
+                  {(productError || batchError) && <p className="mt-2 rounded-md border border-red-200 bg-red-50 px-3 py-2 text-xs text-red-700">{productError || batchError}</p>}
+                  <div className="mt-4 flex flex-wrap justify-end gap-2">
+                    <Button size="sm" variant="outline" onClick={() => void removeUnresolvedExistingImportRow(position)}>Delete entry</Button>
+                    {canImportWorkbook && (
+                      <Button
+                        size="sm"
+                        variant="outline"
+                        onClick={() => addUnresolvedRowToNewProducts(position)}
+                      >
+                        Add to Products
+                      </Button>
+                    )}
+                    <Button size="sm" disabled={!selectedProduct || !openItem || (batches.length > 1 && !selectedBatch) || counted == null || counted < 0} onClick={() => {
+                      if (!selectedProduct || !openItem) return;
+                      const batch = batches.length === 1 ? batches[0] : selectedBatch;
+                      if (batches.length > 1 && !batch) return;
+                      setImportPreview((preview) => {
+                        if (!preview) return preview;
+                        const expected = Number(batch?.quantity_base || 0);
+                        const existing = preview.existingProducts.find((entry) => entry.product_id === selectedProduct.id);
+                        const batchEntry = { batch_id: batch?.id || null, expected_quantity: expected, counted_quantity: counted || 0 };
+                        return {
+                          ...preview,
+                          mode: 'existing_products',
+                          unresolvedExistingRows: preview.unresolvedExistingRows.filter((_, index) => index !== position),
+                          existingProducts: existing
+                            ? preview.existingProducts.map((entry) => entry.product_id === selectedProduct.id ? { ...entry, batches: [...entry.batches, batchEntry] } : entry)
+                            : [...preview.existingProducts, { product_id: selectedProduct.id, stocktake_item_id: openItem.id, expected_revision: Number(openItem.revision || 0), batches: [batchEntry] }],
+                          existingProductCount: existing ? preview.existingProductCount : preview.existingProductCount + 1,
+                        };
+                      });
+                      setUnresolvedMatchSearch('');
+                      setUnresolvedMatchProductId('');
+                      setUnresolvedMatchBatchId('');
+                      setImportReviewIndex(Math.max(0, position));
+                      setImportVerifiedRows((previous) => new Set(previous).add(`existing:${selectedProduct.id}:${batch?.id || 'untracked'}`));
+                    }}>{position < unresolved.length - 1 ? 'Resolve, confirm & go to next' : 'Resolve, confirm & finish'}</Button>
+                  </div>
+                    </section>
+                    </div>
+                  )}
+                  </div>
+                </>
+              );
+            })()}
+            {importReviewTab === 'existing' && (importPreview.unresolvedExistingRows?.length || 0) === 0 && importPreview.existingProducts.length > 0 && (() => {
+              const rows = importPreview.existingProducts.flatMap((entry, entryIndex) =>
+                entry.batches.map((batch, batchIndex) => ({ entry, batch, entryIndex, batchIndex })));
+              const position = Math.min(importReviewIndex, rows.length - 1);
+              const current = rows[position];
+              const product = current ? products[current.entry.product_id] : undefined;
+              const key = current ? `existing:${current.entry.product_id}:${current.batch.batch_id || position}` : '';
+              const verified = importVerifiedRows.has(key);
+              const batchDetailsForProduct = current ? batchDetails[current.entry.product_id] || [] : [];
+              const matchedBatch = current?.batch.batch_id
+                ? batchDetailsForProduct.find((detail) => detail.id === current?.batch.batch_id)
+                : undefined;
+              const batchName = current?.batch.batch_no || matchedBatch?.batch_no || (current?.batch.batch_id ? `Batch ${current.batch.batch_id.slice(0, 8)}` : 'Untracked stock');
+              const expiry = current?.batch.expiry_date || matchedBatch?.expiry_date;
+              const difference = current ? current.batch.counted_quantity - current.batch.expected_quantity : 0;
+              return (
+                <>
+                  <div className="grid grid-cols-1 gap-2">
+                    {rows.map((listRow, listPosition) => {
+                      const listProduct = products[listRow.entry.product_id];
+                      const listKey = `existing:${listRow.entryIndex}:${listRow.batchIndex}`;
+                      const expanded = importExistingExpandedKey === listKey;
+                      const listVerified = importVerifiedRows.has(`existing:${listRow.entry.product_id}:${listRow.batch.batch_id || listPosition}`);
+                      const listBatchDetails = batchDetails[listRow.entry.product_id] || [];
+                      const listMatchedBatch = listRow.batch.batch_id
+                        ? listBatchDetails.find((detail) => detail.id === listRow.batch.batch_id)
+                        : undefined;
+                      const listBatchName = listRow.batch.batch_no || listMatchedBatch?.batch_no || 'Untracked stock';
+                      return (
+                        <div key={listKey} style={{ gridRow: listPosition * 2 + 1 }}>
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setImportReviewIndex(listPosition);
+                            setImportExistingExpandedKey(expanded ? '' : listKey);
+                            setImportActiveSection('count');
+                          }}
+                          className={`flex w-full items-center gap-3 rounded-lg border px-3 py-2.5 text-left transition ${
+                            expanded
+                              ? 'border-indigo-400 bg-indigo-50 shadow-[0_0_0_2px_rgba(99,102,241,0.10)]'
+                              : 'border-slate-200 bg-white hover:border-indigo-300 hover:bg-indigo-50/40'
+                          }`}
+                          aria-expanded={expanded}
+                        >
+                          <div className="min-w-0 flex-1">
+                            <div className="truncate text-sm font-semibold text-slate-900">{listProduct?.name || `Product ${listRow.entry.product_id.slice(0, 8)}`}</div>
+                            <div className="mt-0.5 truncate text-xs text-slate-500">
+                              {[listBatchName, `${formatNumber(listRow.batch.counted_quantity)} counted`].filter(Boolean).join(' · ')}
+                            </div>
+                          </div>
+                          {listVerified
+                            ? <span className="whitespace-nowrap rounded-full bg-emerald-100 px-2 py-1 text-xs font-semibold text-emerald-800">Confirmed</span>
+                            : <span className="whitespace-nowrap rounded-full bg-amber-100 px-2 py-1 text-xs font-semibold text-amber-800">Needs confirmation</span>}
+                          <ChevronDown size={16} className={`shrink-0 text-slate-400 transition ${expanded ? 'rotate-180' : ''}`} />
+                        </button>
+                        </div>
+                      );
+                    })}
+                  {importExistingExpandedKey === (current ? `existing:${current.entryIndex}:${current.batchIndex}` : '') && (
+                    <div style={{ gridRow: position * 2 + 2 }}>
+                <section aria-labelledby="stocktake-existing-review-title" className="mt-3 rounded-xl border border-slate-200 p-4">
+                  <div className="mb-3 flex items-start justify-between gap-3">
+                    <div>
+                      <h3 id="stocktake-existing-review-title" className="text-sm font-semibold text-gray-900">Verify existing product and batch count</h3>
+                      <p className="mt-1 text-xs text-slate-500">Product {position + 1} of {rows.length}</p>
+                    </div>
+                    {verified ? <span className="rounded-full bg-emerald-100 px-2 py-1 text-xs font-semibold text-emerald-800">Saved / confirmed</span> : <span className="rounded-full bg-amber-100 px-2 py-1 text-xs font-semibold text-amber-800">Needs confirmation</span>}
+                  </div>
+                  {current && <>
+                    <div className="rounded-lg bg-slate-50 p-3">
+                      <div className="font-semibold text-slate-900">{product?.name || `Product ${current.entry.product_id.slice(0, 8)}`}</div>
+                      <div className="mt-1 text-xs text-slate-500">{[product?.strength, product?.dosage_form, product?.product_code].filter(Boolean).join(' · ') || current.entry.product_id}</div>
+                    </div>
+                    <div className="mt-3 grid grid-cols-1 gap-3 sm:grid-cols-3">
+                      <div className="rounded-lg border border-slate-200 p-3"><div className="text-xs text-slate-500">Batch / expiry</div><strong className="text-sm">{batchName}</strong>{expiry && <div className="text-xs text-slate-500">Expires {formatDate(expiry)}</div>}</div>
+                      <div className="rounded-lg border border-slate-200 p-3"><div className="text-xs text-slate-500">System stock</div><strong>{formatNumber(current.batch.expected_quantity)} {product?.base_unit || ''}</strong></div>
+                      <label className="rounded-lg border border-brand-200 bg-brand-50/30 p-3">
+                        <span className="block text-xs font-medium text-slate-700">Counted quantity</span>
+                        <input
+                          type="number"
+                          min="0"
+                          value={String(current.batch.counted_quantity)}
+                          onChange={(event) => updateExistingImportCount(current.entryIndex, current.batchIndex, event.target.value)}
+                          className="mt-1 w-full rounded-md border border-slate-300 px-3 py-2 text-right font-semibold"
+                        />
+                      </label>
+                    </div>
+                    <div className={`mt-3 text-sm ${difference < 0 ? 'text-red-700' : difference > 0 ? 'text-amber-700' : 'text-slate-600'}`}>
+                      Difference: {difference > 0 ? '+' : ''}{formatNumber(difference)} {product?.base_unit || ''}
+                    </div>
+                    <div className="mt-4 flex items-center justify-between gap-2">
+                      <div className="flex gap-2">
+                        <Button size="sm" variant="secondary" disabled={position === 0} onClick={() => setImportReviewIndex(position - 1)}>Previous</Button>
+                        <Button size="sm" variant="outline" onClick={() => void removeExistingImportBatch(current.entryIndex, current.batchIndex)}>Delete entry</Button>
+                      </div>
+                      <Button size="sm" onClick={() => {
+                        saveAndNextImportRow(key);
+                        if (position < rows.length - 1) {
+                          const next = rows[position + 1];
+                          setImportReviewIndex(position + 1);
+                          setImportExistingExpandedKey(`existing:${next.entryIndex}:${next.batchIndex}`);
+                        } else if (newImportRowCount > 0) {
+                          setImportReviewTab('new');
+                          setImportReviewIndex(0);
+                          setImportExistingExpandedKey('');
+                          setImportNewExpanded(false);
+                        }
+                      }}>{verified ? 'Saved — continue' : 'Confirm and save'}{position < rows.length - 1 || newImportRowCount > 0 ? ' & next' : ''}</Button>
+                    </div>
+                  </>}
+                </section>
+                  </div>
+                  )}
+                  </div>
+                </>
+              );
+            })()}
+            {importReviewTab === 'existing' && (importPreview.unresolvedExistingRows?.length || 0) === 0 && importPreview.existingProducts.length === 0 && (
+              <div className="rounded-lg border border-slate-200 p-4 text-sm text-slate-600">
+                No uploaded rows safely matched the open stocktake. Existing products remain unchanged.
+              </div>
+            )}
+            {importReviewTab === 'new' && importPreview.newProducts.length > 0 && (() => {
+              const position = Math.min(importReviewIndex, importPreview.newProducts.length - 1);
+              const product = importPreview.newProducts[position];
+              const lots = Array.isArray(product.lots) ? product.lots as Record<string, unknown>[] : [];
+              const key = `new:${position}`;
+              const verified = importVerifiedRows.has(key);
+              const targetOtherCount = importTargetField
+                ? importPreview.newProducts.filter((candidate, candidateIndex) => {
+                    if (candidateIndex === position) return false;
+                    if (['batch_no', 'manufacture_date', 'expiry_date'].includes(importTargetField)) {
+                      const lots = Array.isArray(candidate.lots) ? candidate.lots as Record<string, unknown>[] : [];
+                      return lots.some((lot) => lot[importTargetField] == null || String(lot[importTargetField]).trim() === '');
+                    }
+                    return candidate[importTargetField] == null || String(candidate[importTargetField]).trim() === '';
+                  }).length
+                : 0;
+              const complete = String(product.name || '').trim() !== ''
+                && String(product.base_unit || '').trim() !== ''
+                && String(product.sell_unit || '').trim() !== ''
+                && String(product.purchase_unit || '').trim() !== ''
+                && Number(product.sell_to_base) > 0
+                && Number(product.purchase_to_base) > 0
+                && String(product.reorder_unit || '').trim() !== ''
+                && Number(product.reorder_to_base) > 0
+                && lots.every((lot) =>
+                  lot.initial_quantity != null
+                  && String(lot.batch_no || '').trim() !== ''
+                  && String(lot.expiry_date || '').trim() !== ''
+                );
+              const identityComplete = String(product.name || '').trim() !== ''
+                && String(product.base_unit || '').trim() !== '';
+              const unitsComplete = String(product.sell_unit || '').trim() !== ''
+                && Number(product.sell_to_base) > 0
+                && String(product.purchase_unit || '').trim() !== ''
+                && Number(product.purchase_to_base) > 0
+                && String(product.reorder_unit || '').trim() !== ''
+                && Number(product.reorder_to_base) > 0;
+              const batchComplete = lots.every((lot) =>
+                lot.initial_quantity != null
+                && String(lot.batch_no || '').trim() !== ''
+                && String(lot.expiry_date || '').trim() !== ''
+              );
+              return (
+                <>
+                  <div className="space-y-2">
+                    {importPreview.newProducts.map((listProduct, listPosition) => {
+                      const listLots = Array.isArray(listProduct.lots) ? listProduct.lots as Record<string, unknown>[] : [];
+                      const listComplete = String(listProduct.name || '').trim() !== ''
+                        && String(listProduct.base_unit || '').trim() !== ''
+                        && String(listProduct.sell_unit || '').trim() !== ''
+                        && String(listProduct.purchase_unit || '').trim() !== ''
+                        && Number(listProduct.sell_to_base) > 0
+                        && Number(listProduct.purchase_to_base) > 0
+                        && String(listProduct.reorder_unit || '').trim() !== ''
+                        && Number(listProduct.reorder_to_base) > 0
+                        && listLots.every((lot) => lot.initial_quantity != null && String(lot.batch_no || '').trim() !== '' && String(lot.expiry_date || '').trim() !== '');
+                      const expanded = importNewExpanded && position === listPosition;
+                      const confirmed = importVerifiedRows.has(`new:${listPosition}`);
+                      return (
+                        <div key={`new-row-${listPosition}`} style={{ gridRow: listPosition * 2 + 1 }}>
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setImportReviewIndex(listPosition);
+                            setImportNewExpanded(expanded ? false : true);
+                            setImportActiveSection('identity');
+                            setImportTargetField('');
+                          }}
+                          className={`flex w-full items-center gap-3 rounded-lg border px-3 py-2.5 text-left transition ${
+                            expanded
+                              ? 'border-indigo-400 bg-indigo-50 shadow-[0_0_0_2px_rgba(99,102,241,0.10)]'
+                              : 'border-slate-200 bg-white hover:border-indigo-300 hover:bg-indigo-50/40'
+                          }`}
+                          aria-expanded={expanded}
+                        >
+                          <div className="min-w-0 flex-1">
+                            <div className="truncate text-sm font-semibold text-slate-900">{String(listProduct.name || 'Unnamed product')}</div>
+                            <div className="mt-0.5 truncate text-xs text-slate-500">
+                              {[listProduct.strength, listProduct.product_code || listProduct.barcode].filter(Boolean).map(String).join(' · ') || `New product ${listPosition + 1}`}
+                            </div>
+                          </div>
+                          {confirmed
+                            ? <span className="whitespace-nowrap rounded-full bg-emerald-100 px-2 py-1 text-xs font-semibold text-emerald-800">Confirmed</span>
+                            : <span className={`whitespace-nowrap rounded-full px-2 py-1 text-xs font-semibold ${listComplete ? 'bg-blue-100 text-blue-800' : 'bg-amber-100 text-amber-800'}`}>{listComplete ? 'Complete' : 'Needs completion'}</span>}
+                          <ChevronDown size={16} className={`shrink-0 text-slate-400 transition ${expanded ? 'rotate-180' : ''}`} />
+                        </button>
+                        </div>
+                      );
+                    })}
+                  {importNewExpanded && (
+                <div style={{ gridRow: position * 2 + 2 }}>
+                <section aria-labelledby="stocktake-new-review-title" className="mt-3 rounded-xl border border-slate-200 p-4">
+                  <div className="mb-3 flex items-start justify-between gap-3">
+                    <div>
+                      <h3 id="stocktake-new-review-title" className="text-sm font-semibold text-gray-900">Review new product</h3>
+                      <p className="mt-1 text-xs text-slate-500">Step {position + 1} of {importPreview.newProducts.length}</p>
+                    </div>
+                    {verified ? <span className="rounded-full bg-emerald-100 px-2 py-1 text-xs font-semibold text-emerald-800">Saved / confirmed</span> : <span className={`rounded-full px-2 py-1 text-xs font-semibold ${complete ? 'bg-blue-100 text-blue-800' : 'bg-amber-100 text-amber-800'}`}>{complete ? 'Complete — confirm' : 'Needs completion'}</span>}
+                  </div>
+                  <div className="mb-3 rounded-xl border border-slate-200 bg-slate-50 p-3">
+                    <div className="text-[0.7rem] font-medium uppercase tracking-wide text-slate-500">Current product</div>
+                    <div className="mt-1 text-base font-medium text-slate-900">{String(product.name || 'Unnamed product')}</div>
+                    <div className="mt-0.5 text-xs text-slate-600">
+                      {[product.strength, product.product_code || product.barcode].filter(Boolean).map(String).join(' · ') || 'Product details'}
+                    </div>
+                  </div>
+                  {importTargetField && targetOtherCount > 0 && (
+                    <div className="mb-3 flex items-center justify-between rounded-lg border border-indigo-200 bg-indigo-50 px-3 py-2">
+                      <span className="text-sm text-indigo-900">Other unresolved products with this field</span>
+                      <span className="rounded-full bg-indigo-600 px-2.5 py-1 text-sm font-bold text-white" aria-live="polite">
+                        {targetOtherCount} remaining
+                      </span>
+                    </div>
+                  )}
+                  <div className="mb-3 grid grid-cols-1 gap-2 sm:grid-cols-3">
+                    {([
+                      ['identity', 'Product identity', identityComplete || importCompletedSections.has(`new:${position}:identity`)],
+                      ['units', 'Quantity units', unitsComplete || importCompletedSections.has(`new:${position}:units`)],
+                      ['batch', 'Batch details', batchComplete || importCompletedSections.has(`new:${position}:batch`)],
+                    ] as const).map(([section, label, done]) => (
+                      <button
+                        type="button"
+                        key={section}
+                        onClick={() => setImportActiveSection(section)}
+                        className={`flex min-h-14 items-center justify-between rounded-xl border-2 px-3 py-2 text-left transition ${
+                          importActiveSection === section
+                            ? 'border-indigo-600 bg-indigo-50 shadow-[0_0_0_3px_rgba(99,102,241,0.10)]'
+                            : done
+                              ? 'border-slate-300 bg-white'
+                              : 'border-slate-200 bg-white hover:border-indigo-300'
+                        }`}
+                      >
+                        <span className="text-sm font-medium text-slate-800">{label}</span>
+                        {done
+                          ? <span className="flex h-6 w-6 items-center justify-center rounded-full bg-slate-600 text-white"><Check size={14} /></span>
+                          : <span className="h-2.5 w-2.5 rounded-full bg-amber-400" />}
+                      </button>
+                    ))}
+                  </div>
+                  <div className={`mb-3 flex flex-wrap items-center justify-between gap-2 rounded-lg border px-3 py-2 ${
+                    (importActiveSection === 'identity' && identityComplete)
+                    || (importActiveSection === 'units' && unitsComplete)
+                    || (importActiveSection === 'batch' && batchComplete)
+                      ? 'border-slate-200 bg-slate-50'
+                      : 'border-indigo-200 bg-indigo-50'
+                  }`} role="status" aria-live="polite">
+                    <div className="text-sm text-slate-700">
+                      {importActiveSection === 'identity' && (
+                        identityComplete ? 'Identity complete. Save and continue to Quantity units.' : 'Complete the red-asterisk fields in Product identity.'
+                      )}
+                      {importActiveSection === 'units' && (
+                        unitsComplete ? 'Quantity units complete. Save and continue to Batch details.' : 'Complete the red-asterisk fields in Quantity units.'
+                      )}
+                      {importActiveSection === 'batch' && (
+                        batchComplete ? 'Batch details complete. Save and confirm this product.' : 'Enter opening quantity, batch number, and expiry date.'
+                      )}
+                    </div>
+                    {importActiveSection === 'identity' && (
+                      <Button size="sm" disabled={!identityComplete} onClick={() => {
+                        setImportCompletedSections((previous) => new Set(previous).add(`new:${position}:identity`));
+                        setImportTargetField('');
+                        setImportActiveSection('units');
+                      }}>Save &amp; open units</Button>
+                    )}
+                    {importActiveSection === 'units' && (
+                      <Button size="sm" disabled={!unitsComplete} onClick={() => {
+                        setImportCompletedSections((previous) => new Set(previous).add(`new:${position}:units`));
+                        setImportTargetField('');
+                        setImportActiveSection('batch');
+                      }}>Save &amp; open batches</Button>
+                    )}
+                    {importActiveSection === 'batch' && (
+                      <Button size="sm" disabled={!batchComplete} onClick={() => {
+                        setImportCompletedSections((previous) => new Set(previous).add(`new:${position}:batch`));
+                        setImportTargetField('');
+                        setImportActiveSection('identity');
+                      }}>Save &amp; confirm product</Button>
+                    )}
+                  </div>
+                  {importActiveSection === 'identity' && <div className="rounded-lg border border-indigo-300 bg-white p-3 ring-2 ring-indigo-100">
+                    <h4 className="mb-3 text-xs font-medium uppercase tracking-wide text-slate-600">Product identity</h4>
+                    <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
+                      <label className="text-xs font-medium text-slate-700" title={fieldHint(true)}>Product name <span className="ml-0.5 text-red-600">*</span>
+                        <input data-import-field="name" title={fieldHint(true)} value={String(product.name || '')} onChange={(event) => updateNewImportProduct(position, 'name', event.target.value)} className={`mt-1 w-full rounded-md border px-3 py-2 text-sm text-slate-900 shadow-sm outline-none focus:border-indigo-500 focus:ring-2 focus:ring-indigo-100 ${blankFieldClass(String(product.name || '').trim() === '', importTargetField === 'name')}`} />
+                      </label>
+                      <label className="text-xs font-medium text-slate-700" title={fieldHint(false)}>
+                        Product code / barcode <span className="ml-1 text-[0.65rem] font-normal text-slate-400">Optional</span>
+                        <input data-import-field="barcode" title={fieldHint(false)} value={String(product.product_code || product.barcode || '')} onChange={(event) => updateNewImportProduct(position, 'barcode', event.target.value)} className={`mt-1 w-full rounded-md border px-3 py-2 text-sm text-slate-900 shadow-sm outline-none focus:border-indigo-500 focus:ring-2 focus:ring-indigo-100 ${blankFieldClass(String(product.product_code || product.barcode || '').trim() === '', importTargetField === 'barcode')}`} />
+                      </label>
+                      <label className="text-xs font-medium text-slate-700" title={fieldHint(false)}>Strength <span className="ml-1 text-[0.65rem] font-normal text-slate-400">Optional</span>
+                        <input data-import-field="strength" title={fieldHint(false)} value={String(product.strength || '')} onChange={(event) => updateNewImportProduct(position, 'strength', event.target.value)} className={`mt-1 w-full rounded-md border px-3 py-2 text-sm text-slate-900 shadow-sm outline-none ${blankFieldClass(String(product.strength || '').trim() === '', importTargetField === 'strength')} focus:border-indigo-600 focus:ring-2 focus:ring-indigo-100`} />
+                      </label>
+                      <label className="text-xs font-medium text-slate-700" title={fieldHint(false)}>Generic name <span className="ml-1 text-[0.65rem] font-normal text-slate-400">Optional</span>
+                        <input data-import-field="generic_name" title={fieldHint(false)} value={String(product.generic_name || '')} onChange={(event) => updateNewImportProduct(position, 'generic_name', event.target.value)} className={`mt-1 w-full rounded-md border px-3 py-2 text-sm text-slate-900 shadow-sm outline-none ${blankFieldClass(String(product.generic_name || '').trim() === '', importTargetField === 'generic_name')} focus:border-indigo-600 focus:ring-2 focus:ring-indigo-100`} />
+                      </label>
+                      <label className="text-xs font-medium text-slate-700" title={fieldHint(false)}>Active ingredient <span className="ml-1 text-[0.65rem] font-normal text-slate-400">Optional</span>
+                        <input data-import-field="active_ingredient" title={fieldHint(false)} value={String(product.active_ingredient || '')} onChange={(event) => updateNewImportProduct(position, 'active_ingredient', event.target.value)} className={`mt-1 w-full rounded-md border px-3 py-2 text-sm text-slate-900 shadow-sm outline-none ${blankFieldClass(String(product.active_ingredient || '').trim() === '', importTargetField === 'active_ingredient')} focus:border-indigo-600 focus:ring-2 focus:ring-indigo-100`} />
+                      </label>
+                      <label className="text-xs font-medium text-slate-700" title={fieldHint(false)}>NDA / UNBS number <span className="ml-1 text-[0.65rem] font-normal text-slate-400">Optional</span>
+                        <input data-import-field="nda_number" title={fieldHint(false)} value={String(product.nda_number || '')} onChange={(event) => updateNewImportProduct(position, 'nda_number', event.target.value)} className={`mt-1 w-full rounded-md border px-3 py-2 text-sm text-slate-900 shadow-sm outline-none ${blankFieldClass(String(product.nda_number || '').trim() === '', importTargetField === 'nda_number')} focus:border-indigo-600 focus:ring-2 focus:ring-indigo-100`} />
+                      </label>
+                      <StocktakeUnitField
+                        key={`base-${position}`}
+                        label="Smallest stock unit"
+                        value={String(product.base_unit || '')}
+                        onChange={(value) => updateNewImportProduct(position, 'base_unit', value)}
+                        field="base_unit"
+                        targetField={importTargetField}
+                      />
+                    </div>
+                  </div>}
+                  {importActiveSection === 'units' && <div className="mt-3 rounded-lg border border-indigo-300 bg-white p-3 ring-2 ring-indigo-100">
+                    <h4 className="mb-3 text-xs font-medium uppercase tracking-wide text-slate-600">Quantity units</h4>
+                    <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
+                      <StocktakeUnitField
+                        key={`sell-${position}`}
+                        label="Selling unit"
+                        value={String(product.sell_unit || '')}
+                        onChange={(value) => updateNewImportProduct(position, 'sell_unit', value)}
+                        field="sell_unit"
+                        targetField={importTargetField}
+                      />
+                      <label className="text-xs font-medium text-slate-700" title={fieldHint(true)}>Stock units in 1 selling unit <span className="ml-0.5 text-red-600">*</span>
+                        <input data-import-field="sell_to_base" type="number" min="1" value={String(product.sell_to_base || '')} onChange={(event) => updateNewImportProduct(position, 'sell_to_base', Number(event.target.value))} className={`mt-1 w-full rounded-md border px-3 py-2 text-sm text-slate-900 shadow-sm outline-none ${blankFieldClass(product.sell_to_base == null || Number(product.sell_to_base) <= 0, importTargetField === 'sell_to_base')} focus:border-indigo-600 focus:ring-2 focus:ring-indigo-100`} />
+                      </label>
+                      <StocktakeUnitField
+                        key={`purchase-${position}`}
+                        label="Purchase unit"
+                        value={String(product.purchase_unit || '')}
+                        onChange={(value) => updateNewImportProduct(position, 'purchase_unit', value)}
+                        field="purchase_unit"
+                        targetField={importTargetField}
+                      />
+                      <label className="text-xs font-medium text-slate-700" title={fieldHint(true)}>Stock units in 1 purchase unit <span className="ml-0.5 text-red-600">*</span>
+                        <input data-import-field="purchase_to_base" type="number" min="1" value={String(product.purchase_to_base || '')} onChange={(event) => updateNewImportProduct(position, 'purchase_to_base', Number(event.target.value))} className={`mt-1 w-full rounded-md border px-3 py-2 text-sm text-slate-900 shadow-sm outline-none ${blankFieldClass(product.purchase_to_base == null || Number(product.purchase_to_base) <= 0, importTargetField === 'purchase_to_base')} focus:border-indigo-600 focus:ring-2 focus:ring-indigo-100`} />
+                      </label>
+                      <StocktakeUnitField
+                        key={`reorder-${position}`}
+                        label="Reorder pack unit"
+                        value={String(product.reorder_unit || product.purchase_unit || '')}
+                        onChange={(value) => {
+                          updateNewImportProduct(position, 'reorder_unit', value);
+                          const conversion = value.toLowerCase() === String(product.base_unit || '').toLowerCase() ? 1
+                            : value.toLowerCase() === String(product.sell_unit || '').toLowerCase() ? Number(product.sell_to_base || 1)
+                              : value.toLowerCase() === String(product.purchase_unit || '').toLowerCase() ? Number(product.purchase_to_base || 1)
+                                : Number(product.reorder_to_base || 1);
+                          updateNewImportProduct(position, 'reorder_to_base', conversion);
+                        }}
+                        field="reorder_unit"
+                        targetField={importTargetField}
+                      />
+                      <label className="text-xs font-medium text-slate-700" title={fieldHint(true)}>Stock units in 1 reorder pack <span className="ml-0.5 text-red-600">*</span>
+                        <input data-import-field="reorder_to_base" type="number" min="1" value={String(product.reorder_to_base || '')} onChange={(event) => updateNewImportProduct(position, 'reorder_to_base', Number(event.target.value))} className={`mt-1 w-full rounded-md border px-3 py-2 text-sm text-slate-900 shadow-sm outline-none ${blankFieldClass(product.reorder_to_base == null || Number(product.reorder_to_base) <= 0, importTargetField === 'reorder_to_base')} focus:border-indigo-600 focus:ring-2 focus:ring-indigo-100`} />
+                      </label>
+                      <label className="text-xs font-medium text-slate-700" title={fieldHint(false)}>Selling price per selling unit <span className="ml-1 text-[0.65rem] font-normal text-slate-400">Optional</span>
+                        <input data-import-field="sell_price" type="number" min="0" step="0.01" value={String(product.sell_price ?? '')} onChange={(event) => updateNewImportProduct(position, 'sell_price', event.target.value === '' ? null : Number(event.target.value))} className={`mt-1 w-full rounded-md border px-3 py-2 text-sm text-slate-900 shadow-sm outline-none ${blankFieldClass(product.sell_price == null || String(product.sell_price).trim() === '', importTargetField === 'sell_price')} focus:border-indigo-600 focus:ring-2 focus:ring-indigo-100`} />
+                      </label>
+                    </div>
+                  </div>}
+                  {importActiveSection === 'batch' && lots.length > 0 && <div className="mt-3 rounded-lg border border-indigo-300 bg-white p-3 ring-2 ring-indigo-100">
+                    <h4 className="mb-3 text-xs font-medium uppercase tracking-wide text-slate-600">Batch details and opening quantity</h4>
+                    <div className="space-y-2">
+                    {lots.map((lot, lotIndex) => (
+                      <div key={lotIndex} className="grid grid-cols-1 gap-2 rounded-lg border border-slate-200 p-3 sm:grid-cols-4">
+                        <label className="text-xs font-medium text-slate-700" title={fieldHint(true)}>Batch / lot <span className="ml-0.5 text-red-600">*</span>
+                          <input data-import-field="batch_no" title={fieldHint(true)} value={String(lot.batch_no || '')} onChange={(event) => updateNewImportLot(position, lotIndex, 'batch_no', event.target.value)} className={`mt-1 w-full rounded-md border px-2 py-2 text-sm text-slate-900 shadow-sm outline-none ${blankFieldClass(String(lot.batch_no || '').trim() === '', importTargetField === 'batch_no')} focus:border-indigo-600 focus:ring-2 focus:ring-indigo-100`} />
+                        </label>
+                        <label className="text-xs font-medium text-slate-700" title={fieldHint(true)}>Opening quantity <span className="ml-0.5 text-red-600">*</span>
+                          <input data-import-field="initial_quantity" type="number" min="0" value={String(lot.initial_quantity ?? '')} onChange={(event) => updateNewImportLot(position, lotIndex, 'initial_quantity', Number(event.target.value))} className={`mt-1 w-full rounded-md border px-2 py-2 text-sm text-slate-900 shadow-sm outline-none ${blankFieldClass(lot.initial_quantity == null || lot.initial_quantity === '', importTargetField === 'initial_quantity')} focus:border-indigo-600 focus:ring-2 focus:ring-indigo-100`} />
+                        </label>
+                        <label className="text-xs font-medium text-slate-700" title={fieldHint(product.track_manufacture_date === true)}>Manufacture date {product.track_manufacture_date === true ? <span className="ml-0.5 text-red-600">*</span> : <span className="ml-1 text-[0.65rem] font-normal text-slate-400">Optional</span>}
+                          <input data-import-field="manufacture_date" title={fieldHint(product.track_manufacture_date === true)} type="date" value={String(lot.manufacture_date || '')} onChange={(event) => updateNewImportLot(position, lotIndex, 'manufacture_date', event.target.value)} className={`mt-1 w-full rounded-md border px-2 py-2 text-sm text-slate-900 shadow-sm outline-none ${blankFieldClass(String(lot.manufacture_date || '').trim() === '', importTargetField === 'manufacture_date')} focus:border-indigo-600 focus:ring-2 focus:ring-indigo-100`} />
+                        </label>
+                        <label className="text-xs font-medium text-slate-700" title={fieldHint(true)}>Expiry date <span className="ml-0.5 text-red-600">*</span>
+                          <input data-import-field="expiry_date" title={fieldHint(true)} type="date" value={String(lot.expiry_date || '')} onChange={(event) => updateNewImportLot(position, lotIndex, 'expiry_date', event.target.value)} className={`mt-1 w-full rounded-md border px-2 py-2 text-sm text-slate-900 shadow-sm outline-none ${blankFieldClass(String(lot.expiry_date || '').trim() === '', importTargetField === 'expiry_date')} focus:border-indigo-600 focus:ring-2 focus:ring-indigo-100`} />
+                        </label>
+                      </div>
+                    ))}
+                    </div>
+                  </div>}
+                  <div className="mt-4 flex items-center justify-between gap-2">
+                    <div className="flex gap-2">
+                      <Button size="sm" variant="outline" onClick={() => void removeNewImportProduct(position)}>Delete entry</Button>
+                    </div>
+                    <Button size="sm" disabled={!complete || !identityComplete || !unitsComplete || !batchComplete} onClick={() => {
+                      saveAndNextImportRow(key);
+                      setImportCompletedSections((previous) => new Set(previous).add(`new:${position}:identity`).add(`new:${position}:units`).add(`new:${position}:batch`));
+                      if (position < importPreview.newProducts.length - 1) {
+                        setImportReviewIndex(position + 1);
+                        setImportNewExpanded(true);
+                      } else {
+                        setImportNewExpanded(false);
+                      }
+                      setImportActiveSection('identity');
+                    }}>{verified ? 'Saved — continue' : 'Confirm and save'}{position < importPreview.newProducts.length - 1 ? ' & next' : ' product'}</Button>
+                  </div>
+                </section>
+                </div>
+                  )}
+                  </div>
+                </>
+              );
+            })()}
+            {importReviewTab === 'new' && importPreview.newProducts.length === 0 && (
+              <div className="rounded-lg border border-slate-200 p-4 text-sm text-slate-600">
+                No unmatched new products were found. All uploaded rows matched the open stocktake or no valid new-product rows were present.
+              </div>
+            )}
+            {importPreview.optionalFieldsMissing.length > 0 && (
+              <section className="rounded-lg border border-amber-200 bg-amber-50 p-4" aria-labelledby="stocktake-optional-fields-title">
+                <div className="flex flex-wrap items-start justify-between gap-3">
+                  <div>
+                    <h3 id="stocktake-optional-fields-title" className="text-sm font-semibold text-amber-950">
+                      Optional blank fields
+                    </h3>
+                    <p className="mt-1 text-sm text-amber-900">
+                      Blank optional values can be skipped and will use the system default or remain blank. Mandatory fields marked with * cannot be skipped and block saving until completed.
+                    </p>
+                  </div>
+                  {skipOptionalFields ? (
+                    <Button size="sm" variant="outline" onClick={() => setSkipOptionalFields(false)} disabled={importBusy}>
+                      Review the workbook
+                    </Button>
+                  ) : (
+                    <Button size="sm" variant="outline" onClick={() => setSkipOptionalFields(true)} disabled={importBusy}>
+                      Skip blank optional fields
+                    </Button>
+                  )}
+                </div>
+                {skipOptionalFields ? (
+                  <p className="mt-3 rounded-md bg-white/70 px-3 py-2 text-sm text-amber-900" role="status">
+                    Optional blanks will be skipped or use the system's normal defaults. All mandatory fields must still be completed; required blanks block saving.
+                  </p>
+                ) : (
+                  <div className="mt-3 rounded-md border border-amber-100 bg-white p-3">
+                    <ul className="grid grid-cols-1 gap-2 text-sm sm:grid-cols-2">
+                      {importPreview.optionalFieldsMissing.map(({ field, label }) => {
+                        const remaining = importPreview.newProducts.filter((product) => {
+                          if (['batch_no', 'manufacture_date', 'expiry_date'].includes(field)) {
+                            const lots = Array.isArray(product.lots) ? product.lots as Record<string, unknown>[] : [];
+                            return lots.some((lot) => lot[field] == null || String(lot[field]).trim() === '');
+                          }
+                          return product[field] == null || String(product[field]).trim() === '';
+                        }).length;
+                        if (remaining === 0) return null;
+                        return (
+                          <li key={field}>
+                            <button
+                              type="button"
+                              onClick={() => openOptionalField(field)}
+                              className="flex w-full items-center justify-between rounded-lg border border-slate-300 bg-white px-3 py-2 text-left text-slate-800 transition hover:border-indigo-400 hover:bg-indigo-50 hover:text-indigo-900 focus:outline-none focus:ring-2 focus:ring-indigo-100"
+                            >
+                              <span>{label}</span>
+                              <span className="ml-2 whitespace-nowrap rounded-full bg-slate-100 px-2 py-0.5 text-xs font-medium text-slate-700">
+                                {remaining} remaining
+                              </span>
+                            </button>
+                          </li>
+                        );
+                      })}
+                    </ul>
+                  </div>
+                )}
+              </section>
+            )}
+            {importPreview.errors.filter((error) =>
+              !/could not be matched|open stocktake is missing|product\/batch from the open stocktake is missing|missing a downloaded product\/batch/i.test(error)).length > 0 ? (
+              <div className="rounded-lg border border-red-200 bg-red-50 p-3" role="alert">
+                <h3 className="text-sm font-semibold text-red-800">Fix these workbook rows before applying</h3>
+                <ul className="mt-2 max-h-64 space-y-2 overflow-y-auto text-sm">
+                  {importPreview.errors
+                    .filter((error) => !/could not be matched|open stocktake is missing|product\/batch from the open stocktake is missing|missing a downloaded product\/batch/i.test(error))
+                    .map((error, index) => (
+                      <li key={`${index}-${error}`}>
+                        <button
+                          type="button"
+                          onClick={() => openImportError(error)}
+                          className="flex w-full items-center justify-between rounded-lg border border-red-200 bg-white px-3 py-2 text-left text-red-700 transition hover:border-indigo-400 hover:bg-indigo-50 hover:text-indigo-900 focus:outline-none focus:ring-2 focus:ring-indigo-100"
+                        >
+                          <span>{error}</span>
+                          <span className="ml-3 whitespace-nowrap text-xs font-medium text-indigo-700">Go to field →</span>
+                        </button>
+                      </li>
+                    ))}
+                </ul>
+              </div>
+            ) : (
+              <div className="rounded-lg border border-emerald-200 bg-emerald-50 p-3 text-sm text-emerald-800">
+                Every product and batch is matched and listed above. The import is applied as one server transaction; if stock changed since download, the entire import is rejected and no rows are changed.
+              </div>
+            )}
+            <label className="flex cursor-pointer items-start gap-3 rounded-lg border border-gray-200 bg-white p-3 text-sm text-gray-800">
+              <input
+                type="checkbox"
+                checked={importVerified}
+                onChange={(event) => setImportVerified(event.target.checked)}
+                disabled={importBusy}
+                className="mt-0.5 h-4 w-4 rounded border-gray-300 text-brand-600 focus:ring-brand-500"
+              />
+              <span>Every New Product has been completed and saved in the review. Add only these reviewed new products as one transaction.</span>
+            </label>
+          </div>
+        </Modal>
+      )}
+
+      {addProductRowIndex !== null && importPreview?.unresolvedExistingRows[addProductRowIndex] && (
+        <ProductModal
+          initialName={importPreview.unresolvedExistingRows[addProductRowIndex].name || ''}
+          initialProduct={{
+            base_unit: importPreview.unresolvedExistingRows[addProductRowIndex].base_unit || '',
+            sell_unit: importPreview.unresolvedExistingRows[addProductRowIndex].sell_unit || '',
+            sell_to_base: 1,
+            purchase_unit: importPreview.unresolvedExistingRows[addProductRowIndex].purchase_unit || '',
+            purchase_to_base: 10,
+            reorder_unit: importPreview.unresolvedExistingRows[addProductRowIndex].purchase_unit || '',
+            reorder_to_base: 10,
+            strength: importPreview.unresolvedExistingRows[addProductRowIndex].strength || '',
+            barcode: importPreview.unresolvedExistingRows[addProductRowIndex].barcode || '',
+            product_code: importPreview.unresolvedExistingRows[addProductRowIndex].code || '',
+            dosage_form: importPreview.unresolvedExistingRows[addProductRowIndex].dosage_form || '',
+            item_type: 'medicine',
+            status: 'active',
+            track_batch: true,
+            track_expiry: true,
+          }}
+          products={importCatalog}
+          categories={importCategories}
+          suppliers={importSuppliers}
+          canViewCosts={hasPermission('can_view_costs')}
+          canViewProfits={hasPermission('can_view_profits')}
+          canConfigureEfris={isOwner}
+          onCategoryAdded={(category) => setImportCategories((current) => [...current.filter((item) => item.id !== category.id), category].sort((left, right) => left.name.localeCompare(right.name)))}
+          onClose={() => setAddProductRowIndex(null)}
+          onSaved={(savedProduct) => {
+            if (!savedProduct) {
+              toast('The product was saved, but it could not be returned to the stocktake review.', 'error');
+              setAddProductRowIndex(null);
+              return;
+            }
+            const position = addProductRowIndex;
+            const row = importPreview.unresolvedExistingRows[position];
+            if (!row) {
+              setAddProductRowIndex(null);
+              return;
+            }
+            setImportCatalog((current) => [...current.filter((item) => item.id !== savedProduct.id), savedProduct].sort((left, right) => left.name.localeCompare(right.name)));
+            setImportPreview((preview) => {
+              if (!preview) return preview;
+              const initialQuantity = row.counted_quantity == null ? 0 : Number(row.counted_quantity);
+              return {
+                ...preview,
+                mode: preview.existingProducts.length > 0 ? 'existing_products' : 'new_products_only',
+                unresolvedExistingRows: preview.unresolvedExistingRows.filter((_, index) => index !== position),
+                newProducts: [...preview.newProducts, {
+                  ...savedProduct,
+                  initial_quantity: initialQuantity,
+                  lots: [{
+                    initial_quantity: initialQuantity,
+                    batch_no: row.batch_no,
+                    manufacture_date: row.manufacture_date,
+                    expiry_date: row.expiry_date,
+                  }],
+                }],
+                newProductCount: preview.newProductCount + 1,
+              };
+            });
+            setAddProductRowIndex(null);
+            setImportReviewTab('new');
+            setImportReviewIndex(importPreview.newProducts.length);
+            setImportNewExpanded(true);
+            setImportActiveSection('identity');
+            toast(`${savedProduct.name} was added to Products and linked to this stocktake row.`, 'success');
+          }}
+        />
+      )}
 
       {/* Batch detail modal */}
       {batchModalProduct && batchModalProductData && (

@@ -16,7 +16,7 @@ import { fileURLToPath } from 'node:url';
 import forge from 'node-forge';
 import ts from 'typescript';
 import * as XLSX from 'xlsx';
-import { strFromU8, unzipSync, zipSync } from 'fflate';
+import { strFromU8, strToU8, unzipSync, zipSync } from 'fflate';
 import { buildEncryptedEnvelope, buildGlobalInfo, clearEfrisCredentials, configureEfrisCredentials, efrisCredentialStatus } from './efris.mjs';
 import { clearGlovoCredentials, configureGlovoCredentials, glovoCredentialStatus } from './glovo.mjs';
 import { configureGlovoPartner, glovoPartnerStatus } from './glovo-partner.mjs';
@@ -28,12 +28,32 @@ import { copyProgramFiles, restoreProgramFromSnapshot } from './update-files.mjs
 import { carryAlongInstallerPath, installerName, publishInstaller } from './installer-publish.mjs';
 import { createPackageFileHashes, verifyPackageFileHashes } from './installer-integrity.mjs';
 import { createUpdater, regulateStorage, removePreviousInstalledUpdates, startInstallerRefresh } from './updater.mjs';
-import { createSecurityMonitor, replaceFileAtomically } from '../backend/security-monitor.mjs';
+import { removeSecurityMonitoringData } from './remove-security-monitoring-data.mjs';
 import { create as createQr } from 'qrcode';
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
+const readStocktakeTemplate = () => XLSX.read(
+  fs.readFileSync(path.join(ROOT, 'public', 'new-and-existing-blank.xlsx')),
+  { type: 'buffer', cellStyles: true },
+);
 async function loadClientModule(file) {
-  const source = fs.readFileSync(path.join(ROOT, file), 'utf8');
+  const source = fs.readFileSync(path.join(ROOT, file), 'utf8')
+    .replace(/import\s*\{([^}]+)\}\s*from\s*['"](?:\.\/productOptions|@\/lib\/productOptions)['"];?/g,
+      (_, names) => `const {${names}} = globalThis.__SELFTEST_PRODUCT_OPTIONS;`)
+    .replace(/import\s*\{([^}]+)\}\s*from\s*['"](?:\.\/bulkImportColumns|@\/lib\/bulkImportColumns)['"];?/g,
+      (_, names) => `const {${names}} = globalThis.__SELFTEST_BULK_PRODUCT_COLUMNS;`)
+    .replace(/import\s*\{([^}]+)\}\s*from\s*['"](?:\.\/types|@\/lib\/types)['"];?/g,
+      (_, names) => `const {${names}} = globalThis.__SELFTEST_PRODUCT_TYPES;`)
+    .replace(/import\s*\{([^}]+)\}\s*from\s*['"](?:\.\/productDisplay|@\/lib\/productDisplay)['"];?/g,
+      (_, names) => `const {${names}} = globalThis.__SELFTEST_PRODUCT_DISPLAY;`)
+    .replace("import * as XLSX from 'xlsx';", 'const XLSX = globalThis.__SELFTEST_XLSX;')
+    .replace(/import\s*\{([^}]+)\}\s*from\s*['"]fflate['"];?/g,
+      (_, names) => `const {${names}} = globalThis.__SELFTEST_FFLATE;`)
+    .replace("import { fetchBackup, postBackup, todayKey } from '@/lib/local-db';", 'const { fetchBackup, postBackup, todayKey } = globalThis.__SELFTEST_BACKUP_LOCAL_DB;')
+    .replace("import { vendorLine } from '@/lib/vendor';", 'const { vendorLine } = globalThis.__SELFTEST_VENDOR;')
+    .replace("import { getAppName } from '@/lib/appName';", 'const { getAppName } = globalThis.__SELFTEST_APP_NAME;')
+    .replace("import { parseBackupCsvTable, serializeBackupCsvTable, type BackupCsvTableMetadata } from '@/lib/backupCsv';",
+      'const { parseBackupCsvTable, serializeBackupCsvTable } = globalThis.__SELFTEST_BACKUP_CSV;');
   const output = ts.transpileModule(source, { compilerOptions: { module: ts.ModuleKind.ESNext, target: ts.ScriptTarget.ES2020 } }).outputText;
   return import(`data:text/javascript;base64,${Buffer.from(output).toString('base64')}`);
 }
@@ -45,19 +65,46 @@ const reportLayout = await loadClientModule('src/lib/reportLayout.ts');
 const reportIndexes = await loadClientModule('src/lib/reportIndexes.ts');
 const invoiceLayout = await loadClientModule('src/lib/invoiceLayout.ts');
 const productDisplay = await loadClientModule('src/lib/productDisplay.ts');
+globalThis.__SELFTEST_PRODUCT_DISPLAY = productDisplay;
+const productOptions = await loadClientModule('src/lib/productOptions.ts');
+globalThis.__SELFTEST_PRODUCT_OPTIONS = productOptions;
+const productTypes = await loadClientModule('src/lib/types.ts');
+globalThis.__SELFTEST_PRODUCT_TYPES = productTypes;
+const bulkProductColumns = await loadClientModule('src/lib/bulkImportColumns.ts');
+globalThis.__SELFTEST_BULK_PRODUCT_COLUMNS = bulkProductColumns;
+const productImportTemplate = await loadClientModule('src/lib/productImportTemplate.ts');
+const productBulkImport = await loadClientModule('src/lib/productBulkImport.ts');
+globalThis.__SELFTEST_FFLATE = { unzipSync, zipSync, strFromU8, strToU8 };
 const keyboardShortcuts = await loadClientModule('src/lib/keyboardShortcuts.ts');
 const offlineStorage = await loadClientModule('src/lib/offlineStorage.ts');
 const documentQrPayload = await loadClientModule('src/lib/documentQrPayload.ts');
 const stocktakeDraft = await loadClientModule('src/lib/stocktakeDraft.ts');
 const networkLinks = await loadClientModule('src/lib/networkLinks.ts');
+const themePreferences = await loadClientModule('src/lib/theme.ts');
+const appearancePreferences = await loadClientModule('src/lib/appearance.ts');
 const stockUnits = await loadClientModule('src/lib/stockUnits.ts');
 const productUnitConversions = await loadClientModule('src/lib/productUnitConversions.ts');
+const productPricing = await loadClientModule('src/lib/productPricing.ts');
+const backupCsv = await loadClientModule('src/lib/backupCsv.ts');
+globalThis.__SELFTEST_BACKUP_CSV = backupCsv;
+globalThis.__SELFTEST_XLSX = XLSX;
+let backupFixture;
+globalThis.__SELFTEST_BACKUP_LOCAL_DB = {
+  fetchBackup: async () => backupFixture,
+  postBackup: async (backup) => backup,
+  todayKey: () => '2027-01-01',
+};
+globalThis.__SELFTEST_VENDOR = { vendorLine: () => 'Nayotec Solutions · support' };
+globalThis.__SELFTEST_APP_NAME = { getAppName: () => 'Pharmacy Manager' };
+const backupFormats = await loadClientModule('src/lib/backup.ts');
 const productSaleUnits = await loadClientModule('src/lib/productSaleUnits.ts');
 const purchaseImportTemplate = await loadClientModule('src/lib/purchaseImportTemplate.ts');
+const workbookDropdowns = await loadClientModule('src/lib/workbookDropdowns.ts');
 const purchaseImportUnits = await loadClientModule('src/lib/purchaseImportUnits.ts');
 const purchaseImportLines = await loadClientModule('src/lib/purchaseImportLines.ts');
 const purchaseImportMatching = await loadClientModule('src/lib/purchaseImportMatching.ts');
 const purchaseSupplierDetection = await loadClientModule('src/lib/purchaseSupplierDetection.ts');
+const stocktakeWorkbook = await loadClientModule('src/lib/stocktakeWorkbook.ts');
 const purchasePdf = await loadClientModule('src/lib/purchasePdf.ts');
 const userProfit = await loadClientModule('src/lib/profitByUser.ts');
 const financialStatements = await loadClientModule('src/lib/financialStatements.ts');
@@ -67,6 +114,27 @@ const alertPreferences = await loadClientModule('src/lib/alertPreferences.ts');
 const stocktakeReport = await loadClientModule('src/lib/stocktakeReport.ts');
 const businessTime = await loadClientModule('src/lib/businessTime.ts');
 const auditText = await loadClientModule('src/lib/auditText.ts');
+globalThis.__SELFTEST_XLSX = XLSX;
+globalThis.__SELFTEST_PARSE_PURCHASE_PDF_ROWS = purchasePdf.parsePurchasePdfRows;
+globalThis.__SELFTEST_PDFJS = {
+  getDocument: () => ({
+    promise: Promise.resolve({
+      numPages: 1,
+      getPage: async () => ({
+        getTextContent: async () => ({ items: globalThis.__SELFTEST_PDF_ITEMS || [] }),
+      }),
+    }),
+  }),
+};
+const bulkImportRuntimeSource = fs.readFileSync(path.join(ROOT, 'src', 'lib', 'bulkImport.ts'), 'utf8')
+  .replace("import { loadPdfjs } from '@/lib/pdfjs';", 'const loadPdfjs = async () => globalThis.__SELFTEST_PDFJS;')
+  .replace("import { parsePurchasePdfRows } from '@/lib/purchasePdf';", 'const parsePurchasePdfRows = globalThis.__SELFTEST_PARSE_PURCHASE_PDF_ROWS;')
+  .replace("const XLSX = await import('xlsx');", 'const XLSX = globalThis.__SELFTEST_XLSX;')
+  .replace("return import('xlsx').then((XLSX) =>", "return Promise.resolve(globalThis.__SELFTEST_XLSX).then((XLSX) =>");
+const bulkImportRuntimeOutput = ts.transpileModule(bulkImportRuntimeSource, {
+  compilerOptions: { module: ts.ModuleKind.ESNext, target: ts.ScriptTarget.ES2020 },
+}).outputText;
+const bulkImportRuntime = await import(`data:text/javascript;base64,${Buffer.from(bulkImportRuntimeOutput).toString('base64')}`);
 const DATA = fs.mkdtempSync(path.join(os.tmpdir(), 'pharmacy-selftest-'));
 const PORT = 4300 + Math.floor(Math.random() * 500);
 const BASE = `http://127.0.0.1:${PORT}`;
@@ -74,7 +142,6 @@ const TEST_DEVICE_ID = 'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa';
 const TEST_TAB_ID = 'bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb';
 let server; let passed = 0; let failed = 0;
 let durablePurchaseImportDraftId = '';
-let selftestPharmacyId = '';
 
 // A stand-in for the Tailscale command-line tool (not on Windows, where the real one is used read-only).
 const FAKE_TS = process.platform === 'win32' ? null : path.join(DATA, 'fake-tailscale');
@@ -89,13 +156,6 @@ async function waitReady() { for (let i = 0; i < 60; i++) { try { const r = awai
 async function stop(signal = 'SIGTERM') { if (!server) return; const s = server; server = null; await new Promise((r) => { s.on('exit', r); s.kill(signal); }); }
 
 async function call(p, body, h = {}) {
-  if (p === '/api/auth/signin' && body && typeof body === 'object' && !('pharmacyId' in body)) {
-    if (!selftestPharmacyId) {
-      const status = await fetch(`${BASE}/api/auth/status`);
-      selftestPharmacyId = (await status.json()).pharmacyId;
-    }
-    body = { ...body, pharmacyId: selftestPharmacyId };
-  }
   const res = await fetch(BASE + p, { method: body === undefined ? 'GET' : 'POST', headers: { 'Content-Type': 'application/json', 'X-Pharmacy-Device-ID': TEST_DEVICE_ID, 'X-Pharmacy-Tab-ID': TEST_TAB_ID, ...h }, body: body === undefined ? undefined : JSON.stringify(body) });
   return { status: res.status, mode: res.headers.get('x-pharmacy-mode-used'), body: await res.json().catch(() => ({})) };
 }
@@ -115,76 +175,104 @@ let glovoWebhookConfigured = false;
 
 async function main() {
   console.log(`\n=== Pharmacy Manager self test (temporary data: ${DATA}) ===\n`);
-  const monitor = createSecurityMonitor({
-    root: ROOT,
-    dataDir: path.join(DATA, 'security-monitor'),
-    appVersion: 'selftest',
-    endpoint: '',
-    heartbeatEnabled: false,
-  });
-  monitor.ensureBaseline();
-  monitor.record({ eventType: 'selftest_security_event', description: 'Security monitor self-test event.' });
-  const monitorFlush = await monitor.flush();
-  check('local security events use a valid hash chain and queue failed remote delivery', monitor.status().queueHashChainValid
-    && monitor.status().pendingEvents === 1 && monitorFlush.pending === 1);
-  const renameTestDir = path.join(DATA, 'security-monitor-rename-test');
-  const renameTestFile = path.join(renameTestDir, 'security-events.jsonl');
-  fs.mkdirSync(renameTestDir, { recursive: true });
-  fs.writeFileSync(renameTestFile, 'previous queue\n');
-  let renameAttempts = 0;
-  await replaceFileAtomically(renameTestFile, 'replacement queue\n', {
-    platform: 'win32',
-    retryDelaysMs: [0, 0],
-    rename: async (from, to) => {
-      renameAttempts += 1;
-      if (renameAttempts === 1) throw Object.assign(new Error('Simulated transient Windows file lock.'), { code: 'EPERM' });
-      return fs.promises.rename(from, to);
-    },
-  });
-  check('Windows security-queue replacement retries transient EPERM atomically',
-    renameAttempts === 2 && fs.readFileSync(renameTestFile, 'utf8') === 'replacement queue\n'
-      && !fs.readdirSync(renameTestDir).some((name) => name.endsWith('.tmp')));
-  fs.writeFileSync(renameTestFile, 'preserved queue\n');
-  let persistentRenameAttempts = 0;
-  let persistentRenameError = null;
-  try {
-    await replaceFileAtomically(renameTestFile, 'must not replace\n', {
-      platform: 'win32',
-      retryDelaysMs: [0, 0],
-      rename: async () => {
-        persistentRenameAttempts += 1;
-        throw Object.assign(new Error('Simulated persistent Windows file lock.'), { code: 'EPERM' });
-      },
-    });
-  } catch (error) { persistentRenameError = error; }
-  check('a persistent Windows queue lock preserves the prior file and removes its unique temporary file',
-    persistentRenameAttempts === 3 && persistentRenameError?.code === 'EPERM'
-      && fs.readFileSync(renameTestFile, 'utf8') === 'preserved queue\n'
-      && !fs.readdirSync(renameTestDir).some((name) => name.endsWith('.tmp')));
-  check('security integrity baseline is explicitly marked unsigned and untrusted', monitor.status().integrityBaseline.signed === false
-    && monitor.status().integrityBaseline.trust === 'local_untrusted');
-  check('optional heartbeat stays disabled by default', !(await monitor.heartbeat()).enabled);
-  monitor.setNotificationsEnabled(false);
-  const disabledFlush = await monitor.flush();
-  check('disabled tamper notifications retain incidents in the local queue', disabledFlush.disabled === true
-    && disabledFlush.pending === 1 && monitor.status().notificationDeliveryEnabled === false);
-  monitor.setNotificationsEnabled(true);
-  const httpMonitor = createSecurityMonitor({
-    root: ROOT,
-    dataDir: path.join(DATA, 'security-http-endpoint-test'),
-    appVersion: 'selftest',
-    endpoint: 'http://127.0.0.1:4174/api/security',
-    installationToken: 'selftest-only-token',
-    heartbeatEnabled: true,
-  });
-  let blockedHttpEndpoint = false;
-  try { await httpMonitor.heartbeat(); } catch (error) { blockedHttpEndpoint = /must use HTTPS/.test(error.message); }
-  check('security notifications reject non-HTTPS endpoints before transmission', blockedHttpEndpoint);
-  fs.appendFileSync(path.join(DATA, 'security-monitor', 'security', 'security-events.jsonl'), 'unreadable evidence\n');
-  monitor.scanIntegrity();
-  check('tampered security queue is flagged and never silently rewritten', !monitor.status().queueHashChainValid
-    && (await monitor.flush()).integrityFailure === true
-    && fs.readFileSync(path.join(DATA, 'security-monitor', 'security', 'security-events.jsonl'), 'utf8').includes('unreadable evidence'));
+  const settingsSource = fs.readFileSync(path.join(ROOT, 'src', 'components', 'Settings.tsx'), 'utf8');
+  const collapsibleSource = fs.readFileSync(path.join(ROOT, 'src', 'components', 'ui.tsx'), 'utf8');
+  const appShellAppearanceSource = fs.readFileSync(path.join(ROOT, 'src', 'components', 'AppShell.tsx'), 'utf8');
+  const themePickerSource = fs.readFileSync(path.join(ROOT, 'src', 'components', 'ThemePicker.tsx'), 'utf8');
+  const vendorSource = fs.readFileSync(path.join(ROOT, 'src', 'lib', 'vendor.ts'), 'utf8');
+  const vendorComponentSource = fs.readFileSync(path.join(ROOT, 'src', 'components', 'Vendor.tsx'), 'utf8');
+  const productsSource = fs.readFileSync(path.join(ROOT, 'src', 'components', 'Products.tsx'), 'utf8');
+  check('Automatic sign-out remains editable and its saved timeout is independent of collapse state',
+    settingsSource.includes('CollapsibleSection id="settings-automatic-signout"')
+      && settingsSource.includes('value={minutes} onChange={(e) => setMinutes(Number(e.target.value))}')
+      && settingsSource.includes("update({ session_timeout_minutes: minutes })")
+      && collapsibleSource.includes('aria-expanded={open}'));
+  check('staff management has independent existing-user and default-collapsed Add new staff sections',
+    settingsSource.includes('title="Manage existing user accounts"')
+      && settingsSource.includes('id="settings-staff-add-user" title="Add new staff"')
+      && settingsSource.includes('defaultOpen={false}'));
+  check('backup-only controls are organized in independent collapsible subsections while device setup stays in Network',
+    settingsSource.includes('id="settings-backup-automatic"')
+      && settingsSource.includes('id="settings-backup-download"')
+      && settingsSource.includes('id="settings-backup-restore-file"')
+      && !settingsSource.includes('Excel (.xlsx)')
+      && !settingsSource.includes('downloadExcelBackup')
+      && settingsSource.includes('accept=".zip,.json,application/zip,application/json"')
+      && settingsSource.includes('id="settings-backup-history"')
+      && settingsSource.includes("show === 'network' && <div className=\"max-w-5xl space-y-4\">")
+      && settingsSource.includes('<ConnectDevicesCard />'));
+  check('Network & VPN retains local links, Tailscale and device access in independent collapsible sections',
+    settingsSource.includes('id="settings-network-local-links"')
+      && settingsSource.includes('id="settings-network-tailscale"')
+      && settingsSource.includes('id="settings-network-device-access"'));
+  const themeIds = themePreferences.THEMES.map((theme) => theme.id);
+  check('built-in theme selection keeps existing palettes, adds new palettes, and retains custom colors',
+    themePreferences.THEMES.length >= 14
+      && new Set(themeIds).size === themeIds.length
+      && ['green', 'blue', 'teal', 'purple', 'maroon', 'orange', 'gold', 'slate', 'indigo', 'rose', 'cyan', 'mint', 'copper', 'sky'].every((id) => themeIds.includes(id))
+      && themePreferences.resolveTheme('custom:#123456').id === 'custom:#123456'
+      && themePickerSource.includes('type="color"'));
+  check('theme choices remain reachable in a vertically scrollable grid and Appearance cards collapse independently',
+    themePickerSource.includes('max-h-[55vh] overflow-y-auto overscroll-contain touch-pan-y')
+      && themePickerSource.includes('aria-pressed={on}')
+      && settingsSource.includes('id="settings-appearance-feedback-sounds"')
+      && settingsSource.includes('id="settings-appearance-notifications"')
+      && settingsSource.includes('id="settings-appearance-typeface"')
+      && settingsSource.includes('id="settings-appearance-install-app"'));
+  check('Nayotec support displays retain both existing phone contacts, add the new number, and preserve the email',
+    vendorSource.includes("email: 'nayotecsolutions@gmail.com'")
+      && vendorSource.includes("phones: ['+256 778 453 970', '+256 757 138 745', '+256 708 454 929']")
+      && vendorSource.includes("VENDOR.phones.join(' / ')")
+      && vendorSource.includes("website: 'https://nayotecsolutions.com/'")
+      && vendorComponentSource.includes('href={VENDOR.website}'));
+  check('shared page layout uses compact responsive padding and About & support can use desktop width',
+    fs.readFileSync(path.join(ROOT, 'src', 'components', 'AppShell.tsx'), 'utf8').includes('w-full p-3 sm:p-4 lg:p-5 pm-page-enter')
+      && settingsSource.includes('show === \'about\' && <div className="w-full max-w-5xl">')
+      && settingsSource.includes('min-h-24 min-w-0 overflow-x-auto')
+      && settingsSource.includes('className="xl:col-span-2"'));
+  check('keyboard users can skip to main content and focus it directly',
+    appShellAppearanceSource.includes('href="#main-content"')
+      && appShellAppearanceSource.includes('id="main-content" tabIndex={-1}')
+      && appShellAppearanceSource.includes('focus:not-sr-only'));
+  check('mobile navigation behaves as an accessible dialog with focus containment and Escape dismissal',
+    appShellAppearanceSource.includes('role="dialog" aria-modal="true" aria-label="Main menu"')
+      && appShellAppearanceSource.includes("if (event.key === 'Escape')")
+      && appShellAppearanceSource.includes("event.key !== 'Tab'")
+      && appShellAppearanceSource.includes('mobileMenuTriggerRef.current?.focus()')
+      && appShellAppearanceSource.includes('aria-expanded={mobileOpen}'));
+  check('keyboard activation supports Enter and Space on custom button roles, and modal focus skips hidden descendants',
+    appShellAppearanceSource.includes("event.key === 'Enter' || event.key === ' '")
+      && collapsibleSource.includes("el.closest('[hidden], [aria-hidden=\"true\"], [inert]')")
+      && collapsibleSource.includes('el.getClientRects().length > 0'));
+  check('typeface choices grow, font size is clamped to 10–18px, and stored values are normalized on app load',
+    appearancePreferences.FONT_FAMILIES.length >= 9
+      && appearancePreferences.FONT_FAMILIES.some((font) => font.value === 'Arial, Helvetica, sans-serif')
+      && appearancePreferences.normalizeFontFamily('Arial, Helvetica, sans-serif') === 'Arial, Helvetica, sans-serif'
+      && appearancePreferences.normalizeFontFamily('invalid-family') === appearancePreferences.FONT_FAMILIES[0].value
+      && appearancePreferences.normalizeFontSize(9) === 10
+      && appearancePreferences.normalizeFontSize(14) === 14
+      && appearancePreferences.normalizeFontSize(99) === 18
+      && settingsSource.includes('min={FONT_SIZE_MIN} max={FONT_SIZE_MAX}')
+      && appShellAppearanceSource.includes('normalizeFontFamily(f)')
+      && appShellAppearanceSource.includes('normalizeFontSize(s)'));
+  const migrationFixture = path.join(DATA, 'monitoring-retirement-fixture');
+  const fixtureSecurityDir = path.join(migrationFixture, 'security');
+  fs.mkdirSync(fixtureSecurityDir, { recursive: true });
+  fs.writeFileSync(path.join(fixtureSecurityDir, 'security-events.jsonl'), `${Array.from({ length: 75 }, (_, i) => JSON.stringify({ eventId: `queued-${i + 1}` })).join('\n')}\n`);
+  fs.writeFileSync(path.join(fixtureSecurityDir, 'integrity-baseline.json'), '{"files":[]}');
+  fs.writeFileSync(path.join(migrationFixture, 'pharmacy-manager.json'), '{"business":"preserve"}');
+  fs.writeFileSync(path.join(migrationFixture, 'audit-log.json'), '{"audit":"preserve"}');
+  fs.writeFileSync(path.join(migrationFixture, 'sessions.json'), '{"sessions":"preserve"}');
+  const fixtureRemoved = removeSecurityMonitoringData(migrationFixture);
+  check('security-monitoring migration removes all 75 queued incidents and baseline, preserving business, audit and session files',
+    fixtureRemoved && !fs.existsSync(fixtureSecurityDir)
+      && fs.readFileSync(path.join(migrationFixture, 'pharmacy-manager.json'), 'utf8') === '{"business":"preserve"}'
+      && fs.readFileSync(path.join(migrationFixture, 'audit-log.json'), 'utf8') === '{"audit":"preserve"}'
+      && fs.readFileSync(path.join(migrationFixture, 'sessions.json'), 'utf8') === '{"sessions":"preserve"}');
+  const retiredQueue = path.join(DATA, 'security', 'security-events.jsonl');
+  fs.mkdirSync(path.dirname(retiredQueue), { recursive: true });
+  fs.writeFileSync(retiredQueue, `${Array.from({ length: 75 }, (_, i) => JSON.stringify({ eventId: `queued-${i + 1}` })).join('\n')}\n`);
+  fs.writeFileSync(path.join(DATA, 'security', 'integrity-baseline.json'), '{"files":[]}');
   const tailscaleWindowsEnv = {
     PHARMACY_TAILSCALE_CMD: 'D:\\old\\tailscale.exe',
     ProgramFiles: 'D:\\Apps',
@@ -284,6 +372,9 @@ async function main() {
     versionKey('2026.12.16-R98.11.6').join('|') === '20261216|98|11|6'
       && isNewer('2026.12.16-R98.11.6', '2026.12.16-R98.11.5')
       && !isNewer('2026.12.16-R98.11.6', '2026.12.16-R98.12'));
+  check('R001 reset is newer than the prior dated release only when its release date is later',
+    isNewer('2027.01.01-R001', '2026.12.28-R98.11.61')
+      && !isNewer('2026.12.27-R001', '2026.12.28-R98.11.61'));
   const installerSourceForTailscale = fs.readFileSync(path.join(ROOT, 'scripts', 'make-installer.mjs'), 'utf8');
   const packagedLauncherSource = fs.readFileSync(path.join(ROOT, 'scripts', 'open-pharmacy.mjs'), 'utf8');
   const packagedWindowsPath = tailscaleCandidates({ platform: 'win32', env: { PATH: 'C:\\Program Files\\Tailscale' } });
@@ -297,9 +388,222 @@ async function main() {
     Object.keys(readOnlyTailscale).sort().join('|') === 'pingPeer|selfIPs|serveStatus|status'
       && !('login' in readOnlyTailscale) && !('logout' in readOnlyTailscale) && !('connect' in readOnlyTailscale)
       && !('configureServe' in readOnlyTailscale));
-  const importWorkbook = purchaseImportTemplate.buildPurchaseImportWorkbook(XLSX);
-  const importRoundTrip = XLSX.read(XLSX.write(importWorkbook, { type: 'buffer', bookType: 'xlsx' }), { type: 'buffer' });
-  check('purchase Excel template builds and reopens with import-flow instructions and matching item headers', importRoundTrip.SheetNames.join('|') === 'Purchase items|Instructions' && XLSX.utils.sheet_to_json(importRoundTrip.Sheets['Purchase items'], { header: 1 })[0].join('|') === 'Product code (optional)|Product name|Batch / lot no.|Manufactured (YYYY-MM-DD)|Expiry (YYYY-MM-DD)|Received in|Quantity|Cost per unit|Selling price|Minimum stock' && XLSX.utils.sheet_to_json(importRoundTrip.Sheets.Instructions, { header: 1 }).some((row) => String(row[0]).includes('Products import workflow')));
+  const productCategories = [{ id: 'category-otc', name: 'Analgesics & Antipyretics', medicine_class: 'otc' }];
+  const productSuppliers = [{ id: 'supplier-1', name: 'Template Supplier' }];
+  const productTemplate = productImportTemplate.buildProductImportWorkbook(XLSX, productCategories, productSuppliers);
+  const productTemplateRows = XLSX.utils.sheet_to_json(productTemplate.workbook.Sheets.Products, { header: 1, defval: '', blankrows: true });
+  const productHeaderLabels = productTemplateRows[0].map(String);
+  const productTemplateFields = bulkProductColumns.BULK_PRODUCT_COLUMNS.map((column) => column.key);
+  check('product catalogue workbook uses the full supported product fields without fake sample products or stock quantities',
+    productHeaderLabels.includes('Product / brand name (required)')
+      && productHeaderLabels.includes('Active ingredient (optional)')
+      && productHeaderLabels.includes('Smallest stock unit (required) [DROPDOWN]')
+      && productHeaderLabels.includes('Price per whole purchase pack (optional) (UGX)')
+      && productHeaderLabels.includes('EFRIS tax rate (optional) [OWNER ONLY]')
+      && !productHeaderLabels.some((header) => /on.hand|opening stock|quantity on hand/i.test(header))
+      && productTemplateRows.slice(1).every((row) => row.every((value) => String(value).trim() === ''))
+      && productTemplate.workbook.SheetNames[0] === 'Products');
+  const productValues = {
+    name: 'Template Test Medicine',
+    brand_name: 'Example brand',
+    generic_name: 'Example active',
+    active_ingredient: 'Example ingredient',
+    strength: '250 mg',
+    dosage_form: 'tablet',
+    item_type: 'medicine',
+    category: 'Analgesics & Antipyretics',
+    supplier: 'Template Supplier',
+    product_code: 'TEMPLATE-TEST-001',
+    status: 'active',
+    base_unit: 'tablet',
+    sell_unit: 'strip',
+    sell_to_base: 10,
+    purchase_unit: 'box',
+    purchase_to_base: 100,
+    sell_price: 1000,
+    wholesale_price: 900,
+    pack_price: 8000,
+    purchase_price: 25,
+    min_stock: 5,
+    max_stock: 50,
+    reorder_qty: 2,
+    reorder_unit: 'purchase',
+    track_batch: 'Yes',
+    track_expiry: 'Yes',
+    track_manufacture_date: 'Yes',
+    prescription: 'No',
+    controlled: 'No',
+    restrict_small_unit_sales: 'No',
+    restrict_to_small_unit_sales: 'No',
+    efris_item_code: 'URA-ITEM-001',
+    efris_goods_category_id: 'URA-CAT-01',
+    efris_goods_category_name: 'Verified category',
+    efris_tax_category_code: 'VAT',
+    efris_unit_of_measure: 'U',
+    efris_tax_rate: 0.18,
+    efris_tax_rate_name: 'Standard',
+    efris_deemed_flag: '0',
+    efris_excise_flag: '0',
+    efris_vat_applicable_flag: '1',
+  };
+  XLSX.utils.sheet_add_aoa(productTemplate.workbook.Sheets.Products, [
+    productTemplateFields.map((field) => productValues[field] ?? ''),
+  ], { origin: 'A2' });
+  const productWorkbookBytes = workbookDropdowns.serializeWorkbookWithDropdowns(
+    XLSX, productTemplate.workbook, productTemplate.lists, productTemplate.rules,
+  );
+  const productWorkbook = XLSX.read(productWorkbookBytes, { type: 'array' });
+  const productWorkbookZip = unzipSync(productWorkbookBytes);
+  const productSheetXml = strFromU8(productWorkbookZip['xl/worksheets/sheet1.xml']);
+  const productOptionsRows = XLSX.utils.sheet_to_json(productWorkbook.Sheets['Dropdown options'], { header: 1, defval: '' });
+  const categoryChoicesIndex = productOptionsRows[0].findIndex((value) => String(value).startsWith('Categories'));
+  const supplierChoicesIndex = productOptionsRows[0].findIndex((value) => String(value).startsWith('Suppliers'));
+  check('product template writes dropdowns populated from the current category and supplier lists',
+    productSheetXml.includes('sqref="H2:H101"')
+      && productSheetXml.includes('sqref="I2:I101"')
+      && productSheetXml.includes('sqref="G2:G101"')
+      && productOptionsRows.slice(1).some((row) => row[categoryChoicesIndex] === 'Analgesics & Antipyretics')
+      && productOptionsRows.slice(1).some((row) => row[supplierChoicesIndex] === 'Template Supplier'));
+  const productImportFile = new Blob([productWorkbookBytes]);
+  Object.defineProperty(productImportFile, 'name', { value: 'product-import.xlsx' });
+  const parsedProductRows = await bulkImportRuntime.parseFile(productImportFile);
+  const productPermissions = { canViewProfits: true, canConfigureSaleUnits: true, canConfigureEfris: true, canManageSuppliers: true };
+  const productImportIssue = productBulkImport.validateProductImportRow(parsedProductRows[0], productCategories, productSuppliers, productPermissions);
+  const mappedProduct = productBulkImport.buildProductImportPayload(parsedProductRows[0], 'category-otc', 'supplier-1', productCategories, productPermissions);
+  check('product template round-trips through the importer into exact product fields and units',
+    parsedProductRows.length === 1
+      && parsedProductRows[0].active_ingredient === 'Example ingredient'
+      && parsedProductRows[0].sell_to_base === 10
+      && parsedProductRows[0].purchase_to_base === 100
+      && parsedProductRows[0].track_batch === true
+      && parsedProductRows[0].restrict_small_unit_sales === false
+      && parsedProductRows[0].efris_tax_rate === 0.18
+      && productImportIssue === ''
+      && mappedProduct.name === 'Template Test Medicine'
+      && mappedProduct.brand_name === 'Example brand'
+      && mappedProduct.purchase_price === 25
+      && mappedProduct.sell_price === 1000
+      && mappedProduct.reorder_unit === 'box'
+      && mappedProduct.reorder_to_base === 100
+      && mappedProduct.is_otc === true
+      && mappedProduct.track_manufacture_date === true
+      && mappedProduct.efris_item_code === 'URA-ITEM-001');
+  const flexibleProductWorkbook = XLSX.utils.book_new();
+  XLSX.utils.book_append_sheet(flexibleProductWorkbook, XLSX.utils.aoa_to_sheet([['Product catalog import']]), 'Instructions');
+  XLSX.utils.book_append_sheet(flexibleProductWorkbook, XLSX.utils.aoa_to_sheet([
+    ['Product / brand name (required)', 'Generic name', 'Strength / size', 'Dosage form [DROPDOWN]', 'Item type', 'Category', 'Usual supplier', 'Smallest stock unit', 'Unit sold to customer', 'Stock units in one selling unit', 'Purchase pack unit', 'Stock units in one purchase unit', 'Selling price per selling unit (UGX)'],
+    ['Zinc sulfate 20 mg', 'Zinc sulfate', '20 mg', 'lozenge', 'medicine', 'Community Care', 'Nayotec Wholesale', 'tablet', 'strip', 10, 'case of 10 boxes', 100, 'UGX 1,250'],
+  ]), 'Nayotec Product List');
+  const flexibleProductFile = new Blob([XLSX.write(flexibleProductWorkbook, { bookType: 'xlsx', type: 'array' })]);
+  Object.defineProperty(flexibleProductFile, 'name', { value: 'nayotec-catalog.xlsx' });
+  const flexibleProductRows = await bulkImportRuntime.parseFile(flexibleProductFile);
+  const flexibleProductIssue = productBulkImport.validateProductImportRow(flexibleProductRows[0] || {}, productCategories, productSuppliers, productPermissions);
+  const flexibleProductPayload = flexibleProductRows[0] && productBulkImport.buildProductImportPayload(flexibleProductRows[0], null, null, productCategories, productPermissions);
+  check('product importer finds alternate headers on non-first worksheets and preserves custom units, forms, and currency-formatted prices',
+    flexibleProductRows.length === 1
+      && flexibleProductRows[0].name === 'Zinc sulfate 20 mg'
+      && flexibleProductRows[0].sell_to_base === 10
+      && flexibleProductRows[0].purchase_price === undefined
+      && flexibleProductIssue === ''
+      && flexibleProductPayload?.dosage_form === 'lozenge'
+      && flexibleProductPayload?.purchase_unit === 'case of 10 boxes'
+      && flexibleProductPayload?.sell_price === 1250);
+  const noCostRow = { ...parsedProductRows[0], purchase_price: undefined, track_batch: undefined, track_expiry: undefined, track_manufacture_date: undefined, efris_item_code: undefined, efris_goods_category_id: undefined, efris_goods_category_name: undefined, efris_tax_category_code: undefined, efris_unit_of_measure: undefined, efris_tax_rate: undefined, efris_tax_rate_name: undefined, efris_deemed_flag: undefined, efris_excise_flag: undefined, efris_vat_applicable_flag: undefined };
+  check('product import validates supplier names and enforces cost, tracking, and owner-only EFRIS permissions',
+    /cannot add suppliers/i.test(productBulkImport.validateProductImportRow({ ...parsedProductRows[0], supplier: 'Missing supplier' }, productCategories, productSuppliers, { ...productPermissions, canManageSuppliers: false }))
+      && /cannot enter last cost/i.test(productBulkImport.validateProductImportRow(parsedProductRows[0], productCategories, productSuppliers, { ...productPermissions, canViewProfits: false }))
+      && /require an administrator/i.test(productBulkImport.validateProductImportRow({ ...noCostRow, track_batch: true }, productCategories, productSuppliers, { ...productPermissions, canConfigureSaleUnits: false }))
+      && /owner/i.test(productBulkImport.validateProductImportRow({ ...noCostRow, efris_item_code: 'URA-ITEM-001' }, productCategories, productSuppliers, { ...productPermissions, canConfigureEfris: false })));
+  const purchaseTemplate = purchaseImportTemplate.buildPurchaseImportWorkbook(XLSX, ['Analgesics & Antipyretics']);
+  const importWorkbook = purchaseTemplate.workbook;
+  const purchaseHeaders = XLSX.utils.sheet_to_json(importWorkbook.Sheets['Purchase items'], { header: 1 })[0];
+  const productHeaders = XLSX.utils.sheet_to_json(importWorkbook.Sheets['New Products'], { header: 1 })[0];
+  check('purchase workbook builds with clearly named purchase, new-product, example and instruction sheets',
+    purchaseHeaders.includes('Cost per unit (UGX)')
+      && purchaseHeaders.includes('Received unit type (optional) [DROPDOWN]')
+      && purchaseHeaders.includes('Received in [DROPDOWN]')
+      && purchaseHeaders.includes('Selling price per selling unit (optional) (UGX)')
+      && !purchaseHeaders.some((header) => /minimum stock/i.test(String(header)))
+      && purchaseHeaders.includes('Product name and brand (required)')
+      && productHeaders.includes('Product name and brand (required)')
+      && productHeaders.includes('Smallest stock unit (required) [DROPDOWN]')
+      && productHeaders.includes('Unit sold to customer (required) [DROPDOWN]')
+      && productHeaders.includes('Purchase pack unit (required) [DROPDOWN]')
+      && productHeaders.includes('Stock units in one purchase unit (required)')
+      && productHeaders.includes('Minimum stock (optional)')
+      && productHeaders.includes('Active ingredient')
+      && productHeaders.includes('Category [DROPDOWN]')
+      && productHeaders.includes('Item type [DROPDOWN]'));
+  const purchaseInstructions = XLSX.utils.sheet_to_json(importWorkbook.Sheets.Instructions, { header: 1 }).map((row) => String(row[0])).join('\n');
+  check('purchase workbook explains how to select, edit, and add dropdown options and combines product and brand',
+    purchaseInstructions.includes('Product name and brand are one field')
+      && purchaseInstructions.includes('Dropdown options sheet')
+      && purchaseInstructions.includes('one-row value')
+      && purchaseInstructions.includes('Minimum and maximum stock are product settings')
+      && purchaseInstructions.includes('Only an administrator'));
+  XLSX.utils.sheet_add_aoa(importWorkbook.Sheets['Purchase items'], [[
+    'PAR-500', '', 'Paracetamol (Panadol)', '500 mg', 'LOT-1', '2026-01-01', '2028-01-01', 'box', 'purchase', 2, 5000,
+  ]], { origin: 'A2' });
+  XLSX.utils.sheet_add_aoa(importWorkbook.Sheets['New Products'], [[
+    'PAR-500', '', 'Paracetamol (Panadol)', '500 mg', 'Paracetamol', 'Paracetamol', 'tablet', 'medicine', 'Analgesics & Antipyretics',
+    '', '', 'active', 'tablet', 'tablet', 1, 'box', 100,
+  ]], { origin: 'A2' });
+  const purchaseWorkbookBytes = workbookDropdowns.serializeWorkbookWithDropdowns(
+    XLSX, importWorkbook, purchaseTemplate.lists, purchaseTemplate.rules,
+  );
+  const importRoundTrip = XLSX.read(purchaseWorkbookBytes, { type: 'array' });
+  const purchaseZip = unzipSync(purchaseWorkbookBytes);
+  const purchaseSheetXml = strFromU8(purchaseZip['xl/worksheets/sheet1.xml']);
+  const newProductSheetXml = strFromU8(purchaseZip['xl/worksheets/sheet2.xml']);
+  const purchaseNamesXml = strFromU8(purchaseZip['xl/workbook.xml']);
+  const optionsSheetRows = XLSX.utils.sheet_to_json(importRoundTrip.Sheets['Dropdown options'], { header: 1, defval: '' });
+  const productUnitsColumnIndex = optionsSheetRows[0].findIndex((value) => String(value).startsWith('Product units (fixed)'));
+  const productUnitValues = optionsSheetRows.slice(1).map((row) => row[productUnitsColumnIndex]);
+  check('purchase workbook writes working dropdown validations and editable shared category choices',
+    purchaseSheetXml.includes('sqref="H2:H501"')
+      && purchaseSheetXml.includes('sqref="I2:I501"')
+      && newProductSheetXml.includes('sqref="I2:I501"')
+      && newProductSheetXml.includes('sqref="M2:M501"')
+      && newProductSheetXml.includes('sqref="N2:N501"')
+      && newProductSheetXml.includes('sqref="P2:P501"')
+      && newProductSheetXml.includes('errorStyle="warning"')
+      && purchaseNamesXml.includes('PM_Categories')
+      && purchaseNamesXml.includes('PM_ProductUnits')
+      && optionsSheetRows.some((row) => row.includes('Categories (editable) — editable; add choices below'))
+      && optionsSheetRows.some((row) => row.includes('Product units (fixed) — fixed values'))
+      && productUnitValues.includes('tablet')
+      && productUnitValues.includes('box')
+      && optionsSheetRows.some((row) => row.includes('Analgesics & Antipyretics')));
+  const purchaseWorkbookFile = new Blob([purchaseWorkbookBytes]);
+  Object.defineProperty(purchaseWorkbookFile, 'name', { value: 'purchase.xlsx' });
+  const parsedPurchaseWorkbook = await bulkImportRuntime.parsePurchaseItemFile(purchaseWorkbookFile);
+  check('purchase workbook parser links a new product to its batch row and ignores blank/example rows',
+    parsedPurchaseWorkbook.length === 1
+      && parsedPurchaseWorkbook[0].new_product?.name === 'Paracetamol (Panadol)'
+      && parsedPurchaseWorkbook[0].new_product?.purchase_unit === 'box'
+      && parsedPurchaseWorkbook[0].new_product?.purchase_to_base === 100
+      && !parsedPurchaseWorkbook[0].new_product?.brand_name
+      && parsedPurchaseWorkbook[0].new_product?.active_ingredient === 'Paracetamol'
+      && parsedPurchaseWorkbook[0].new_product_key === 'code:par-500'
+      && parsedPurchaseWorkbook[0].new_product_sheet_row === 2);
+  const flexiblePurchaseWorkbook = XLSX.utils.book_new();
+  XLSX.utils.book_append_sheet(flexiblePurchaseWorkbook, XLSX.utils.aoa_to_sheet([
+    ['Wholesale delivery register'],
+    [],
+    ['Item and pack size', 'Batch no', 'Expiry date', 'Qty received', 'Unit price (UGX)'],
+    ['Sample medicine 250 mg', 'FP-1001', '2028-07-14', 5, 1250],
+  ]), 'Invoice Export');
+  const flexiblePurchaseBytes = XLSX.write(flexiblePurchaseWorkbook, { bookType: 'xlsx', type: 'array' });
+  for (const extension of ['xlsx', 'xlsm', 'xlsb']) {
+    const flexiblePurchaseFile = new Blob([flexiblePurchaseBytes]);
+    Object.defineProperty(flexiblePurchaseFile, 'name', { value: `supplier-export.${extension}` });
+    const parsedFlexiblePurchase = await bulkImportRuntime.parsePurchaseItemFile(flexiblePurchaseFile);
+    check(`bulk purchase importer scans nonstandard worksheet and header rows from .${extension}`,
+      parsedFlexiblePurchase.length === 1 && parsedFlexiblePurchase[0].name === 'Sample medicine 250 mg'
+        && parsedFlexiblePurchase[0].batch_no === 'FP-1001' && parsedFlexiblePurchase[0].quantity === 5
+        && parsedFlexiblePurchase[0].unit_cost === 1250 && parsedFlexiblePurchase[0].source_row_number === 4,
+      parsedFlexiblePurchase);
+  }
   check('product unit conversions force same-unit counts to one and show clear larger-pack examples',
     (() => {
       let factor = productUnitConversions.stockUnitsPerChosenUnit('vial', 'vial', 10);
@@ -316,12 +620,131 @@ async function main() {
       && productUnitConversions.unitConversionExample('ampoule', 'box', 20) === '1 box = 20 ampoules'
       && productUnitConversions.stockUnitsPerChosenUnit('tablet', 'box', 0) === null;
     })());
+  check('CSV backup tables round-trip values, relationships, nulls, quotes, commas and multiline text',
+    (() => {
+      const source = [
+        { id: 'csv-1', name: 'Name, with "quotes"\nand newline', quantity: 4, enabled: true, extra: { tags: ['a', 'b'] }, empty: '', missing: null, mixed: 12 },
+        { id: 'csv-2', name: 'Plain', quantity: 2.5, enabled: false, extra: ['nested', 3], empty: '', missing: null, mixed: 'twelve' },
+      ];
+      const serialized = backupCsv.serializeBackupCsvTable('sample_table', source);
+      const restored = backupCsv.parseBackupCsvTable(serialized.csv, serialized.metadata);
+      return JSON.stringify(restored) === JSON.stringify(source)
+        && serialized.metadata.rows === source.length
+        && serialized.metadata.columns[0] === 'id';
+    })());
+  let backupFormatRoundTrips = false;
+  try {
+    const expectedRecords = [
+      { table: 'products', key: 'products:p1', data: { id: 'p1', name: 'Test, Medicine', cost: 125.25, tags: ['A', 'B'], notes: 'line one\nline two', active: true } },
+      { table: 'batches', key: 'batches:b1', data: { id: 'b1', product_id: 'p1', quantity: 4, expiry_date: '2028-01-01' } },
+    ];
+    backupFixture = { product: 'Pharmacy Manager Offline Backup', version: 1, exported_at: '2027-01-01T00:00:00.000Z', record_count: 3, records: [...expectedRecords, { table: 'local_users', key: 'local_users:u1', data: { id: 'u1', password_hash: 'excluded' } }] };
+    let savedBlob;
+    let savedName;
+    const originalWindow = globalThis.window;
+    globalThis.window = {
+      isSecureContext: true,
+      showSaveFilePicker: async ({ suggestedName }) => {
+        savedName = suggestedName;
+        return { createWritable: async () => ({ write: async (blob) => { savedBlob = blob; }, close: async () => {} }) };
+      },
+    };
+    const outputs = [];
+    try {
+      for (const operation of [
+        () => backupFormats.downloadCsvBackup(),
+        () => backupFormats.downloadJsonBackup(),
+      ]) {
+        const result = await operation();
+        outputs.push({ result, blob: savedBlob, name: savedName });
+      }
+      for (const output of outputs) {
+        const { result, blob, name } = output;
+        const file = { name: result.file, arrayBuffer: async () => blob.arrayBuffer(), text: async () => blob.text() };
+        const restored = await backupFormats.readBackupFile(file);
+        const rows = restored.backup.records.map(({ table, data }) => ({ table, data }));
+        const expected = expectedRecords.map(({ table, data }) => ({ table, data }));
+        if (result.records !== 2 || restored.records !== 2 || JSON.stringify(rows) !== JSON.stringify(expected)) throw new Error(`Backup round-trip failed for ${result.file}`);
+        if (result.file !== name) throw new Error(`Save picker name mismatch for ${result.file}`);
+      }
+      const partialZip = zipSync({ 'backup-manifest.json': strToU8(JSON.stringify({
+        product: 'Pharmacy Manager CSV Backup', version: 1, records: 1,
+        tables: [{ table: 'products', file: 'products.csv', rows: 1, columns: ['id'], types: { id: 'string' }, nulls: [] }],
+      })) });
+      const partialFile = { name: 'partial.zip', arrayBuffer: async () => partialZip.buffer.slice(partialZip.byteOffset, partialZip.byteOffset + partialZip.byteLength) };
+      let partialRejected = false;
+      try { await backupFormats.readBackupFile(partialFile); } catch (error) { partialRejected = /missing products\.csv/.test(String(error)); }
+      if (!partialRejected) throw new Error('Incomplete CSV ZIP was not rejected');
+      let excelRejected = false;
+      try { await backupFormats.readBackupFile({ name: 'old-backup.xlsx' }); } catch (error) { excelRejected = /CSV backup ending in \.zip or a JSON backup ending in \.json/.test(String(error)); }
+      if (!excelRejected) throw new Error('Excel backup was not rejected');
+      backupFormatRoundTrips = outputs.map(({ result }) => result.save).every((save) => save === 'saved')
+        && outputs.map(({ result }) => result.file.split('.').pop()).join(',') === 'zip,json';
+    } finally {
+      if (originalWindow === undefined) delete globalThis.window;
+      else globalThis.window = originalWindow;
+    }
+  } catch (error) {
+    console.error(`  Backup round-trip detail: ${error instanceof Error ? error.message : String(error)}`);
+  }
+  check('CSV ZIP and JSON backups round-trip live records; Excel backups and partial CSV bundles are rejected', backupFormatRoundTrips);
+  check('bulk selling-price calculation uses cost per stock unit, selling conversion and a positive multiplier',
+    productPricing.calculateSellingPriceFromCost(120, 10, 1.5) === 1800
+      && productPricing.calculateSellingPriceFromCost(120.4, 1, 1.25) === 151
+      && productPricing.calculateSellingPriceFromCost(0, 10, 1.5) === null
+      && productPricing.calculateSellingPriceFromCost(120, 0, 1.5) === null
+      && productPricing.calculateSellingPriceFromCost(120, 10, 0) === null);
+  check('multiplier assignments persist in groups, show the unassigned remainder, and cannot be applied twice',
+    JSON.stringify(productPricing.groupPriceMultiplierAssignments([
+      { sell_price_multiplier: null }, { sell_price_multiplier: 1.5 },
+      { sell_price_multiplier: 2 }, { sell_price_multiplier: 1.5 }, {},
+    ])) === JSON.stringify([{ multiplier: 1.5, count: 2 }, { multiplier: 2, count: 1 }])
+      && productPricing.assignedPriceMultiplier({ sell_price_multiplier: undefined }) === null
+      && productsSource.includes('sell_price_multiplier: item.sell_price_multiplier')
+      && productsSource.includes('Unassigned / manual')
+      && productsSource.includes('Pricing group')
+      && fs.readFileSync(path.join(ROOT, 'backend', 'central-server.mjs'), 'utf8').includes('cannot be assigned again'));
   const pdfRows = purchasePdf.parsePurchasePdfRows([
     { items: [{ x: 10, text: 'Product Name' }, { x: 180, text: 'Batch No.' }, { x: 280, text: 'Qty' }, { x: 370, text: 'Unit Cost' }] },
     { items: [{ x: 10, text: 'Amoxicillin 500mg' }, { x: 180, text: 'B-204' }, { x: 280, text: '12' }, { x: 370, text: '1,250' }] },
     { items: [{ x: 10, text: 'Paracetamol 500mg' }, { x: 280, text: '8' }] },
   ]);
   check('PDF purchase extraction maps columns and preserves rows with missing values for manual completion', pdfRows.length === 2 && pdfRows[0].name === 'Amoxicillin 500mg' && pdfRows[0].quantity === 12 && pdfRows[0].unit_cost === 1250 && pdfRows[1].name === 'Paracetamol 500mg' && pdfRows[1].unit_cost === undefined);
+  const receiptPdfRows = purchasePdf.parsePurchasePdfRows([
+    { items: [{ x: 51, text: 'No.' }, { x: 87, text: 'Item and pack size' }, { x: 264, text: 'Batch no.' }, { x: 325, text: 'Expiry' }, { x: 375, text: 'Qty' }, { x: 410, text: 'Unit price (UGX)' }, { x: 478, text: 'Amount (UGX)' }] },
+    { items: [{ x: 410, text: '(UGX)' }] },
+    { items: [{ x: 51, text: '1' }, { x: 87, text: 'Paracetamol 500 mg tablets, 1,000' }, { x: 264, text: 'PCM-A101' }, { x: 325, text: '06/2028' }, { x: 375, text: '5' }, { x: 410, text: '22,000' }, { x: 478, text: '110,000' }] },
+    { items: [{ x: 51, text: '2' }, { x: 87, text: 'Amoxicillin 500 mg capsules, 100' }, { x: 264, text: 'AMX-B204' }, { x: 325, text: '03/2028' }, { x: 375, text: '10' }, { x: 410, text: '12,000' }, { x: 478, text: '120,000' }] },
+    { items: [{ x: 51, text: '3' }, { x: 87, text: 'Artemether/lumefantrine 20/120 mg,' }, { x: 264, text: 'ALU-C317' }, { x: 325, text: '01/2028' }, { x: 375, text: '4' }, { x: 410, text: '45,000' }, { x: 478, text: '180,000' }] },
+    { items: [{ x: 87, text: '30 treatment packs' }] },
+    { items: [{ x: 51, text: '4' }, { x: 87, text: 'Oral rehydration salts, 100 sachets' }, { x: 264, text: 'ORS-D082' }, { x: 325, text: '09/2028' }, { x: 375, text: '3' }, { x: 410, text: '25,000' }, { x: 478, text: '75,000' }] },
+    { items: [{ x: 51, text: '5' }, { x: 87, text: 'Zinc sulphate 20 mg tablets, 100' }, { x: 264, text: 'ZNC-E115' }, { x: 325, text: '11/2027' }, { x: 375, text: '5' }, { x: 410, text: '7,000' }, { x: 478, text: '35,000' }] },
+    { items: [{ x: 51, text: '6' }, { x: 87, text: 'Ibuprofen 400 mg tablets, 100' }, { x: 264, text: 'IBU-F093' }, { x: 325, text: '05/2028' }, { x: 375, text: '6' }, { x: 410, text: '6,000' }, { x: 478, text: '36,000' }] },
+    { items: [{ x: 51, text: 'Payment summary' }] },
+  ]);
+  check('wholesale receipt PDF parsing keeps unit prices separate from line totals and joins wrapped product descriptions',
+    receiptPdfRows.length === 6 && receiptPdfRows[0].quantity === 5 && receiptPdfRows[0].unit_cost === 22000
+      && receiptPdfRows[0].expiry_date === '2028-06-30' && receiptPdfRows[0].batch_no === 'PCM-A101'
+      && receiptPdfRows[2].name === 'Artemether/lumefantrine 20/120 mg, 30 treatment packs'
+      && receiptPdfRows[5].unit_cost === 6000);
+  const receiptProductRows = bulkImportRuntime.productRowsFromReceipt(receiptPdfRows);
+  const pdfTextItem = (str, x, y) => ({ str, transform: [1, 0, 0, 1, x, y] });
+  globalThis.__SELFTEST_PDF_ITEMS = [
+    pdfTextItem('Wholesale Pharmacy Sales Receipt', 50, 130),
+    ...['No.', 'Item and pack size', 'Batch no.', 'Expiry', 'Qty', 'Unit price (UGX)', 'Amount (UGX)'].map((str, index) => pdfTextItem(str, [51, 87, 264, 325, 375, 410, 478][index], 110)),
+    ...['1', 'Paracetamol 500 mg tablets, 1,000', 'PCM-A101', '06/2028', '5', '22,000', '110,000'].map((str, index) => pdfTextItem(str, [51, 87, 264, 325, 375, 410, 478][index], 90)),
+  ];
+  const fakeReceiptPdf = new Blob(['pdf test']);
+  Object.defineProperty(fakeReceiptPdf, 'name', { value: 'wholesale-receipt.pdf' });
+  const importedReceiptRows = await bulkImportRuntime.parseFile(fakeReceiptPdf);
+  check('product import reads item names from a wholesale sales receipt PDF without importing transaction quantities or costs',
+    receiptProductRows.length === 6
+      && receiptProductRows[0].name === 'Paracetamol 500 mg tablets, 1,000'
+      && !('quantity' in receiptProductRows[0])
+      && importedReceiptRows.length === 1
+      && importedReceiptRows[0].name === 'Paracetamol 500 mg tablets, 1,000'
+      && importedReceiptRows[0].sell_price === undefined
+      && importedReceiptRows[0].purchase_price === undefined);
   const ocrWord = (text, x, y = 10) => ({ text, confidence: 95, bbox: { x0: x, x1: x + text.length * 6, y0: y, y1: y + 10 } });
   const invoiceOcrRows = purchasePdf.parsePurchaseOcrTable([
     { words: [ocrWord('Item', 100), ocrWord('Description', 130), ocrWord('Qty', 500), ocrWord('Batch', 600), ocrWord('Exp.', 700), ocrWord('Rate', 800), ocrWord('Amount', 900)] },
@@ -371,6 +794,12 @@ async function main() {
   const initiallyMatchedRows = purchaseImportMatching.matchPurchaseImportRows(mixedImportDrafts, [existingImportProduct]);
   const afterCreateMatchedRows = purchaseImportMatching.matchPurchaseImportRows(mixedImportDrafts, [existingImportProduct, newImportProduct]);
   const defaultNewProductUnit = purchaseImportUnits.defaultPurchaseImportUnit(newImportProduct, mixedImportDrafts[1].unit);
+  const mergedBrandMatch = purchaseImportMatching.matchPurchaseImportRows(
+    [{ name: 'Coartem (Novartis)', strength: '20/120mg' }],
+    [{ ...existingImportProduct, id: 'branded', name: 'Coartem', brand_name: 'Novartis', strength: '20/120mg' }],
+  );
+  check('purchase matching resolves the combined product-and-brand display name to the catalog record',
+    mergedBrandMatch[0]?.status === 'matched' && mergedBrandMatch[0]?.product.id === 'branded');
   check('mixed purchase import preserves row fields, auto-fills a matched unit, and rematches a newly created product',
     initiallyMatchedRows.map((row) => row.status).join('|') === 'matched|unmatched'
       && afterCreateMatchedRows.map((row) => row.status).join('|') === 'matched|matched'
@@ -938,8 +1367,9 @@ async function main() {
     return r.packs === 10 && r.quantityBase === 100 && r.costPerPack === 30 && r.estimatedCost === 300;
   })());
   check('saved manual reorder quantity is reused only while stock and maximum are unchanged', reorderLogic.reorderNeed(200, 125, { custom: true, quantity: 48, stockAtSave: 125, maximumAtSave: 200 }) === 48 && reorderLogic.reorderNeed(200, 130, { custom: true, quantity: 48, stockAtSave: 125, maximumAtSave: 200 }) === 70 && reorderLogic.reorderNeed(220, 125, { custom: true, quantity: 48, stockAtSave: 125, maximumAtSave: 200 }) === 95);
-  const copiedLink = linkClipboard.linkClipboardPayload('http://192.168.1.20:4174/?x=1&y=2');
-  check('copied LAN URLs include a rich-text hyperlink and plain-text fallback', copiedLink?.text === 'http://192.168.1.20:4174/?x=1&y=2' && copiedLink.html.includes('<a href="http://192.168.1.20:4174/?x=1&amp;y=2">'));
+  const copiedAddress = 'http://192.168.1.20:4174/?x=1&y=2';
+  const copiedLink = linkClipboard.linkClipboardPayload(copiedAddress, 'Green & Valley <Pharmacy>');
+  check('copied LAN URL keeps the raw address visible and creates a rich-text hyperlink', copiedLink?.text === copiedAddress && copiedLink.href === copiedAddress && copiedLink.html.includes('href="http://192.168.1.20:4174/?x=1&amp;y=2"') && copiedLink.html.includes('>http://192.168.1.20:4174/?x=1&amp;y=2</a>'));
   check('rich-link clipboard rejects non-web schemes', linkClipboard.linkClipboardPayload('javascript:alert(1)') === null);
   const localConnectionError = connectionErrors.serverConnectionError('/api/auth/signin', 'http://127.0.0.1:4174', 'Failed to fetch', true);
   const remoteConnectionError = connectionErrors.serverConnectionError('/api/auth/signin', 'http://192.168.137.1:4174', 'NetworkError', false);
@@ -1019,7 +1449,6 @@ async function main() {
   const posSource = fs.readFileSync(path.join(ROOT, 'src', 'components', 'POS.tsx'), 'utf8');
   const purchasesSource = fs.readFileSync(path.join(ROOT, 'src', 'components', 'Purchases.tsx'), 'utf8');
   const authScreenSource = fs.readFileSync(path.join(ROOT, 'src', 'components', 'AuthScreen.tsx'), 'utf8');
-  const tenantLoginSource = fs.readFileSync(path.join(ROOT, 'src', 'components', 'TenantLogin.tsx'), 'utf8');
   const usernamePattern = '[A-Za-z0-9][A-Za-z0-9._\\x2D]{2,29}';
   const usernamePatternSource = "pattern={'[A-Za-z0-9][A-Za-z0-9._\\\\x2D]{2,29}'}";
   let usernamePatternWorksInModernBrowsers = false;
@@ -1033,7 +1462,6 @@ async function main() {
   const letterheadSource = fs.readFileSync(path.join(ROOT, 'src', 'lib', 'letterhead.ts'), 'utf8');
   const purchasePdfSource = fs.readFileSync(path.join(ROOT, 'src', 'lib', 'purchasePdf.ts'), 'utf8');
   const purchasesHeaderSource = purchasesSource.split('<PageHeader title="Purchases"')[1]?.split('{canEdit && <Button')[0] || '';
-  const productsSource = fs.readFileSync(path.join(ROOT, 'src', 'components', 'Products.tsx'), 'utf8');
   check('product unit editor explains the smallest unit and disables contradictory same-unit counts', productsSource.includes('Smallest stock unit')
     && productsSource.includes('Unit sold to customer')
     && productsSource.includes('Stock units in 1 selling unit')
@@ -1056,35 +1484,23 @@ async function main() {
   const suppliersSource = fs.readFileSync(path.join(ROOT, 'src', 'components', 'Suppliers.tsx'), 'utf8');
   const typesSource = fs.readFileSync(path.join(ROOT, 'src', 'lib', 'types.ts'), 'utf8');
   const bulkImportSource = fs.readFileSync(path.join(ROOT, 'src', 'lib', 'bulkImport.ts'), 'utf8');
+  const productsHeaderSource = productsSource.split('<PageHeader title="Products & Stock"')[1]?.split('</>} />')[0] || '';
+  check('Products & Stock restores permission-gated product add/import controls and distinguishes catalog entry from stocking',
+    productsHeaderSource.includes('canManage && <Button variant="outline" onClick={() => setBulkOpen(true)}>')
+      && productsHeaderSource.includes('Import products')
+      && productsHeaderSource.includes('canManage && <Button onClick={() => setModal({})}>')
+      && productsHeaderSource.includes('Add product')
+      && productsSource.includes('No products yet. Add or import product records here, or add stock through Purchases or Stocktake.'));
   const appShellSource = fs.readFileSync(path.join(ROOT, 'src', 'components', 'AppShell.tsx'), 'utf8');
   const mainAdminSource = fs.readFileSync(path.join(ROOT, 'src', 'components', 'MainAdmin.tsx'), 'utf8');
   const invoiceSource = fs.readFileSync(path.join(ROOT, 'src', 'lib', 'invoice.ts'), 'utf8');
   const auditTrailSource = fs.readFileSync(path.join(ROOT, 'src', 'components', 'AuditTrail.tsx'), 'utf8');
   const modalSource = fs.readFileSync(path.join(ROOT, 'src', 'components', 'ui.tsx'), 'utf8');
   const sharedCheckboxSource = modalSource.split('export function Checkbox')[1]?.split('export function SearchInput')[0] || '';
+  const networkUiSource = fs.readFileSync(path.join(ROOT, 'src', 'components', 'Network.tsx'), 'utf8');
   const settingsUiSource = fs.readFileSync(path.join(ROOT, 'src', 'components', 'Settings.tsx'), 'utf8');
-  const platformDashboardSource = fs.readFileSync(path.join(ROOT, 'src', 'components', 'PlatformDashboard.tsx'), 'utf8');
   check('username form patterns are valid with modern browser regex rules and accept hyphenated usernames',
     authScreenSource.includes(usernamePatternSource) && settingsUiSource.includes(usernamePatternSource) && usernamePatternWorksInModernBrowsers);
-  check('tenant owner sign-in has no username suggestions or staff link and offers forgot/reset password',
-    tenantLoginSource.includes('id="tenant-username"')
-    && tenantLoginSource.includes('name="username" autoComplete="off"')
-    && !tenantLoginSource.includes('tenant-signin-usernames')
-    && !tenantLoginSource.includes('rememberedUsernames')
-    && !tenantLoginSource.includes('USERNAMES_KEY')
-    && !tenantLoginSource.includes('Pharmacy staff?')
-    && !tenantLoginSource.includes('Go to staff sign in')
-    && tenantLoginSource.includes('list="tenant-redeem-usernames"')
-    && tenantLoginSource.includes('<datalist id="tenant-redeem-usernames">')
-    && tenantLoginSource.includes('Forgot password?')
-    && tenantLoginSource.includes('/api/tenant-auth/password-reset/request')
-    && tenantLoginSource.includes('/api/tenant-auth/password-reset/confirm')
-    && tenantLoginSource.includes("setMode('forgot')")
-    && tenantLoginSource.includes('Back to sign in')
-    && appSource.includes("window.location.pathname === '/tenant' || window.location.pathname.startsWith('/tenant/')")
-    && centralServerSource.includes('ensureTenantOwnerPasswordResetSchema(platformPool)')
-    && centralServerSource.includes('createTenantAuth({ pool: platformPool, ownerInviteMailer })'));
-  check('tenant owner username keeps typed capitalization in the form and profile sync while matching case-insensitively', tenantLoginSource.includes('pattern="[A-Za-z0-9][A-Za-z0-9._-]{2,29}"') && centralServerSource.includes("const username = String(identity.ownerUsername || '').trim() || email.split('@')[0] || 'owner'"));
   const authSource = fs.readFileSync(path.join(ROOT, 'src', 'lib', 'auth.tsx'), 'utf8');
   const soundSource = fs.readFileSync(path.join(ROOT, 'src', 'lib', 'sound.ts'), 'utf8');
   const displayPreferencesSource = fs.readFileSync(path.join(ROOT, 'src', 'lib', 'displayPreferences.ts'), 'utf8');
@@ -1095,19 +1511,67 @@ async function main() {
   check('app shell, service worker, and font assets do not require internet or public DNS', !/https?:\/\//i.test(shellSource + appCssSource) && serviceWorkerSource.includes('url.origin !== self.location.origin') && appCssSource.includes("url('/fonts/Inter-Regular.woff')"));
   check('same-LAN devices reach the host-bound local server and same-origin local API', centralServerSource.includes("process.env.PHARMACY_HOST || '0.0.0.0'") && centralServerSource.includes('server.listen(PORT, HOST') && localDbSource.includes("fetch(path,") && !/fetch\(['"]https?:\/\//i.test(localDbSource));
   check('currency and quantity formatting normalizes rounded or signed zero before display', localDbSource.includes('Object.is(rounded, -0) ? 0 : rounded') && localDbSource.includes('Object.is(finite, -0) ? 0 : finite'));
+  check('network guidance supports offline router or second-device hotspot use and explains shared-network, isolation, firewall, and Windows hotspot requirements', networkUiSource.includes('hotspot on a second phone or computer') && networkUiSource.includes('Internet access is not required for Pharmacy Manager on the local network') && networkUiSource.includes('both this pharmacy computer (the server) and each nearby till/device to that same Wi-Fi/hotspot') && networkUiSource.includes('hotspot client/AP isolation is off') && networkUiSource.includes('SETUP_LOCAL_NETWORK.cmd') && networkUiSource.includes('cannot bypass that Windows requirement'));
   check('central server listens on all interfaces and advertises a local server URL without internet dependency', centralServerSource.includes("const HOST = process.env.PHARMACY_HOST || '0.0.0.0'") && centralServerSource.includes('server.listen(PORT, HOST') && centralServerSource.includes("process.env.PHARMACY_HOST || '0.0.0.0'"));
-  check('owner access controls, server routes, and account hiding all enforce owner-only access', authSource.includes("const ownerArea = (area: OwnerArea) => isOwner && !(hosted &&") && centralServerSource.includes('const hasOwnerArea = (auth) => isOwner(auth)') && mainAdminSource.includes('if (!isOwner) return') && centralServerSource.includes("row.is_owner === true && row.id !== auth.id") && auditTrailSource.includes('r.actor_name'));
-  check('Admin Controls has no Main Administrator Only tab and keeps local system controls separate', appShellSource.includes("label: 'Admin Controls'") && !appShellSource.includes("label: 'Main admin'") && !settingsUiSource.includes('Main Administrator Only') && !settingsUiSource.includes('Owner & access') && settingsUiSource.includes('system: adminCan') && settingsUiSource.includes('<UpdatesPanel />') && settingsUiSource.includes('<DemoData />'));
+  check('private Main Admin UI, server routes, and account hiding all enforce owner-only access', authSource.includes('const ownerArea = (_area: OwnerArea) => isOwner') && centralServerSource.includes('const hasOwnerArea = (auth) => isOwner(auth)') && mainAdminSource.includes('if (!isOwner) return') && centralServerSource.includes("row.is_owner === true && row.id !== auth.id") && auditTrailSource.includes('r.actor_name'));
+  check('Admin Controls consolidates settings and keeps the separate main-admin navigation hidden', appShellSource.includes("label: 'Admin Controls'") && !appShellSource.includes("label: 'Main admin'") && settingsUiSource.includes("label: 'Main Administrator Only'") && settingsUiSource.includes('<MainAdmin embedded />') && mainAdminSource.includes('data-testid="main-admin-only-controls"'));
   check('global feedback sounds default off, are centrally gated, accessible, and shared across Retail and Wholesale', soundSource.includes('let globalFeedbackSounds = false') && soundSource.includes('return globalFeedbackSounds;') && soundSource.includes('playFeedbackTone') && centralServerSource.includes("'feedback_sounds'") && centralServerSource.includes('feedback_sounds: false') && modalSource.includes("role={t.kind === 'error' ? 'alert' : 'status'}") && settingsUiSource.includes('System-wide feedback sounds'));
-  check('EFRIS and Glovo setup moved out of the tool into the platform tenant settings', !settingsUiSource.includes("{ id: 'efris', label: 'EFRIS'") && !settingsUiSource.includes("{ id: 'glovo', label: 'Glovo'") && !settingsUiSource.includes("show === 'integrations'") && platformDashboardSource.includes('Business settings') && platformDashboardSource.includes('efris_branch_id') && platformDashboardSource.includes('Integration access') && centralServerSource.includes('Only the main administrator can change EFRIS or Glovo access.'));
-  check('receipt, invoice and report print output carry offline QR codes without developer branding', posSource.includes('documentQrDataUrl') && !posSource.includes('VENDOR_SHORT') && invoiceSource.includes('documentQrDataUrl') && exportsSource.includes('documentQrDataUrl') && !exportsSource.includes('vendorLine') && exportsSource.includes('branding.watermark'));
-  check('POS supports fast keyboard-first sales with safe ambiguous search, repeat-add, editable lines, validated F4 checkout, and default FEFO batches',
-    posSource.includes("e.key === 'F4'") && posSource.includes("e.key === 'ArrowDown' || e.key === 'ArrowUp'") && posSource.includes('exactNames.length === 1') && posSource.includes('setHighlightedResult(0)') && posSource.includes('searchRef.current?.focus({ preventScroll: true })') && !posSource.includes('if ((sellable[p.id]?.length || 0) > 1) setChoosing(line)') && posSource.includes('Auto-selects earliest expiry') && posSource.includes("e.key === 'Enter'") && posSource.includes('onClick={openPayment}'));
-  check('POS keyboard shortcut guide explains Enter, arrow selection, quantity edits, and F4 payment', appShellSource.includes('use ↑/↓ then Enter when several products match') && appShellSource.includes('F4') && appShellSource.includes('After editing a cart quantity or price, Enter returns to product search'));
+  check('EFRIS and Glovo setup moved out of regular Settings and all access controls are in Main Admin', !settingsUiSource.includes("{ id: 'efris', label: 'EFRIS'") && !settingsUiSource.includes("{ id: 'glovo', label: 'Glovo'") && mainAdminSource.includes('<EfrisSettings />') && mainAdminSource.includes('<GlovoSettings />') && centralServerSource.includes('Only the main administrator can change EFRIS or Glovo access.'));
+  check('receipts, invoices and reports omit QR/barcode blocks without developer branding', !posSource.includes('doc-qr') && !posSource.includes('documentQrDataUrl') && !invoiceSource.includes('documentQrDataUrl') && !invoiceSource.includes('doc-qr') && !exportsSource.includes('documentQrDataUrl') && !exportsSource.includes('doc-qr') && !exportsSource.includes('QR code') && !exportsSource.includes('vendorLine') && exportsSource.includes('branding.watermark'));
+  check('receipt print controls use exact paper-format names without an A3 format', posSource.includes('A1 thermal print') && posSource.includes('A2 thermal print') && posSource.includes('A4 print') && settingsUiSource.includes('A1 thermal — 58 mm') && settingsUiSource.includes('A2 thermal — 80 mm') && !posSource.includes('A3'));
+  check('POS supports fast keyboard-first sales with safe ambiguous search, repeat-add, editable lines, button checkout, and default FEFO batches',
+    !posSource.includes("e.key === 'F4'") && posSource.includes("e.key === 'ArrowDown' || e.key === 'ArrowUp'") && posSource.includes('exactNames.length === 1') && posSource.includes('setHighlightedResult(0)') && posSource.includes('searchRef.current?.focus({ preventScroll: true })') && !posSource.includes('if ((sellable[p.id]?.length || 0) > 1) setChoosing(line)') && posSource.includes('Auto-selects earliest expiry') && posSource.includes("e.key === 'Enter'") && posSource.includes('onClick={openPayment}'));
+  check('POS keyboard shortcut guide covers Enter, arrow selection, and quantity edits without F4 payment guidance', appShellSource.includes('use ↑/↓ then Enter when several products match') && !appShellSource.includes('F4') && appShellSource.includes('After editing a cart quantity or price, Enter returns to product search'));
   check('POS history exposes persisted offline-sync stock conflicts for review', posSource.includes('data-testid="offline-sync-review"') && posSource.includes('Stock conflict - review') && posSource.includes('s.sync_warnings.map'));
   check('Tailscale Serve status remains read-only and detects whether this server is already proxied', tailscaleSource.includes("exec(['serve', 'status', '--json']") && tailscaleSource.includes("match(new RegExp(`:${port}/?$`))") && tailscaleSource.includes('return { supported: true, active: !!host') && !tailscaleSource.includes("exec(['serve', '--bg'"));
+  check('nearby and remote offline guidance requires secure cached app access and distinguishes live-server modules', networkUiSource.includes('Use this HTTPS link for both nearby tills on the same Tailscale network and remote devices') && networkUiSource.includes('Plain HTTP LAN/IP links cannot reliably reopen from cache') && appShellSource.includes('current step:'));
   check('offline app cache is verified before activation and never caches API data', serviceWorkerSource.includes('if (!result.ready) throw new Error') && serviceWorkerSource.includes('pm-offline-app-status') && serviceWorkerSource.includes("if (url.pathname.startsWith('/api/')) return;"));
-  check('Purchases import separates matched and unmatched rows, filters visible rows without changing draft totals, defaults configured units, completes rows, and preserves receipt flow', purchasesSource.includes('onClick={() => { setStartImport(true); setCreateOpen(true); }}') && purchasesSource.includes('Drop an invoice or purchase file here, or click to choose') && purchasesSource.includes('Close</Button>') && purchasesSource.includes('Add {importPreview.length} item(s) to purchase') && purchasesSource.includes('await import(\'@/lib/bulkImport\')') && purchasesSource.includes('Items already in the system') && purchasesSource.includes('Items not in the system') && purchasesSource.includes('filteredMatchedRows.slice(0, 300)') && purchasesSource.includes('filteredUnmatchedRows.slice(0, unmatchedLimit)') && purchasesSource.includes('purchaseImportRowMatchesFilter') && purchasesSource.includes('aria-label="Clear import row filter"') && purchasesSource.includes('matchedRows.length}</span>') && purchasesSource.includes('unmatchedRows.length}</span>') && purchasesSource.includes('Complete row') && purchasesSource.includes('importFile.name') && purchasesSource.includes('setImportTab(\'matched\')') && purchasesSource.includes('matchImportProduct(rowIndex, product)') && purchasesSource.includes('Add in Products &amp; Stock') && purchasesSource.includes('Your file stays on this computer') && purchasesSource.includes('void downloadPurchaseImportTemplate()') && purchasesSource.includes('Select label="Received unit"') && purchasesSource.includes('configuredPurchaseImportUnitChoices(correctionProduct)') && purchasesSource.includes('defaultPurchaseImportUnit(rowMatch.product, unitName)') && purchasesSource.includes('setImportDrafts(resolvedRecords)') && !purchasesSource.includes('Input label="Received unit"') && purchasesSource.includes('appendPurchaseImportLines(retained, importPreview, seq.current)') && purchasesSource.includes('Receive entire delivery</strong>') && purchasesSource.indexOf('Drop an invoice or purchase file here, or click to choose') < purchasesSource.indexOf('Download the Excel template') && !purchasesHeaderSource.includes('Excel template') && !purchasesHeaderSource.includes('downloadPurchaseImportTemplate') && bulkImportSource.includes('export async function parsePurchaseItemFile') && bulkImportSource.includes("['jpg', 'jpeg', 'png', 'webp']") && bulkImportSource.includes("'product code (optional)': 'product_code'") && bulkImportSource.includes("'cost per unit': 'unit_cost'") && bulkImportSource.includes('preserveRowsWithoutRequiredField: true') && bulkImportSource.includes('strictNumbers: true') && fs.existsSync(path.join(ROOT, 'public', 'ocr', 'lang', 'eng.traineddata')));
+  check('Purchases import separates matched, new and unmatched rows, validates complete new-product details, and preserves receipt flow',
+    purchasesSource.includes('onClick={() => { setStartImport(true); setCreateOpen(true); }}')
+      && purchasesSource.includes('Drop an invoice or purchase file here, or click to choose')
+      && purchasesSource.includes('Close</Button>')
+      && purchasesSource.includes('Add {importPreview.length} item(s) to purchase')
+      && purchasesSource.includes('await import(\'@/lib/bulkImport\')')
+      && purchasesSource.includes('Items already in the system')
+      && purchasesSource.includes('New products on receipt')
+      && purchasesSource.includes('Items not in the system')
+      && purchasesSource.includes('filteredMatchedRows.slice(0, 300)')
+      && purchasesSource.includes('filteredUnmatchedRows.slice(0, unmatchedLimit)')
+      && purchasesSource.includes('purchaseImportRowMatchesFilter')
+      && purchasesSource.includes('aria-label="Clear import row filter"')
+      && purchasesSource.includes('matchedRows.length}</span>')
+      && purchasesSource.includes('unmatchedRows.length}</span>')
+      && purchasesSource.includes('Complete row')
+      && purchasesSource.includes('importFile.name')
+      && purchasesSource.includes('setImportTab(\'matched\')')
+      && purchasesSource.includes('matchImportProduct(rowIndex, product)')
+      && purchasesSource.includes("import { ProductModal } from '@/components/Products'")
+      && purchasesSource.includes('Add new product to Products')
+      && purchasesSource.includes('Add to Products')
+      && purchasesSource.includes('no stock is added until you receive the purchase')
+      && productsSource.includes("localDb.from('products').insert(payload).select('*').single()")
+      && !purchasesSource.includes('Add in Products &amp; Stock')
+      && purchasesSource.includes('Your file stays on this computer')
+      && purchasesSource.includes('void downloadPurchaseImportTemplate()')
+      && purchasesSource.includes('Select label="Received quantity unit"')
+      && purchasesSource.includes('configuredPurchaseImportUnitChoices(correctionProduct)')
+      && purchasesSource.includes('Purchase pack')
+      && purchasesSource.includes('autoFocus />')
+      && purchasesSource.includes('defaultPurchaseImportUnit(rowMatch.product, unitName)')
+      && purchasesSource.includes('setImportDrafts(resolvedRecords)')
+      && !purchasesSource.includes('Input label="Received unit"')
+      && purchasesSource.includes('appendPurchaseImportLines(retained, importPreview, seq.current)')
+      && purchasesSource.includes('Receive entire delivery</strong>')
+      && purchasesSource.indexOf('Drop an invoice or purchase file here, or click to choose') < purchasesSource.indexOf('Download the Excel template')
+      && !purchasesHeaderSource.includes('Excel template')
+      && !purchasesHeaderSource.includes('downloadPurchaseImportTemplate')
+      && bulkImportSource.includes('export async function parsePurchaseItemFile')
+      && bulkImportSource.includes("['jpg', 'jpeg', 'png', 'webp']")
+      && bulkImportSource.includes("'product code (optional)': 'product_code'")
+      && bulkImportSource.includes("'cost per unit': 'unit_cost'")
+      && bulkImportSource.includes('preserveRowsWithoutRequiredField: true')
+      && bulkImportSource.includes('strictNumbers: true')
+      && fs.existsSync(path.join(ROOT, 'public', 'ocr', 'lang', 'eng.traineddata')));
   check('purchase import exposes PDF extraction and a dismissible one-row-at-a-time correction popup', purchasePdfSource.includes('export function parsePurchasePdfRows') && bulkImportSource.includes('parsePurchasePdfRows(layout)') && purchasesSource.includes('Complete purchase row') && purchasesSource.includes('Apply correction') && purchasesSource.includes('supplierConfirmed') && purchasesSource.includes('skipImportRow') && purchasesSource.includes('onClose={() => { if (manualCorrectionRowIndex !== null)') && purchasesSource.includes('onClick={closeImport}>Close</Button>'));
   check('purchase import setup collapses accessibly without hiding status or item counts and keeps drafts independently collapsible',
     purchasesSource.includes('aria-controls="purchase-import-setup"')
@@ -1141,7 +1605,8 @@ async function main() {
       && purchasesSource.includes('p_paid: paidAmount')
       && purchasesSource.includes('p_payment_method: importReceiptPaymentMethod'));
   check('import and receipt dialogs are mutually exclusive and the whole-delivery action opens visible payment choices',
-    purchasesSource.includes('open={productCreateRow === null && !importReceiptRequest}')
+    purchasesSource.includes('open={!importReceiptRequest}')
+      && !purchasesSource.includes('productCreateRow')
       && purchasesSource.includes('onClick={() => openImportReceipt()}')
       && purchasesSource.includes('title="Receive imported delivery?"')
       && purchasesSource.includes('data-testid="bulk-import-receipt-payment"')
@@ -1170,11 +1635,11 @@ async function main() {
     && purchasesSource.includes('purchase_import_draft_ids')
     && suppliersSource.includes('Enter a valid supplier email address.')
     && purchasesSource.includes('showBalance={false}'));
-  check('unmatched purchase products return to the import modal, refresh matching, and preserve the original file and row drafts', purchasesSource.includes("import { ProductModal } from '@/components/Products'") && purchasesSource.includes('refreshAfterProductAdded') && productsSource.includes('export function ProductModal') && productsSource.includes('initialName =') && purchasesSource.includes('validateImportRecords(importDrafts, refreshed)') && purchasesSource.includes('setImportFile(file)') && purchasesSource.includes('setImportFile(null)') && purchasesSource.includes('setImportTab(\'matched\')'));
-  check('product and supplier imports preserve incomplete document rows and expose Close on preview and correction', productsSource.includes('Complete product row') && productsSource.includes('Save row') && suppliersSource.includes('Complete supplier row') && suppliersSource.includes('Save row') && productsSource.includes('parsed.some((row) => !!rowIssue(row))') && suppliersSource.includes('parsed.some((row) => !!rowIssue(row))') && productsSource.includes('onClose={onClose}') && suppliersSource.includes('onClose={onClose}') && productsSource.includes('onClick={onClose}>Close</Button>') && suppliersSource.includes('onClick={onClose}>Close</Button>') && !productsSource.includes('onClose={() => {}}') && !suppliersSource.includes('onClose={() => {}}'));
+  check('new purchase products can be added from unmatched rows without posting stock, then linked to the purchase row', purchasesSource.includes('new_product_key') && purchasesSource.includes('new_product_rows') && purchasesSource.includes("import { ProductModal } from '@/components/Products'") && purchasesSource.includes('Add to Products') && purchasesSource.includes('matchImportProduct(rowIndex, product)') && purchasesSource.includes('no stock is added until you receive the purchase') && purchasesSource.includes('setProdList((current) => [...current.filter((item) => item.id !== product.id), product].sort'));
+  check('product and supplier imports preserve incomplete document rows and expose Close on preview and correction', productsSource.includes('Complete product row') && productsSource.includes('Save row') && suppliersSource.includes('Complete supplier row') && suppliersSource.includes('Save row') && productsSource.includes('parsed.some((row, index) => !isDup(row) && !!rowIssue(row, index))') && suppliersSource.includes('parsed.some((row) => !!rowIssue(row))') && productsSource.includes('onClose={onClose}') && suppliersSource.includes('onClose={onClose}') && productsSource.includes('onClick={onClose}>Close</Button>') && suppliersSource.includes('onClick={onClose}>Close</Button>') && !productsSource.includes('onClose={() => {}}') && !suppliersSource.includes('onClose={() => {}}'));
   check('bulk document extraction reads Word tables and text-positioned PDF columns for non-template records', bulkImportSource.includes('mammoth.convertToHtml') && bulkImportSource.includes('parseHtmlTablesAs') && bulkImportSource.includes('parsePositionedPdfTableAs') && bulkImportSource.includes('Save this legacy Word document as .docx'));
-  check('sign-in uses pharmacy ID, username and password while email is limited to account creation', authScreenSource.includes('signIn(pharmacyId.trim(), username.trim(), password)') && authScreenSource.includes("mode === 'signup' && (") && authScreenSource.includes('Email address') && !authScreenSource.includes('recover-username') && !authScreenSource.includes('mail-setup'));
-  check('product document import flags incomplete pricing and unit conversions for row-wise correction', productsSource.includes('Base units per purchase unit') && productsSource.includes('Base units per selling unit') && productsSource.includes('Enter a valid purchase price') && productsSource.includes('Complete product row'));
+  check('sign-in uses username and password while email is limited to account creation', authScreenSource.includes('signIn(username.trim(), password)') && authScreenSource.includes("mode === 'signup' && (") && authScreenSource.includes('Email address') && !authScreenSource.includes('recover-username') && !authScreenSource.includes('mail-setup'));
+  check('product import matches the product form with optional prices and validated unit conversions', productsSource.includes('Base units per purchase unit') && productsSource.includes('Base units per selling unit') && productsSource.includes('Last cost per base unit (optional)') && productsSource.includes('Complete product row') && productBulkImport.validateProductImportRow({ ...parsedProductRows[0], sell_to_base: 0 }, productCategories, productSuppliers, productPermissions).toLowerCase().includes('selling unit') && productBulkImport.validateProductImportRow({ ...parsedProductRows[0], purchase_price: -1 }, productCategories, productSuppliers, productPermissions).includes('Last cost'));
   check('accounting statement cards expand to the available report width', accountingUiSource.includes('flex w-full min-w-0 flex-col gap-4') && accountingUiSource.includes('pm-table w-full'));
   check('accounting presents four separate workbook-linked statements with the shared report table', ['Profit and Loss', 'Cash Flows', 'Statement of Equity', 'Financial Position'].every((label) => accountingUiSource.includes(`label: '${label}'`)) && accountingUiSource.includes('<StatementLinesTable rows={plRows} />') && accountingUiSource.includes('<StatementLinesTable rows={cashFlowRows} />') && accountingUiSource.includes('<StatementLinesTable rows={equityRows} />') && accountingUiSource.includes('<StatementLinesTable rows={bsRows} />'));
   check('accounting statements merge repeated sections vertically in screens and exported formats', accountingUiSource.includes('rowSpan={sectionSpan(index)}') && exportsSource.includes('rowSpan') && exportsSource.includes("ws as any)['!merges']") && exportsSource.includes('rowspan='));
@@ -1190,6 +1655,29 @@ async function main() {
   check('shared checkbox toggles only from its control or label text, not helper text or row whitespace', sharedCheckboxSource.includes('const id = useId()') && sharedCheckboxSource.includes('<input id={id} type="checkbox"') && sharedCheckboxSource.includes('<label htmlFor={id}') && sharedCheckboxSource.includes('{description && <div') && !sharedCheckboxSource.includes('<label className={cx(\'flex items-start gap-3'));
   check('App shell exposes fullscreen toggle, tracks browser exit, and documents its shortcut', appShellSource.includes('requestFullscreen()') && appShellSource.includes('exitFullscreen()') && appShellSource.includes("addEventListener('fullscreenchange'") && appShellSource.includes('Ctrl+Alt+F') && appShellSource.includes('Expand to full screen'));
   check('shared modal form layout tightens padding, prevents grid overflow, and expands in fullscreen', modalSource.includes('pm-modal-content') && modalSource.includes('pm-modal-panel') && appCssSource.includes('.pm-modal-content .grid > * { min-width: 0; }') && appCssSource.includes('html:fullscreen [role="dialog"] .pm-modal-panel'));
+  const tailscalePanelSource = networkUiSource.split('export function TailscalePanel')[1] || '';
+  const tailscaleUiChecks = {
+    officialClientOnly: tailscalePanelSource.includes("cannot change this device's account or connection. To sign out, use the official Tailscale client on the main computer"),
+    refreshing: tailscalePanelSource.includes('Refreshing Tailscale status…'),
+    refreshed: tailscalePanelSource.includes('Tailscale status refreshed.'),
+    refreshError: tailscalePanelSource.includes('Could not refresh Tailscale status.'),
+    disconnectWarning: tailscalePanelSource.includes('Changing its account in the official client can disconnect this page'),
+    accountPage: tailscalePanelSource.includes('href="https://login.tailscale.com/admin/machines"'),
+    accountLink: tailscalePanelSource.includes('Open Tailscale sign-in / account page'),
+    noLocalSignIn: tailscalePanelSource.includes('it does not sign this Windows computer into Tailscale'),
+    refreshInstructions: tailscalePanelSource.includes('then return here and select <strong>Refresh</strong>'),
+    noAccountMutation: !tailscalePanelSource.includes('tailscaleAction'),
+    noSwitchAction: !tailscalePanelSource.includes('Switch Tailscale account'),
+    noSignOutAction: !tailscalePanelSource.includes('Sign out of Tailscale'),
+    noConnectAction: !tailscalePanelSource.includes('>Connect</Button>'),
+    noSignInAction: !tailscalePanelSource.includes('Sign in to Tailscale'),
+    localLinksPermission: settingsUiSource.includes("adminCan('admin_network') && <CollapsibleSection id=\"settings-network-local-links\"") && settingsUiSource.includes('<ConnectDevicesCard />'),
+    tailscalePermission: settingsUiSource.includes("(adminCan('admin_network') || localTailscaleAccess) && <CollapsibleSection id=\"settings-network-tailscale\"") && settingsUiSource.includes('<TailscalePanel />'),
+    deviceAccessPermission: settingsUiSource.includes("adminCan('admin_device_access') && <CollapsibleSection id=\"settings-network-device-access\"") && settingsUiSource.includes('<DeviceAccessCard />'),
+    peerTestPermission: centralServerSource.includes('canTest: !!manager || local'),
+  };
+  check('Tailscale UI routes account and connection changes to the official client and warns when remote changes may disconnect this session',
+    Object.values(tailscaleUiChecks).every(Boolean), tailscaleUiChecks);
   check('stocktake report includes all product lines, both price bases, explicit no-differences wording, and start-date filtering', reportsUiSource.includes('buildStocktakeReportRows(stocktakeLabels, items)') && reportsUiSource.includes('product:products(name, base_unit, purchase_price, sell_price, sell_to_base)') && reportsUiSource.includes('No differences found across') && reportsUiSource.includes("x.gte('created_at', dayStartIso(range.from)).lte('created_at', dayEndIso(range.to))"));
   check('stocktake detail/export includes buying and selling values with selling prices converted per base unit', stocktakeUiSource.includes('stocktakePriceValues(v, p?.purchase_price, p?.sell_price, p?.sell_to_base)') && stocktakeUiSource.includes('Difference at buying cost (UGX)') && stocktakeUiSource.includes('Difference at selling price (UGX)') && stocktakeUiSource.includes('financial.buyVarianceValue') && stocktakeUiSource.includes('No differences found among'));
   check('Windows firewall permits the directly connected subnet and Tailscale on TCP 4174', firewallSetupSource.includes("'LocalSubnet'") && firewallSetupSource.includes("'100.64.0.0/10'") && !firewallSetupSource.includes("'192.168.0.0/16'") && firewallSetupSource.includes('-LocalPort 4174') && firewallSetupSource.includes('Get-NetFirewallAddressFilter'));
@@ -1278,6 +1766,7 @@ async function main() {
   fs.writeFileSync(legacyRecoveryCodes, '{"retired":"codes"}');
   await start();
   check('server startup removes only the retired Gmail credential and email-reset codes', !fs.existsSync(legacyRecoveryCredential) && !fs.existsSync(legacyRecoveryCodes));
+  check('server startup purges retired security queue and integrity files', !fs.existsSync(path.join(DATA, 'security')));
 
   console.log('Setup & sign-in');
   const healthCheck = await call('/api/health');
@@ -1290,6 +1779,35 @@ async function main() {
   check('first-time setup creates administrator', !!adminLogin.token, adminLogin);
   check('setup remains closed once a user account exists', (await call('/api/auth/status')).body.setupComplete === true);
   const A = session(adminLogin);
+  await stop();
+  const databaseFile = path.join(DATA, 'pharmacy-manager.json');
+  const legacyDatabase = JSON.parse(fs.readFileSync(databaseFile, 'utf8'));
+  const settingsRecord = legacyDatabase.records.find((record) => record.table === 'settings' && record.id === 1);
+  if (!settingsRecord) throw new Error('Self-test could not find the seeded settings record.');
+  settingsRecord.data.security_notifications_enabled = true;
+  const protectedRecordsBeforeMigration = legacyDatabase.records.filter((record) => record.table !== 'settings').sort((a, b) => a.key.localeCompare(b.key));
+  fs.writeFileSync(databaseFile, JSON.stringify(legacyDatabase));
+  await start();
+  const migratedDatabase = JSON.parse(fs.readFileSync(databaseFile, 'utf8'));
+  const migratedSettings = migratedDatabase.records.find((record) => record.table === 'settings' && record.id === 1)?.data;
+  const protectedRecordsAfterMigration = migratedDatabase.records.filter((record) => record.table !== 'settings').sort((a, b) => a.key.localeCompare(b.key));
+  const changedProtectedKeys = protectedRecordsBeforeMigration.filter((before) => {
+    const after = protectedRecordsAfterMigration.find((record) => record.key === before.key);
+    return !after || JSON.stringify(after) !== JSON.stringify(before);
+  }).map((record) => record.key);
+  const missingProtectedKeys = protectedRecordsBeforeMigration.filter((before) => !protectedRecordsAfterMigration.some((after) => after.key === before.key)).map((record) => record.key);
+  const addedProtectedKeys = protectedRecordsAfterMigration.filter((after) => !protectedRecordsBeforeMigration.some((before) => before.key === after.key)).map((record) => record.key);
+  check('startup migration removes the retired monitoring setting and preserves business, audit and auth records',
+    !Object.prototype.hasOwnProperty.call(migratedSettings || {}, 'security_notifications_enabled')
+      && changedProtectedKeys.length === 0
+      && missingProtectedKeys.length === 0, {
+        retiredSettingPresent: Object.prototype.hasOwnProperty.call(migratedSettings || {}, 'security_notifications_enabled'),
+        changedProtectedKeys,
+        missingProtectedKeys,
+        addedProtectedKeys,
+      });
+  check('retired security-monitoring setting cannot be written back through the data API',
+    !!(await q(A, { table: 'settings', action: 'update', filters: [{ op: 'eq', field: 'id', value: 1 }], payload: { security_notifications_enabled: true } })).error);
   const durablePurchaseImportState = {
     rows: [{ id: 'line-7', name: 'Phenytoin Injection', batch_no: 'RS25384', expiry_date: '2029-02-28', unit: 'Amp', quantity: 20, unit_cost: 4200, sell_price: 7000, min_stock: 5 }],
     matched_rows: [0],
@@ -1339,21 +1857,15 @@ async function main() {
   check('email password-reset endpoint is removed', removedEmailResetRequest.status === 404, removedEmailResetRequest);
   const removedEmailReset = await call('/api/auth/reset-password', { email: 'owner@pharmacy.ug', code: '00000000', newPassword: 'owner456' }, A);
   check('email reset endpoint is removed', removedEmailReset.status === 404, removedEmailReset);
-  const securityDashboard = await call('/api/security/status', undefined, A);
-  const securityEvents = await call('/api/security/events', undefined, A);
-  check('owner can view local security monitoring status and event queue', securityDashboard.status === 200
-    && securityDashboard.body.enabled === true && securityDashboard.body.integrityBaseline?.trust === 'local_untrusted'
-    && securityEvents.status === 200 && Array.isArray(securityEvents.body.events));
-  check('security monitoring endpoints require sign-in', (await call('/api/security/status')).status === 401);
+  const removedSecurityStatus = await call('/api/security/status', undefined, A);
+  const removedSecurityEvents = await call('/api/security/events', undefined, A);
+  check('security monitoring status and event APIs are removed', removedSecurityStatus.status === 404 && removedSecurityEvents.status === 404);
   check('API requests without a stable browser identity are rejected', (await call('/api/auth/status', undefined, { 'X-Pharmacy-Device-ID': '' })).status === 400);
   check('second setup is refused', (await call('/api/auth/signup', { email: 'x@y.ug', password: 'secret1' })).status === 400);
-  const pharmacyAuthStatus = await call('/api/auth/status');
-  check('pharmacy has a stable unique sign-in ID', /^PH-[0-9A-F]{16}$/.test(pharmacyAuthStatus.body.pharmacyId));
-  selftestPharmacyId = pharmacyAuthStatus.body.pharmacyId;
-  check('pharmacy ID, username and password sign-in succeeds', !!(await call('/api/auth/signin', { username: 'owner', password: 'owner123' })).body.token);
-  check('sign-in rejects a different pharmacy ID', (await call('/api/auth/signin', { pharmacyId: 'PH-FFFFFFFFFFFFFFFF', username: 'owner', password: 'owner123' })).status === 400);
+  check('username and password sign-in succeeds', !!(await call('/api/auth/signin', { username: 'owner', password: 'owner123' })).body.token);
   check('email is no longer accepted as a sign-in identifier', (await call('/api/auth/signin', { email: 'owner@pharmacy.ug', password: 'owner123' })).status === 400);
   check('wrong password refused', (await call('/api/auth/signin', { username: 'owner', password: 'nope' })).status === 400);
+  check('failed authentication and normal startup do not recreate monitoring data', !fs.existsSync(path.join(DATA, 'security')));
   check('data requires sign-in', (await call('/api/query', { table: 'products' })).status === 401);
   const till1 = await rpc(A, 'register_till', { p_till_id: 'till-test-device-0001' });
   const till1Again = await rpc(A, 'register_till', { p_till_id: 'till-test-device-0001' });
@@ -1362,6 +1874,10 @@ async function main() {
   check('till registration records cannot be read through the generic data API', (await select(A, 'till_devices')).length === 0);
   const settings = (await q(A, { table: 'settings', single: 'single' })).data;
   check('default settings seeded (UGX, prescription check on)', settings?.currency === 'UGX' && settings.require_prescription_ref === true);
+  const timeoutSave = await q(A, { table: 'settings', action: 'update', filters: [{ op: 'eq', field: 'id', value: 1 }], payload: { session_timeout_minutes: 23 } });
+  const timeoutPersisted = (await select(A, 'settings'))[0]?.session_timeout_minutes;
+  const timeoutRestore = await q(A, { table: 'settings', action: 'update', filters: [{ op: 'eq', field: 'id', value: 1 }], payload: { session_timeout_minutes: 15 } });
+  check('edited automatic sign-out timeout persists and can be restored independently of its collapsed UI', !timeoutSave.error && timeoutPersisted === 23 && !timeoutRestore.error);
   const efrisStatus = (await call('/api/efris/status', undefined, A)).body;
   check('EFRIS status is sandbox-only and disabled until a local DPAPI certificate is configured', efrisStatus.sandboxOnly === true && efrisStatus.transmissionEnabled === false && efrisStatus.secureCredentialStore === (process.platform === 'win32' ? 'windows-dpapi-current-user' : 'unsupported'));
   check('EFRIS certificate setup refuses requests without a same-origin localhost request', (await call('/api/efris/configure', { pfxPath: 'C:\\fake.pfx', password: 'not-a-real-password' }, A)).status === 403);
@@ -1441,7 +1957,8 @@ async function main() {
   denied('blocked dispenser cannot add customers', await q(D, { table: 'customers', action: 'insert', payload: { name: 'Blocked' } }), /not permitted/);
   ok('admin removes the restriction', await rpc(A, 'admin_update_staff', { p_user_id: dId, p_role: 'dispenser', p_active: true, p_dispenser_permissions: {} }));
   denied('dispenser cannot change settings', await q(D, { table: 'settings', action: 'update', filters: [{ op: 'eq', field: 'id', value: 1 }], payload: { tax_rate: 50 } }), /administrator/);
-  ok('dispenser changes own password', await rpc(D, 'change_my_password', { p_current: 'disp123', p_new: 'disp456' }));
+  denied('self password changes cannot bypass confirmation at the API', await rpc(D, 'change_my_password', { p_current: 'disp123', p_new: 'disp456' }), /do not match/);
+  ok('dispenser changes own password with confirmation', await rpc(D, 'change_my_password', { p_current: 'disp123', p_new: 'disp456', p_confirm_password: 'disp456' }));
   check('new password works', !!(await call('/api/auth/signin', { username: 'shopper1', password: 'disp456' })).body.token);
 
   console.log('\nMain administrator & administrator restrictions');
@@ -1455,19 +1972,85 @@ async function main() {
   denied('main administrator email changes require a valid email address', await rpc(A, 'update_main_admin_account', { p_full_name: 'Owner', p_username: 'owner', p_email: 'not-an-email', p_current_password: 'owner123', p_new_password: '' }), /valid email/);
   denied('non-owner administrator cannot change the main administrator credentials', await rpc(D, 'update_main_admin_account', { p_full_name: 'Attacker', p_username: 'owner', p_current_password: 'disp456', p_new_password: '' }), /main administrator/);
   denied('main administrator credentials reject an invalid username', await rpc(A, 'update_main_admin_account', { p_full_name: 'Owner', p_username: 'bad name', p_current_password: 'owner123', p_new_password: '' }), /Username/);
-  denied('main administrator credentials reject a short new password', await rpc(A, 'update_main_admin_account', { p_full_name: 'Owner', p_username: 'owner', p_current_password: 'owner123', p_new_password: 'short' }), /at least 6/);
-  ok('main administrator can change their name, username, email and password', await rpc(A, 'update_main_admin_account', { p_full_name: 'Owner Updated', p_username: 'owner.changed', p_email: 'owner.updated@pharmacy.ug', p_current_password: 'owner123', p_new_password: 'owner456' }));
+  denied('main administrator credentials reject a short new password', await rpc(A, 'update_main_admin_account', { p_full_name: 'Owner', p_username: 'owner', p_current_password: 'owner123', p_new_password: 'short', p_confirm_password: 'short' }), /at least 6/);
+  denied('main administrator account password changes require matching confirmation', await rpc(A, 'update_main_admin_account', { p_full_name: 'Owner', p_username: 'owner', p_current_password: 'owner123', p_new_password: 'owner456', p_confirm_password: 'mismatch' }), /do not match/);
+  ok('main administrator can change their name, username, email and confirmed password', await rpc(A, 'update_main_admin_account', { p_full_name: 'Owner Updated', p_username: 'owner.changed', p_email: 'owner.updated@pharmacy.ug', p_current_password: 'owner123', p_new_password: 'owner456', p_confirm_password: 'owner456' }));
   const changedOwnerLogin = (await call('/api/auth/signin', { username: 'owner.changed', password: 'owner456' })).body;
   check('changed main administrator username, email, password and profile data are updated', !!changedOwnerLogin.token && changedOwnerLogin.user?.email === 'owner.updated@pharmacy.ug' && (await select(A, 'profiles', [{ op: 'eq', field: 'id', value: adminLogin.user.id }]))[0]?.full_name === 'Owner Updated');
   const oldMainAdminLogin = await call('/api/auth/signin', { username: 'owner', password: 'owner123' });
   check('old main administrator username and password stop signing in', !oldMainAdminLogin.body.token && !!oldMainAdminLogin.body.error);
-  ok('main administrator can restore their previous test credentials', await rpc(A, 'update_main_admin_account', { p_full_name: 'Owner', p_username: 'owner', p_email: originalOwnerEmail, p_current_password: 'owner456', p_new_password: 'owner123' }));
+  ok('main administrator can restore their previous test credentials', await rpc(A, 'update_main_admin_account', { p_full_name: 'Owner', p_username: 'owner', p_email: originalOwnerEmail, p_current_password: 'owner456', p_new_password: 'owner123', p_confirm_password: 'owner123' }));
   check('restored main administrator credentials remain valid', !!(await call('/api/auth/signin', { username: 'owner', password: 'owner123' })).body.token);
   const staffSettingsSource = fs.readFileSync(path.join(ROOT, 'src', 'components', 'Settings.tsx'), 'utf8');
-  check('Owner access exposes own account editing while Staff settings exposes authorized staff login editing', mainAdminSource.includes('Owner account') && mainAdminSource.includes('Save administrator account') && mainAdminSource.includes('Email address') && mainAdminSource.includes('updateMainAdminAccount') && staffSettingsSource.includes('Edit sign-in username and email') && staffSettingsSource.includes('Save login details') && !staffSettingsSource.includes('Save administrator account'));
+  check('Main Admin and all-admin Staff settings expose the respective account editors', mainAdminSource.includes('Main administrator account') && mainAdminSource.includes('Save administrator account') && mainAdminSource.includes('Email address') && mainAdminSource.includes('updateMainAdminAccount') && staffSettingsSource.includes('Edit account name, username, email or password') && staffSettingsSource.includes('Edit account details, roles and restrictions'));
   ok('main admin creates a second administrator', await rpc(A, 'admin_create_staff', { p_email: 'manager@pharmacy.ug', p_password: 'mgr123', p_full_name: 'Manager', p_role: 'admin' }));
   const mLogin = (await call('/api/auth/signin', { username: 'manager', password: 'mgr123' })).body;
   const M = session(mLogin); const mId = mLogin.user.id;
+  ok('main admin creates another administrator for cross-account edit checks', await rpc(A, 'admin_create_staff', { p_email: 'peer@pharmacy.ug', p_password: 'peer123', p_full_name: 'Peer Administrator', p_role: 'admin' }));
+  const peerLogin = (await call('/api/auth/signin', { username: 'peer', password: 'peer123' })).body;
+  const peerId = peerLogin.user.id;
+  ok('main admin limits staff-management permission without blocking administrator self-service', await rpc(A, 'admin_update_staff', { p_user_id: mId, p_role: 'admin', p_active: true, p_admin_permissions: { admin_manage_staff: true } }));
+  denied('administrator with staff-management blocked cannot edit another account through staff controls', await rpc(M, 'admin_update_staff', { p_user_id: dId, p_role: 'dispenser', p_active: true }), /not allowed to manage/i);
+  denied('self account edits require current password when changing email or password', await rpc(M, 'update_my_account', { p_full_name: 'Manager', p_email: 'manager.self@pharmacy.ug', p_new_password: '', p_confirm_password: '' }), /current password/);
+  denied('self account edits reject an invalid email', await rpc(M, 'update_my_account', { p_full_name: 'Manager', p_email: 'not-an-email', p_current_password: 'mgr123', p_new_password: '', p_confirm_password: '' }), /valid email/);
+  denied('self account edits reject an email already used by another account', await rpc(M, 'update_my_account', { p_full_name: 'Manager', p_email: originalOwnerEmail, p_current_password: 'mgr123', p_new_password: '', p_confirm_password: '' }), /already exists/);
+  denied('self account edits reject a username already used by another account', await rpc(M, 'update_my_account', { p_full_name: 'Manager', p_email: 'manager@pharmacy.ug', p_username: 'owner', p_current_password: 'mgr123', p_new_password: '', p_confirm_password: '' }), /username is already in use/);
+  denied('self account edits reject an incorrect current password', await rpc(M, 'update_my_account', { p_full_name: 'Manager', p_email: 'manager.self@pharmacy.ug', p_current_password: 'wrong', p_new_password: '', p_confirm_password: '' }), /current password/);
+  denied('self password changes require matching confirmation', await rpc(M, 'update_my_account', { p_full_name: 'Manager', p_email: 'manager@pharmacy.ug', p_current_password: 'mgr123', p_new_password: 'mgr456', p_confirm_password: 'other456' }), /do not match/);
+  denied('self password changes reject short passwords', await rpc(M, 'update_my_account', { p_full_name: 'Manager', p_email: 'manager@pharmacy.ug', p_current_password: 'mgr123', p_new_password: 'short', p_confirm_password: 'short' }), /at least 6/);
+  denied('non-administrators cannot use administrator account editing', await rpc(D, 'update_my_account', { p_full_name: 'Dispenser', p_email: 'disp@pharmacy.ug', p_new_password: '', p_confirm_password: '' }), /Only administrators/);
+  const managerPermsBeforeAccountEdit = (await select(A, 'profiles', [{ op: 'eq', field: 'id', value: mId }]))[0]?.admin_permissions;
+  ok('administrator can update own name, username, email and confirmed password despite lacking staff-management rights', await rpc(M, 'update_my_account', { p_full_name: 'Manager Self', p_email: 'manager.self@pharmacy.ug', p_username: 'manager.updated', p_current_password: 'mgr123', p_new_password: 'mgr456', p_confirm_password: 'mgr456' }));
+  check('self account edit preserves active state, restrictions and the existing signed-in session', (await select(M, 'profiles', [{ op: 'eq', field: 'id', value: mId }]))[0]?.active === true
+    && JSON.stringify((await select(M, 'profiles', [{ op: 'eq', field: 'id', value: mId }]))[0]?.admin_permissions) === JSON.stringify(managerPermsBeforeAccountEdit)
+    && (await call('/api/auth/session', undefined, M)).body?.user?.id === mId);
+  check('self account edit updates profile and login identity and hashes the new password', (await select(A, 'profiles', [{ op: 'eq', field: 'id', value: mId }]))[0]?.full_name === 'Manager Self'
+    && (await select(A, 'profiles', [{ op: 'eq', field: 'id', value: mId }]))[0]?.email === 'manager.self@pharmacy.ug'
+    && (await call('/api/auth/signin', { username: 'manager', password: 'mgr123' })).status === 400
+    && (await call('/api/auth/signin', { username: 'manager', password: 'mgr456' })).status === 400
+    && !!(await call('/api/auth/signin', { username: 'manager.updated', password: 'mgr456' })).body.token);
+  const selfAccountAudit = (await select(A, 'audit_log')).find((entry) => entry.action === 'update' && entry.entity_id === mId && entry.user_id === mId && entry.details?.full_name_changed && entry.details?.email_changed && entry.details?.password_changed);
+  check('self account edits audit the actor and changed fields without recording the password', !!selfAccountAudit && selfAccountAudit.details.username_changed === true && !JSON.stringify(selfAccountAudit.details).includes('mgr456'));
+  denied('administrator account editor cannot bypass the current-password self-service flow', await rpc(M, 'admin_update_admin_account', { p_user_id: mId, p_full_name: 'Changed by peer', p_email: 'manager@pharmacy.ug', p_username: 'manager', p_new_password: '', p_confirm_password: '' }), /edit your own credentials/);
+  denied('cross-administrator edits reject duplicate email addresses', await rpc(A, 'admin_update_admin_account', { p_user_id: peerId, p_full_name: 'Peer Administrator', p_email: originalOwnerEmail, p_new_password: '', p_confirm_password: '' }), /already exists/);
+  denied('cross-administrator edits reject duplicate usernames', await rpc(A, 'admin_update_admin_account', { p_user_id: peerId, p_full_name: 'Peer Administrator', p_email: 'peer@pharmacy.ug', p_username: 'manager.updated', p_new_password: '', p_confirm_password: '' }), /username is already in use/);
+  denied('cross-administrator edits reject invalid usernames', await rpc(A, 'admin_update_admin_account', { p_user_id: peerId, p_full_name: 'Peer Administrator', p_email: 'peer@pharmacy.ug', p_username: 'bad username', p_new_password: '', p_confirm_password: '' }), /Username must be/);
+  denied('cross-administrator edits require password confirmation', await rpc(A, 'admin_update_admin_account', { p_user_id: peerId, p_full_name: 'Peer Administrator', p_email: 'peer@pharmacy.ug', p_new_password: 'peer456', p_confirm_password: 'mismatch' }), /do not match/);
+  denied('cross-administrator edits reject short passwords', await rpc(A, 'admin_update_admin_account', { p_user_id: peerId, p_full_name: 'Peer Administrator', p_email: 'peer@pharmacy.ug', p_new_password: 'short', p_confirm_password: 'short' }), /at least 6/);
+  const ownerBeforeManagerEdit = (await select(A, 'profiles', [{ op: 'eq', field: 'id', value: adminLogin.user.id }]))[0];
+  denied('non-main administrator cannot edit Main Admin account details through the account RPC', await rpc(M, 'admin_update_admin_account', { p_user_id: adminLogin.user.id, p_full_name: 'Owner Edited by Admin', p_email: 'owner.edited@pharmacy.ug', p_username: 'owner.edited', p_new_password: '', p_confirm_password: '' }), /only the main administrator/i);
+  check('denied account edit leaves Main Admin identity unchanged', (await select(A, 'profiles', [{ op: 'eq', field: 'id', value: adminLogin.user.id }]))[0]?.is_owner === true
+    && (await select(A, 'profiles', [{ op: 'eq', field: 'id', value: adminLogin.user.id }]))[0]?.username === ownerBeforeManagerEdit.username
+    && (await select(A, 'profiles', [{ op: 'eq', field: 'id', value: adminLogin.user.id }]))[0]?.email === ownerBeforeManagerEdit.email);
+  denied('non-main administrator cannot edit Main Admin through staff profile updates', await rpc(M, 'admin_update_staff', { p_user_id: adminLogin.user.id, p_role: 'admin', p_active: true, p_email: 'owner.edited@pharmacy.ug', p_username: 'owner.edited' }), /main administrator/i);
+  const staffBeforeManagerEdit = (await select(A, 'profiles', [{ op: 'eq', field: 'id', value: dId }]))[0];
+  ok('non-main administrator can edit staff account login details', await rpc(M, 'admin_update_admin_account', { p_user_id: dId, p_full_name: 'Dispenser Edited by Admin', p_email: 'disp.edited@pharmacy.ug', p_username: 'shopper.edited', p_new_password: '', p_confirm_password: '' }));
+  check('staff account login edit updates both account records', (await select(A, 'profiles', [{ op: 'eq', field: 'id', value: dId }]))[0]?.username === 'shopper.edited');
+  ok('staff account restores original test identity', await rpc(A, 'admin_update_admin_account', { p_user_id: dId, p_full_name: staffBeforeManagerEdit.full_name, p_email: staffBeforeManagerEdit.email, p_username: staffBeforeManagerEdit.username, p_new_password: '', p_confirm_password: '' }));
+  const peerBeforeCrossEdit = (await select(A, 'profiles', [{ op: 'eq', field: 'id', value: peerId }]))[0];
+  ok('administrator without staff-management permission edits another admin and confirmed password', await rpc(M, 'admin_update_admin_account', { p_user_id: peerId, p_full_name: 'Peer Updated', p_email: 'peer.updated@pharmacy.ug', p_username: 'peer.updated', p_new_password: 'peer456', p_confirm_password: 'peer456' }));
+  check('cross-account edit preserves active state and administrator restrictions while revoking sessions after password change', (await select(A, 'profiles', [{ op: 'eq', field: 'id', value: peerId }]))[0]?.active === true
+    && JSON.stringify((await select(A, 'profiles', [{ op: 'eq', field: 'id', value: peerId }]))[0]?.admin_permissions) === JSON.stringify(peerBeforeCrossEdit.admin_permissions)
+    && (await call('/api/auth/session', undefined, session(peerLogin))).body?.user?.id !== peerId);
+  check('cross-account email, username and password are updated together', (await select(A, 'profiles', [{ op: 'eq', field: 'id', value: peerId }]))[0]?.full_name === 'Peer Updated'
+    && (await select(A, 'profiles', [{ op: 'eq', field: 'id', value: peerId }]))[0]?.email === 'peer.updated@pharmacy.ug'
+    && (await select(A, 'profiles', [{ op: 'eq', field: 'id', value: peerId }]))[0]?.username === 'peer.updated'
+    && (await call('/api/auth/signin', { username: 'peer', password: 'peer123' })).status === 400
+    && (await call('/api/auth/signin', { username: 'peer', password: 'peer456' })).status === 400
+    && !!(await call('/api/auth/signin', { username: 'peer.updated', password: 'peer456' })).body.token);
+  const crossAccountAudit = (await select(A, 'audit_log')).find((entry) => entry.action === 'update' && entry.entity_id === peerId && entry.user_id === mId && entry.details?.email_changed && entry.details?.password_changed);
+  check('cross-account edit audits the acting administrator and target without recording the password', !!crossAccountAudit && crossAccountAudit.details.username_changed === true && !JSON.stringify(crossAccountAudit.details).includes('peer456'));
+  ok('administrator without staff-management permission can delete another administrator account', await rpc(M, 'admin_delete_user', { p_user_id: peerId }));
+  const deletedPeer = (await select(A, 'profiles', [{ op: 'eq', field: 'id', value: peerId }]))[0];
+  check('cross-admin deletion removes sign-in credentials and revokes sessions while retaining an audit profile', deletedPeer?.active === false
+    && !!deletedPeer.deleted_at
+    && (await select(A, 'local_users', [{ op: 'eq', field: 'id', value: peerId }])).length === 0
+    && (await call('/api/auth/session', undefined, session(peerLogin))).body?.user?.id !== peerId
+    && (await select(A, 'audit_log')).some((entry) => entry.action === 'delete_user' && entry.entity_id === peerId && entry.user_id === mId));
+  denied('deleted account cannot be reactivated', await rpc(A, 'admin_update_staff', { p_user_id: peerId, p_active: true }), /has been deleted/);
+  denied('deleted account cannot be deleted twice', await rpc(A, 'admin_delete_user', { p_user_id: peerId }), /already been deleted/);
+  ok('restore administrator settings after self-account tests', await rpc(A, 'admin_update_staff', { p_user_id: mId, p_role: 'admin', p_active: true, p_admin_permissions: {} }));
+  ok('restore the administrator test account after self-edit coverage', await rpc(M, 'update_my_account', { p_full_name: 'Manager', p_email: 'manager@pharmacy.ug', p_username: 'manager', p_current_password: 'mgr456', p_new_password: 'mgr123', p_confirm_password: 'mgr123' }));
   denied('non-owner administrator cannot change staff EFRIS or Glovo access through staff restrictions', await rpc(M, 'admin_update_staff', { p_user_id: dId, p_role: 'dispenser', p_active: true, p_dispenser_permissions: { can_submit_efris: true, can_process_glovo_orders: true } }), /main administrator/);
   check('other administrator cannot view EFRIS until main admin grants visibility', (await call('/api/efris/status', undefined, M)).status === 403);
   check('other administrator cannot view Glovo setup until main admin grants visibility', (await call('/api/glovo/status', undefined, M)).status === 403);
@@ -1487,7 +2070,6 @@ async function main() {
   check('granted administrator can view EFRIS status', (await call('/api/efris/status', undefined, M)).status === 200);
   check('other administrator cannot configure, test or alter EFRIS settings despite visibility', (await call('/api/efris/test', {}, M)).status === 403 && (await call('/api/efris/configure', { pfxPath: 'C:\\fake.pfx', password: 'not-a-real-password' }, M)).status === 403);
   denied('other administrator cannot change EFRIS integration settings', await q(M, { table: 'settings', action: 'update', filters: [{ op: 'eq', field: 'id', value: 1 }], payload: { efris_branch_id: 'NON-OWNER' } }), /main administrator/);
-  denied('other administrator cannot change tamper alert delivery settings', await q(M, { table: 'settings', action: 'update', filters: [{ op: 'eq', field: 'id', value: 1 }], payload: { security_notifications_enabled: false } }), /main administrator/);
   const glovoStatus = await call('/api/glovo/status', undefined, M);
   check('granted administrator sees configured Glovo setup without a false live-connection claim', glovoStatus.status === 200 && glovoStatus.body.integrationEnabled === false && glovoStatus.body.webhookConfigured === glovoWebhookConfigured);
   check('Glovo credential setup remains restricted to the main administrator', (await call('/api/glovo/configure', { environment: 'sandbox', apiKey: 'not-a-real-key', apiSecret: 'not-a-real-secret' }, M)).status === 403);
@@ -1495,7 +2077,9 @@ async function main() {
   denied('second administrator cannot create administrators', await rpc(M, 'admin_create_staff', { p_email: 'x2@pharmacy.ug', p_password: 'secret1', p_full_name: 'X', p_role: 'admin' }), /main administrator/);
   denied('second administrator cannot promote a dispenser', await rpc(M, 'admin_update_staff', { p_user_id: dId, p_role: 'admin', p_active: true }), /main administrator/);
   denied('second administrator cannot deactivate the main administrator', await rpc(M, 'admin_update_staff', { p_user_id: adminLogin.user.id, p_role: 'admin', p_active: false }), /main administrator/);
-  denied('second administrator cannot reset the main administrator password', await rpc(M, 'admin_reset_password', { p_user_id: adminLogin.user.id, p_password: 'hacked1' }), /main administrator/);
+  denied('non-main administrator cannot reset Main Admin password even with matching confirmation', await rpc(M, 'admin_reset_password', { p_user_id: adminLogin.user.id, p_password: 'owner456', p_confirm_password: 'owner456' }), /only the main administrator/i);
+  check('denied password reset leaves Main Admin credentials and session unchanged', (await call('/api/auth/session', undefined, A)).body?.user?.id === adminLogin.user.id
+    && !!(await call('/api/auth/signin', { username: 'owner', password: 'owner123' })).body.token);
   denied('second administrator cannot delete the main administrator', await rpc(M, 'admin_delete_user', { p_user_id: adminLogin.user.id }), /main administrator/);
   denied('second administrator cannot lift its own restrictions', await rpc(M, 'admin_update_staff', { p_user_id: mId, p_role: 'admin', p_active: true, p_admin_permissions: { admin_settings: true } }), /main administrator/);
   const restrictionStocktake = (await q(A, { table: 'stocktakes', action: 'insert', payload: { reference: 'ST-ACCESS-TEST', status: 'in_progress' }, returning: true, select: '*', single: 'single' })).data;
@@ -1545,8 +2129,11 @@ async function main() {
   check('former main administrator remains a regular administrator after transfer', (await select(A, 'profiles', [{ op: 'eq', field: 'id', value: adminLogin.user.id }]))[0]?.role === 'admin' && (await select(A, 'profiles', [{ op: 'eq', field: 'id', value: adminLogin.user.id }]))[0]?.is_owner === false && (await select(A, 'profiles', [{ op: 'eq', field: 'id', value: mId }]))[0]?.is_owner === true);
   ok('new main admin hands it back', await rpc(M, 'transfer_main_admin', { p_user_id: adminLogin.user.id, p_password: 'mgr123' }));
   check('original account is main administrator again', (await select(A, 'profiles', [{ op: 'eq', field: 'id', value: adminLogin.user.id }]))[0]?.is_owner === true);
-  ok('main admin deactivates the second administrator without deleting its profile', await rpc(A, 'admin_delete_user', { p_user_id: mId }));
-  check('deactivated administrator profile and audit history are retained', (await select(A, 'profiles', [{ op: 'eq', field: 'id', value: mId }]))[0]?.active === false);
+  ok('main admin deletes the second administrator login while preserving its profile', await rpc(A, 'admin_delete_user', { p_user_id: mId }));
+  check('deleted administrator cannot sign in and their audit attribution is retained', (await select(A, 'profiles', [{ op: 'eq', field: 'id', value: mId }]))[0]?.active === false
+    && !!(await select(A, 'profiles', [{ op: 'eq', field: 'id', value: mId }]))[0]?.deleted_at
+    && (await select(A, 'local_users', [{ op: 'eq', field: 'id', value: mId }])).length === 0
+    && (await select(A, 'audit_log')).some((entry) => entry.action === 'delete_user' && entry.entity_id === mId));
 
   console.log('\nNetwork & Tailscale');
   const tsStatus = await call('/api/tailscale/status', undefined, A);
@@ -1754,6 +2341,365 @@ async function main() {
   const stocktakeManager = session(stocktakeManagerLogin);
   const stocktakeManagerId = stocktakeManagerLogin.user.id;
   denied('completed stocktake edits cannot change inventory outside the POS correction action', await rpc(stocktakeManager, 'edit_closed_stocktake', { p_stocktake_id: st.id, p_operation_id: 'closed-edit-denied-1', p_expected_edit_count: 0, p_reason: 'Correct physical count', p_items: [{ id: paraStocktakeLine.id, counted_qty: p1Now - 8, notes: null }] }), /Use Correct in POS/);
+  const workbookStocktake = (await q(A, { table: 'stocktakes', action: 'insert', payload: { reference: 'ST-EXCEL-IMPORT-TEST', status: 'in_progress' }, returning: true, select: '*', single: 'single' })).data;
+  const importBatch = (await select(A, 'batches', [{ op: 'eq', field: 'id', value: p1.id }]))[0];
+  const importProduct = (await select(A, 'products', [{ op: 'eq', field: 'id', value: para.id }]))[0];
+  const importItem = (await q(A, { table: 'stocktake_items', action: 'insert', payload: { stocktake_id: workbookStocktake.id, product_id: para.id, system_qty: importBatch.quantity_base, counted_qty: importBatch.quantity_base, revision: 0 }, returning: true, select: '*', single: 'single' })).data;
+  const importId = crypto.randomUUID();
+  const stocktakeTemplate = stocktakeWorkbook.buildStocktakeWorkbook(
+    XLSX, readStocktakeTemplate(), workbookStocktake, [{ product: importProduct, item: importItem }], [importBatch], await select(A, 'categories'), await select(A, 'suppliers'), importId,
+  );
+  const workbook = stocktakeTemplate.workbook;
+  const currentSheet = workbook.Sheets.Stocktake;
+  const stocktakeRows = XLSX.utils.sheet_to_json(currentSheet, { header: 1, defval: null });
+  const currentHeaders = stocktakeRows[0];
+  const countColumn = 12;
+  currentSheet[XLSX.utils.encode_cell({ r: 1, c: countColumn })] = { t: 'n', v: Number(importBatch.quantity_base) + 3 };
+  const newRowIndex = stocktakeRows.findIndex((row, index) => index > 0 && row[0] === 'New');
+  const newValues = {
+    1: 'Stocktake Workbook Integration Test (Brand Test)',
+    2: 'Stocktake Import Test Category',
+    3: 'medicine',
+    4: 'tablet',
+    5: 'Test medicine',
+    6: '250mg',
+    7: 'tablet',
+    8: 'ST-WORKBOOK-LOT',
+    9: daysFromNow(-10),
+    10: daysFromNow(365),
+    12: 20,
+    14: 'ST-WORKBOOK-TEST',
+    19: 'active',
+    20: 'tablet',
+    21: 1,
+    22: 'box',
+    23: 100,
+    24: 150,
+    30: 'box',
+    31: 100,
+    32: 'Yes',
+    33: 'Yes',
+    34: 'Yes',
+  };
+  for (const [column, value] of Object.entries(newValues)) {
+    currentSheet[XLSX.utils.encode_cell({ r: newRowIndex, c: Number(column) })] = typeof value === 'number' ? { t: 'n', v: value } : { t: 's', v: value };
+  }
+  currentSheet.B2 = { ...currentSheet.B2, t: 's', v: 'Edited display text must not replace the existing product' };
+  currentSheet.AC2 = { ...currentSheet.AC2, t: 'n', v: 999 };
+  const stocktakeWorkbookBytes = workbookDropdowns.serializeWorkbookWithDropdowns(
+    XLSX, workbook, stocktakeTemplate.lists, stocktakeTemplate.rules, stocktakeTemplate.dropdownPlacement,
+  );
+  const stocktakeZip = unzipSync(stocktakeWorkbookBytes);
+  const stocktakeSheetXml = strFromU8(stocktakeZip['xl/worksheets/sheet1.xml']);
+  const stocktakeNamesXml = strFromU8(stocktakeZip['xl/workbook.xml']);
+  const roundTripWorkbook = XLSX.read(stocktakeWorkbookBytes, { type: 'array', cellStyles: true });
+  const listsRows = XLSX.utils.sheet_to_json(roundTripWorkbook.Sheets.Lists, { header: 1, defval: null });
+  const namedCategoryRanges = roundTripWorkbook.Workbook.Names.filter((name) => name.Name === 'PM_Categories');
+  const stocktakeWorkbookChecks = {
+    suppliedTemplateTabs: roundTripWorkbook.SheetNames.join(',') === 'Stocktake,Lists,Help,_System'
+      && roundTripWorkbook.Workbook.Sheets.filter((sheet) => !sheet.Hidden).map((sheet) => sheet.name).join(',') === 'Stocktake,Lists,Help',
+    categoryDropdown: stocktakeSheetXml.includes('sqref="C2:C521"'),
+    topToBottomDropdownColumns: stocktakeSheetXml.includes('sqref="AG2:AG521"')
+      && stocktakeSheetXml.includes('sqref="AM2:AM521"'),
+    cellDropdownArrowEnabled: stocktakeSheetXml.includes('showDropDown="0"'),
+    editableDropdownWarning: stocktakeSheetXml.includes('errorStyle="warning"'),
+    namedCategoryList: stocktakeNamesXml.includes('PM_Categories'),
+    templateListsAreVertical: listsRows[0][0] === 'RowTypes' && listsRows[1][1] === 'Analgesics & Antipyretics'
+      && listsRows[1][2] === 'tablet' && listsRows.length >= 101,
+    namedRangeReplacedOnce: namedCategoryRanges.length === 1
+      && namedCategoryRanges[0].Ref.replace(/'/g, '').includes('Lists!$B$2:$B$101'),
+    hiddenIdentityColumns: roundTripWorkbook.Sheets.Stocktake['!cols'][39].hidden === true
+      && roundTripWorkbook.Workbook.Sheets.find((sheet) => sheet.name === '_System')?.Hidden === 1,
+    exactTemplateHeaders: currentHeaders[0] === 'Row type\r\n[PRE-FILLED]' && currentHeaders[12] === 'Counted qty\r\n[REQUIRED]',
+    noExtraDropdownTab: !roundTripWorkbook.SheetNames.includes('Dropdown options'),
+  };
+  check('stocktake workbook adopts the supplied three-tab layout with vertical dropdowns and hidden identity data',
+    Object.values(stocktakeWorkbookChecks).every(Boolean), stocktakeWorkbookChecks);
+  const parsedWorkbook = stocktakeWorkbook.parseStocktakeWorkbook(
+    XLSX, roundTripWorkbook, workbookStocktake.id,
+    await select(A, 'products'), await select(A, 'suppliers'),
+  );
+  check('template parser keeps exact existing identity and splits new product name from brand',
+    !parsedWorkbook.errors.length && parsedWorkbook.existingProducts.length === 1 && parsedWorkbook.newProductCount === 1
+      && parsedWorkbook.newProducts[0].name === 'Stocktake Workbook Integration Test'
+      && parsedWorkbook.newProducts[0].brand_name === 'Brand Test'
+      && parsedWorkbook.optionalFieldsMissing.some((field) => field.field === 'min_stock')
+      && parsedWorkbook.optionalFieldsMissing.some((field) => field.field === 'max_stock'),
+    { errors: parsedWorkbook.errors, optionalFieldsMissing: parsedWorkbook.optionalFieldsMissing });
+  const flexibleHeaders = [
+    'Record type', 'Product name', 'Strength', 'Batch / lot number', 'System stock', 'Counted quantity',
+    'Product code / SKU', 'Smallest stock unit', 'Unit sold to customer', 'Stock units in 1 selling unit',
+    'Unit bought from supplier', 'Stock units in 1 purchase unit', 'Selling price per selling unit',
+    'Minimum stock', 'Maximum stock', 'Item type', 'Expiry date',
+  ];
+  const flexibleWorkbook = XLSX.utils.book_new();
+  const flexibleExistingCount = Number(importBatch.quantity_base) + 3;
+  const flexibleNewRow = [
+    'New', 'Flexible Import New Product', '100mg', 'FLEX-BATCH-1', '', 5, 'FLEXIBLE-IMPORT-TEST',
+    'piece', 'piece', 1, 'box', 12, 100, 7, 30, 'other', '2028-12-31',
+  ];
+  const flexibleRows = [
+    ['Pharmacy cycle count'],
+    [],
+    flexibleHeaders,
+    ['Existing', productDisplay.productNameWithBrand(importProduct), importProduct.strength, importBatch.batch_no,
+      importBatch.quantity_base, flexibleExistingCount, '', '', '', '', '', '', '', '', '', '2028-12-31'],
+    flexibleNewRow,
+  ];
+  XLSX.utils.book_append_sheet(flexibleWorkbook, XLSX.utils.aoa_to_sheet(flexibleRows), 'Cycle Count');
+  const flexibleImportId = crypto.randomUUID();
+  const parsedFlexible = stocktakeWorkbook.parseStocktakeWorkbook(
+    XLSX, flexibleWorkbook, workbookStocktake.id, await select(A, 'products'), await select(A, 'suppliers'),
+    {
+      importId: flexibleImportId,
+      stocktakeProducts: [{ product: importProduct, item: importItem }],
+      stocktakeBatches: [importBatch],
+    },
+  );
+  check('flexible workbook scans a named sheet and maps headers below title rows',
+    !parsedFlexible.errors.length && parsedFlexible.existingProducts.length === 1
+      && parsedFlexible.existingProducts[0].batches[0].counted_quantity === flexibleExistingCount
+      && parsedFlexible.newProducts.length === 1
+      && parsedFlexible.newProducts[0].name === 'Flexible Import New Product'
+      && parsedFlexible.newProducts[0].min_stock === 7 && parsedFlexible.newProducts[0].max_stock === 30
+      && !parsedFlexible.optionalFieldsMissing.some((field) => field.field === 'min_stock' || field.field === 'max_stock'),
+    { errors: parsedFlexible.errors, optionalFieldsMissing: parsedFlexible.optionalFieldsMissing });
+  const relabelledExistingWorkbook = XLSX.utils.book_new();
+  XLSX.utils.book_append_sheet(relabelledExistingWorkbook, XLSX.utils.aoa_to_sheet([
+    ['Pharmacy cycle count'],
+    [],
+    flexibleHeaders,
+    ['New', productDisplay.productNameWithBrand(importProduct), importProduct.strength, importBatch.batch_no,
+      importBatch.quantity_base, flexibleExistingCount, '', '', '', '', '', '', '', '', '', ''],
+  ]), 'Cycle Count');
+  const parsedRelabelledExisting = stocktakeWorkbook.parseStocktakeWorkbook(
+    XLSX, relabelledExistingWorkbook, workbookStocktake.id, await select(A, 'products'), await select(A, 'suppliers'),
+    {
+      importId: crypto.randomUUID(),
+      stocktakeProducts: [{ product: importProduct, item: importItem }],
+      stocktakeBatches: [importBatch],
+    },
+  );
+  check('flexible stocktake treats a catalog match in the open stocktake as existing even if an external sheet says New',
+    !parsedRelabelledExisting.errors.length
+      && parsedRelabelledExisting.existingProducts.length === 1
+      && parsedRelabelledExisting.existingProducts[0].batches[0].counted_quantity === flexibleExistingCount
+      && parsedRelabelledExisting.newProductCount === 0,
+    parsedRelabelledExisting.errors);
+  const sharedStocktakeHeaders = [
+    'Row type\r\n[PRE-FILLED]', 'Product name and brand\r\n[REQUIRED]', 'Category\r\n[OPTIONAL]', 'Item type',
+    'Dosage form\r\n[OPTIONAL]', 'Generic name\r\n[OPTIONAL]', 'Strength / size\r\n[OPTIONAL]', 'Smallest unit\r\n[REQUIRED]',
+    'Batch / lot no.\r\n[REQUIRED IF TRACKED]', 'Mfg date\r\n[REQUIRED IF TRACKED]', 'Expiry date\r\n[REQUIRED IF TRACKED]',
+    'System stock\r\n[PRE-FILLED]', 'Counted qty\r\n[REQUIRED]', 'Barcode\r\n[OPTIONAL]', 'Product code / SKU\r\n[OPTIONAL]',
+    'Active ingredient\r\n[OPTIONAL]', 'NDA / UNBS number\r\n[OPTIONAL]', 'Usual supplier name\r\n[OPTIONAL]',
+    'Shelf / location\r\n[OPTIONAL]', 'Product status (active, inactive, discontinued)', 'Unit sold to customer\r\n[REQUIRED]',
+    'Stock units in 1 selling unit\r\n[REQUIRED]', 'Unit bought from supplier\r\n[REQUIRED]',
+    'Stock units in 1 purchase unit\r\n[REQUIRED]', 'Selling price per selling unit (UGX)',
+    'Wholesale selling price (UGX)', 'Price per purchase pack (UGX)',
+    'Last cost per smallest stock unit (UGX)\r\n[OPTIONAL]', 'Minimum stock (smallest stock units)',
+    'Maximum stock (smallest stock units)', 'Reorder pack unit (stock, selling, or purchase unit)',
+    'Stock units in 1 reorder pack', 'Track batch / lot number?', 'Track expiry date?', 'Track manufactured date?',
+    'Prescription only?', 'Controlled / scheduled medicine?', 'Restrict sales to larger units?',
+    'Restrict sales to smaller units?', '__ProductId', '__StocktakeItemId', '__ItemRevision', '__BatchId',
+    '__ExpectedBatchQuantity',
+  ];
+  const sharedStocktakeRow = (batch, quantity, expiry) => {
+    const values = {
+      'Row type\r\n[PRE-FILLED]': 'New',
+      'Product name and brand\r\n[REQUIRED]': 'Shared stocktake format item',
+      'Category\r\n[OPTIONAL]': 'Analgesics & Antipyretics',
+      'Item type': 'medicine',
+      'Dosage form\r\n[OPTIONAL]': 'tablet',
+      'Generic name\r\n[OPTIONAL]': 'Shared item',
+      'Strength / size\r\n[OPTIONAL]': '500 mg',
+      'Smallest unit\r\n[REQUIRED]': 'tablet',
+      'Batch / lot no.\r\n[REQUIRED IF TRACKED]': batch,
+      'Mfg date\r\n[REQUIRED IF TRACKED]': '2026-01-01',
+      'Expiry date\r\n[REQUIRED IF TRACKED]': expiry,
+      'Counted qty\r\n[REQUIRED]': quantity,
+      'Product code / SKU\r\n[OPTIONAL]': 'SHARED-STOCKTAKE-001',
+      'Active ingredient\r\n[OPTIONAL]': 'Shared item',
+      'Usual supplier name\r\n[OPTIONAL]': 'AFYA',
+      'Shelf / location\r\n[OPTIONAL]': 'Shelf A1',
+      'Product status (active, inactive, discontinued)': 'active',
+      'Unit sold to customer\r\n[REQUIRED]': 'strip',
+      'Stock units in 1 selling unit\r\n[REQUIRED]': 10,
+      'Unit bought from supplier\r\n[REQUIRED]': 'box',
+      'Stock units in 1 purchase unit\r\n[REQUIRED]': 100,
+      'Selling price per selling unit (UGX)': 1000,
+      'Wholesale selling price (UGX)': 850,
+      'Price per purchase pack (UGX)': 10000,
+      'Last cost per smallest stock unit (UGX)\r\n[OPTIONAL]': 60,
+      'Minimum stock (smallest stock units)': 100,
+      'Maximum stock (smallest stock units)': 3600,
+      'Reorder pack unit (stock, selling, or purchase unit)': 'purchase',
+      'Stock units in 1 reorder pack': 100,
+      'Track batch / lot number?': 'Yes',
+      'Track expiry date?': 'Yes',
+      'Track manufactured date?': 'Yes',
+      'Prescription only?': 'No',
+      'Controlled / scheduled medicine?': 'No',
+      'Restrict sales to larger units?': 'No',
+      'Restrict sales to smaller units?': 'No',
+    };
+    return sharedStocktakeHeaders.map((header) => values[header] ?? null);
+  };
+  const sharedStocktakeWorkbook = XLSX.utils.book_new();
+  XLSX.utils.book_append_sheet(sharedStocktakeWorkbook, XLSX.utils.aoa_to_sheet([
+    sharedStocktakeHeaders,
+    sharedStocktakeRow('SHARED-BATCH-A', 1200, '2028-06-30'),
+    sharedStocktakeRow('SHARED-BATCH-B', 100, '2027-06-30'),
+  ]), 'Stocktake');
+  XLSX.utils.book_append_sheet(sharedStocktakeWorkbook, XLSX.utils.aoa_to_sheet([['Lists'], ['Example']]), 'Lists');
+  XLSX.utils.book_append_sheet(sharedStocktakeWorkbook, XLSX.utils.aoa_to_sheet([['Help'], ['Enter one row per batch']]), 'Help');
+  const parsedSharedStocktake = stocktakeWorkbook.parseStocktakeWorkbook(
+    XLSX, sharedStocktakeWorkbook, workbookStocktake.id, await select(A, 'products'),
+    [...await select(A, 'suppliers'), { name: 'AFYA' }],
+    { importId: crypto.randomUUID(), stocktakeProducts: [{ product: importProduct, item: importItem }], stocktakeBatches: [importBatch] },
+  );
+  check('shared stocktake workbook with system-template tabs but no hidden identity sheet uses flexible headers and combines batches safely',
+    !parsedSharedStocktake.errors.length
+      && parsedSharedStocktake.mode === 'new_products_only'
+      && parsedSharedStocktake.newProductCount === 1
+      && parsedSharedStocktake.newProducts[0].initial_quantity === 1300
+      && parsedSharedStocktake.newProducts[0].lots.length === 2,
+    parsedSharedStocktake.errors);
+  const missingFlexibleRows = flexibleRows.map((row) => [...row]);
+  missingFlexibleRows[4][7] = '';
+  missingFlexibleRows[4][13] = '';
+  missingFlexibleRows[4][14] = '';
+  const missingFlexibleWorkbook = XLSX.utils.book_new();
+  XLSX.utils.book_append_sheet(missingFlexibleWorkbook, XLSX.utils.aoa_to_sheet(missingFlexibleRows), 'Cycle Count');
+  const parsedMissingFlexible = stocktakeWorkbook.parseStocktakeWorkbook(
+    XLSX, missingFlexibleWorkbook, workbookStocktake.id, await select(A, 'products'), await select(A, 'suppliers'),
+    {
+      importId: crypto.randomUUID(),
+      stocktakeProducts: [{ product: importProduct, item: importItem }],
+      stocktakeBatches: [importBatch],
+    },
+  );
+  check('blank optional min/max fields are reported while missing mandatory product units block import',
+    parsedMissingFlexible.errors.some((error) => error.toLowerCase().includes('smallest stock unit'))
+      && parsedMissingFlexible.optionalFieldsMissing.some((field) => field.field === 'min_stock')
+      && parsedMissingFlexible.optionalFieldsMissing.some((field) => field.field === 'max_stock'),
+    { errors: parsedMissingFlexible.errors, optionalFieldsMissing: parsedMissingFlexible.optionalFieldsMissing });
+  const partialBatch = { ...importBatch, id: crypto.randomUUID(), batch_no: 'ST-PARTIAL-TEST-SECOND', quantity_base: Number(importBatch.quantity_base) + 1 };
+  const partialTemplate = stocktakeWorkbook.buildStocktakeWorkbook(
+    XLSX, readStocktakeTemplate(), workbookStocktake, [{ product: importProduct, item: importItem }], [importBatch, partialBatch],
+    await select(A, 'categories'), await select(A, 'suppliers'), crypto.randomUUID(),
+  );
+  const partialSheet = partialTemplate.workbook.Sheets.Stocktake;
+  partialSheet[XLSX.utils.encode_cell({ r: 1, c: countColumn })] = { t: 'n', v: Number(importBatch.quantity_base) + 1 };
+  const parsedPartial = stocktakeWorkbook.parseStocktakeWorkbook(
+    XLSX, partialTemplate.workbook, workbookStocktake.id, await select(A, 'products'), await select(A, 'suppliers'),
+  );
+  check('partial existing batch counts are rejected before stocktake application',
+    parsedPartial.errors.some((error) => error.includes('enter a physical count for every Existing row')), parsedPartial.errors);
+  const multipleBatchRows = flexibleRows.map((row) => [...row]);
+  multipleBatchRows.splice(4, 1);
+  multipleBatchRows[3][3] = '';
+  const multipleBatchWorkbook = XLSX.utils.book_new();
+  XLSX.utils.book_append_sheet(multipleBatchWorkbook, XLSX.utils.aoa_to_sheet(multipleBatchRows), 'Cycle Count');
+  const parsedAmbiguousBatch = stocktakeWorkbook.parseStocktakeWorkbook(
+    XLSX, multipleBatchWorkbook, workbookStocktake.id, await select(A, 'products'), await select(A, 'suppliers'),
+    {
+      importId: crypto.randomUUID(),
+      stocktakeProducts: [{ product: importProduct, item: importItem }],
+      stocktakeBatches: [importBatch, partialBatch],
+    },
+  );
+  check('flexible upload refuses aggregate counts when an existing product has multiple active batches',
+    parsedAmbiguousBatch.errors.some((error) => error.includes('multiple active batches')),
+    parsedAmbiguousBatch.errors);
+  const failedImport = await rpc(A, 'import_stocktake_workbook', {
+    p_stocktake_id: workbookStocktake.id, p_import_id: parsedWorkbook.importId,
+    p_existing_products: parsedWorkbook.existingProducts,
+    p_new_products: [{ ...parsedWorkbook.newProducts[0], sell_price: -1 }],
+  });
+  check('invalid new product prevents every stocktake workbook change',
+    !!failedImport.error && near((await select(A, 'batches', [{ op: 'eq', field: 'id', value: p1.id }]))[0].quantity_base, importBatch.quantity_base)
+      && !(await select(A, 'products', [{ op: 'eq', field: 'product_code', value: 'ST-WORKBOOK-TEST' }])).length
+      && (await select(A, 'stocktakes', [{ op: 'eq', field: 'id', value: workbookStocktake.id }]))[0]?.status === 'in_progress', failedImport);
+  const newProductsWithStockLevels = parsedWorkbook.newProducts.map((product) => ({ ...product, min_stock: 5, max_stock: 100 }));
+  const importedWorkbook = await rpc(A, 'import_stocktake_workbook', {
+    p_stocktake_id: workbookStocktake.id, p_import_id: parsedWorkbook.importId,
+    p_existing_products: parsedWorkbook.existingProducts, p_new_products: newProductsWithStockLevels,
+  });
+  ok('apply stocktake workbook with exact count adjustment and new product opening stock', importedWorkbook);
+  const importedProduct = (await select(A, 'products', [{ op: 'eq', field: 'product_code', value: 'ST-WORKBOOK-TEST' }]))[0];
+  const unchangedExistingProduct = (await select(A, 'products', [{ op: 'eq', field: 'id', value: importProduct.id }]))[0];
+  const importedBatch = (await select(A, 'batches', [{ op: 'eq', field: 'product_id', value: importedProduct?.id }]))[0];
+  const importedLedger = await select(A, 'stock_ledger', [{ op: 'eq', field: 'stocktake_id', value: workbookStocktake.id }, { op: 'eq', field: 'movement_type', value: 'stocktake_adjustment' }]);
+  check('workbook import updates exact batch quantity, creates one new product and lot, and records both adjustments',
+    near((await select(A, 'batches', [{ op: 'eq', field: 'id', value: p1.id }]))[0].quantity_base, Number(importBatch.quantity_base) + 3)
+      && importedProduct?.name === 'Stocktake Workbook Integration Test'
+      && importedProduct?.brand_name === 'Brand Test'
+      && importedProduct?.min_stock === 5 && importedProduct?.max_stock === 100
+      && unchangedExistingProduct?.name === importProduct.name && unchangedExistingProduct?.min_stock === importProduct.min_stock
+      && near(importedBatch?.quantity_base, 20)
+      && importedLedger.length === 2
+      && (await select(A, 'stocktakes', [{ op: 'eq', field: 'id', value: workbookStocktake.id }]))[0]?.status === 'completed');
+  denied('the same downloaded workbook cannot be applied twice', await rpc(A, 'import_stocktake_workbook', {
+    p_stocktake_id: workbookStocktake.id, p_import_id: parsedWorkbook.importId,
+    p_existing_products: parsedWorkbook.existingProducts, p_new_products: parsedWorkbook.newProducts,
+  }), /already been applied/);
+  const newOnlyStocktake = (await q(A, { table: 'stocktakes', action: 'insert', payload: { reference: 'ST-NEW-ONLY-TEST', status: 'in_progress' }, returning: true, select: '*', single: 'single' })).data;
+  const newOnlyExistingBatch = (await select(A, 'batches', [{ op: 'eq', field: 'id', value: p1.id }]))[0];
+  const newOnlyExistingItem = (await q(A, { table: 'stocktake_items', action: 'insert', payload: {
+    stocktake_id: newOnlyStocktake.id, product_id: para.id, system_qty: newOnlyExistingBatch.quantity_base, counted_qty: null, revision: 0,
+  }, returning: true, select: '*', single: 'single' })).data;
+  const newOnlyId = crypto.randomUUID();
+  const newOnlyTemplate = stocktakeWorkbook.buildStocktakeWorkbook(
+    XLSX, readStocktakeTemplate(), newOnlyStocktake, [{ product: importProduct, item: newOnlyExistingItem }], [newOnlyExistingBatch],
+    await select(A, 'categories'), await select(A, 'suppliers'), newOnlyId,
+  );
+  const newOnlyWorkbook = newOnlyTemplate.workbook;
+  const newOnlySheet = newOnlyWorkbook.Sheets.Stocktake;
+  const newOnlyRows = XLSX.utils.sheet_to_json(newOnlySheet, { header: 1, defval: null });
+  const newOnlyRowIndex = newOnlyRows.findIndex((row, index) => index > 0 && row[0] === 'New');
+  const newOnlyValues = {
+    1: 'Stocktake New-Only Integration Test',
+    3: 'other',
+    7: 'piece',
+    12: 4,
+    14: 'ST-NEW-ONLY-TEST',
+    19: 'active',
+    20: 'piece',
+    21: 1,
+    22: 'piece',
+    23: 1,
+    24: 100,
+    8: 'ST-NEW-ONLY-BATCH',
+    10: '2028-12-31',
+  };
+  for (const [column, value] of Object.entries(newOnlyValues)) {
+    newOnlySheet[XLSX.utils.encode_cell({ r: newOnlyRowIndex, c: Number(column) })] = typeof value === 'number' ? { t: 'n', v: value } : { t: 's', v: value };
+  }
+  const newOnlyWorkbookBytes = workbookDropdowns.serializeWorkbookWithDropdowns(
+    XLSX, newOnlyWorkbook, newOnlyTemplate.lists, newOnlyTemplate.rules, newOnlyTemplate.dropdownPlacement,
+  );
+  const parsedNewOnly = stocktakeWorkbook.parseStocktakeWorkbook(
+    XLSX, XLSX.read(newOnlyWorkbookBytes, { type: 'array' }), newOnlyStocktake.id,
+    await select(A, 'products'), await select(A, 'suppliers'),
+  );
+  const appliedNewOnly = await rpc(A, 'import_stocktake_workbook', {
+    p_stocktake_id: newOnlyStocktake.id, p_import_id: parsedNewOnly.importId,
+    p_import_mode: parsedNewOnly.mode,
+    p_existing_products: parsedNewOnly.existingProducts, p_new_products: parsedNewOnly.newProducts,
+  });
+  const newOnlyAddedProduct = (await select(A, 'products', [{ op: 'eq', field: 'product_code', value: 'ST-NEW-ONLY-TEST' }]))[0];
+  const newOnlyStocktakeAfter = (await select(A, 'stocktakes', [{ op: 'eq', field: 'id', value: newOnlyStocktake.id }]))[0];
+  const newOnlyExistingItemAfter = (await select(A, 'stocktake_items', [{ op: 'eq', field: 'id', value: newOnlyExistingItem.id }]))[0];
+  check('new-products-only workbook adds opening stock without changing existing stock or closing the stocktake',
+    !parsedNewOnly.errors.length && parsedNewOnly.mode === 'new_products_only' && parsedNewOnly.existingProducts.length === 0 && !appliedNewOnly.error
+      && newOnlyAddedProduct && near((await select(A, 'batches', [{ op: 'eq', field: 'id', value: p1.id }]))[0].quantity_base, newOnlyExistingBatch.quantity_base)
+      && newOnlyAddedProduct.min_stock === 0 && newOnlyAddedProduct.max_stock === 0
+      && newOnlyExistingItemAfter?.counted_qty === null && newOnlyStocktakeAfter?.status === 'in_progress',
+    { errors: parsedNewOnly.errors, result: appliedNewOnly });
+  denied('new-products-only workbook cannot be applied twice', await rpc(A, 'import_stocktake_workbook', {
+    p_stocktake_id: newOnlyStocktake.id, p_import_id: parsedNewOnly.importId, p_import_mode: parsedNewOnly.mode,
+    p_existing_products: parsedNewOnly.existingProducts, p_new_products: parsedNewOnly.newProducts,
+  }), /already been applied/);
   const controlledStockBefore = Number((await select(A, 'batches', [{ op: 'eq', field: 'id', value: p1.id }]))[0].quantity_base);
   ok('main admin disables controlled stock adjustments', await q(A, { table: 'settings', action: 'update', filters: [{ op: 'eq', field: 'id', value: 1 }], payload: { stock_adjustments_enabled: false } }));
   denied('disabled setting blocks POS stock adjustment at the server', await rpc(A, 'adjust_stock_quantity', { p_batch_id: p1.id, p_quantity: controlledStockBefore + 1, p_reason: 'Stock correction test' }), /disabled in Settings/);
@@ -1865,6 +2811,12 @@ async function main() {
   const realProducts = (await select(A2, 'products')).filter((x) => x.id !== dProd.id).length;
   const summary = (await rpc(A2, 'demo_data_summary')).data;
   check('test data is found', summary?.products === 1 && summary.sales === 1 && summary.purchases === 1 && summary.expenses === 1, summary);
+  const liveBackup = (await call('/api/backup/export', undefined, A2)).body.backup;
+  check('live backup export includes real records but excludes credentials and linked DEMO data',
+    Array.isArray(liveBackup?.records) && liveBackup.record_count === liveBackup.records.length
+      && !liveBackup.records.some((record) => record.table === 'local_users' || record.data.id === dProd.id)
+      && !liveBackup.records.some((record) => record.table === 'sales' && record.data.notes === 'DEMO test data')
+      && liveBackup.records.some((record) => record.table === 'products' && record.data.id !== dProd.id));
   denied('dispenser cannot remove test data', await rpc(D, 'remove_demo_data'), /administrator/);
   ok('remove test data', await rpc(A2, 'remove_demo_data'));
   check('test records are gone', !(await select(A2, 'products')).some((x) => x.id === dProd.id) && !(await select(A2, 'customers')).some((x) => x.id === dCus.id) && !(await select(A2, 'suppliers')).some((x) => x.id === dSup.id) && !(await select(A2, 'stock_ledger')).some((x) => x.product_id === dProd.id));
@@ -1891,7 +2843,7 @@ async function main() {
   { const pr = (await select(A2, 'profiles')).length; const st = (await select(A2, 'settings')).length; const ac = (await select(A2, 'accounts')).length; check('staff, settings and chart of accounts are kept', pr >= 2 && st === 1 && ac > 5, { pr, st, ac }); }
 
   await r7Checks(A2);
-  await r13Checks(A2);
+  await r13Checks(A2, D);
   await r15Checks(A2);
   await r17Checks(A2);
   await r19Checks(A2);
@@ -1920,7 +2872,8 @@ async function main() {
 
   console.log('\nEmail recovery removal and username/password authentication');
   check('username and password sign-in remain available', !!(await call('/api/auth/signin', { username: 'owner', password: 'owner123' })).body.token);
-  const adminPasswordReset = await rpc(A, 'admin_reset_password', { p_user_id: dId, p_password: 'disp456' });
+  denied('administrator-managed password reset requires confirmation', await rpc(A, 'admin_reset_password', { p_user_id: dId, p_password: 'disp456', p_confirm_password: 'mismatch' }), /do not match/);
+  const adminPasswordReset = await rpc(A, 'admin_reset_password', { p_user_id: dId, p_password: 'disp456', p_confirm_password: 'disp456' });
   check('administrator-managed password reset remains available', !adminPasswordReset.error && !!(await call('/api/auth/signin', { username: 'shopper1', password: 'disp456' })).body.token);
 
   console.log('\nCapital and loan accounting');
@@ -2199,7 +3152,7 @@ async function r15Checks(A) {
   check('wholesale has its own net profit (Retail answers when Wholesale is off)', w.data && ['wholesale', 'retail'].includes(w.data.mode));
 }
 /* R13: medical supplies & devices, Retail / Wholesale data sets, headed-paper templates. */
-async function r13Checks(A) {
+async function r13Checks(A, D) {
   console.log('\nR13 - supplies & devices, wholesale, report templates');
   const W = { ...A, 'X-Pharmacy-Mode': 'wholesale' };
   const ins = async (h, table, payload) => (await q(h, { table, action: 'insert', payload, returning: true, select: '*', single: 'single' }));
@@ -2214,6 +3167,11 @@ async function r13Checks(A) {
   check('untracked batch and manufacturing values stay hidden while expiry is preserved', dateOnlyBatch && dateOnlyBatch.batch_no.startsWith('AUTO-') && dateOnlyBatch.manufacture_date === null && dateOnlyBatch.expiry_date === daysFromNow(120), dateOnlyBatch);
   const historic = (await ins(A, 'products', { name: 'Expiry disabled after receipt', track_batch: true, track_expiry: true, track_manufacture_date: false, base_unit: 'piece', sell_unit: 'piece', purchase_unit: 'piece', sell_to_base: 1, purchase_to_base: 1, sell_price: 1000, status: 'active' })).data;
   ok('tracked product can retain an old batch record', await rpc(A, 'add_batch', { p_product_id: historic.id, p_batch_no: 'OLD-1', p_manufacture_date: '', p_expiry_date: daysFromNow(-10), p_quantity_base: 2, p_purchase_cost: 400 }));
+  ok('authorized admin can persist a product multiplier assignment with its selling price', await q(A, { table: 'products', action: 'update', filters: [{ op: 'eq', field: 'id', value: historic.id }], payload: { sell_price: 1500, sell_price_multiplier: 1.5 } }));
+  const assignedPricing = (await select(A, 'products', [{ op: 'eq', field: 'id', value: historic.id }]))[0];
+  check('product multiplier assignment remains persisted on reload', assignedPricing?.sell_price === 1500 && assignedPricing?.sell_price_multiplier === 1.5, assignedPricing);
+  denied('an assigned product cannot be assigned to a second multiplier group', await q(A, { table: 'products', action: 'update', filters: [{ op: 'eq', field: 'id', value: historic.id }], payload: { sell_price_multiplier: 2 } }), /already assigned/);
+  denied('staff cannot change a product multiplier without price permission', await q(D, { table: 'products', action: 'update', filters: [{ op: 'eq', field: 'id', value: dateOnly.id }], payload: { sell_price_multiplier: 3 } }), /not permitted/);
   ok('main admin can disable expiry tracking without deleting history', await q(A, { table: 'products', action: 'update', filters: [{ op: 'eq', field: 'id', value: historic.id }], payload: { track_expiry: false } }));
   const historicBatch = (await select(A, 'batches', [{ op: 'eq', field: 'product_id', value: historic.id }]))[0];
   ok('previously expired stock is sellable after expiry tracking is disabled', await rpc(A, 'complete_sale', { p_lines: [{ product_id: historic.id, batch_id: historicBatch.id, quantity_base: 1, quantity_sell: 1, unit_price: 1000 }], p_payments: [{ method: 'cash', amount: 1000 }] }));
@@ -2364,6 +3322,104 @@ async function r7Checks(A) {
   ok('purchase with two batches', pur);
   const importSupplier = await ins('suppliers', { name: 'Purchase import test supplier' });
   const phenytoin = await ins('products', { name: 'Phenytoin Injection 250mg/5mL', base_unit: 'Ampoule', sell_unit: 'Ampoule', purchase_unit: 'Amp', sell_to_base: 1, purchase_to_base: 5, sell_price: 7000, min_stock: 5, status: 'active', track_batch: true, track_expiry: true });
+  const newWorkbookProduct = {
+    product_code: 'WB-NEW-001', barcode: 'WB-NEW-001-BAR', name: 'Workbook-created medicine',
+    strength: '10 mg', generic_name: 'Workbook generic', brand_name: 'Workbook brand', active_ingredient: 'Workbook active ingredient', dosage_form: 'tablet',
+    item_type: 'medicine', category: '', base_unit: 'tablet', sell_unit: 'strip',
+    sell_to_base: 10, purchase_unit: 'box', purchase_to_base: 100, sell_price: 100,
+    wholesale_price: 0, pack_price: 0, min_stock: 5, max_stock: 0, reorder_unit: 'box', reorder_to_base: 100,
+    status: 'active', track_batch: true, track_expiry: true, track_manufacture_date: true,
+    prescription: false, controlled: false, restrict_small_unit_sales: false, restrict_to_small_unit_sales: false,
+  };
+  const newWorkbookPurchaseRow = (detail, extra = {}) => ({
+    product_code: detail.product_code, barcode: detail.barcode, name: detail.name, strength: detail.strength,
+    batch_no: 'WB-NEW-LOT', manufacture_date: daysFromNow(-10), expiry_date: '2029-12-31',
+    unit: detail.purchase_unit, unit_kind: 'purchase', quantity: 1, unit_cost: 5000,
+    new_product: detail, new_product_key: `code:${detail.product_code.toLowerCase()}`, new_product_sheet_row: 2,
+    ...extra,
+  });
+  const newWorkbookReceiptLine = (row, index = 0, extra = {}) => ({
+    product_id: null, new_product_key: row.new_product_key, new_product: row.new_product,
+    purchase_unit: row.unit, purchase_to_base: row.new_product.purchase_to_base,
+    batch_no: row.batch_no, manufacture_date: row.manufacture_date, expiry_date: row.expiry_date,
+    quantity: row.quantity, unit_cost: row.unit_cost, sell_price: row.sell_price ?? row.new_product.sell_price,
+    min_stock: row.min_stock ?? row.new_product.min_stock, import_row_index: index, ...extra,
+  });
+  const newWorkbookRow = newWorkbookPurchaseRow(newWorkbookProduct);
+  const newWorkbookDraftResponse = await call('/api/purchase-import-drafts', { draft: {
+    title: 'R98 new-product purchase workbook test', source_name: 'new-products.xlsx', source_type: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
+    source_size: 4, source_last_modified: 6000, source_data_url: 'data:text/csv;base64,Uk93MQ==',
+    state: { rows: [newWorkbookRow], matched_rows: [], unmatched_rows: [], matched_product_ids: {}, ready_rows: [0], supplier_id: importSupplier.id, supplier_confirmed: true },
+  } }, A);
+  const newWorkbookDraftId = newWorkbookDraftResponse.body.draft?.id;
+  check('new-product purchase workbook draft is saved for receipt review', newWorkbookDraftResponse.status === 200 && !!newWorkbookDraftId, newWorkbookDraftResponse.body);
+  const purchaseCountBeforeNewProduct = (await select(A, 'purchases')).length;
+  const newProductReceipt = await rpc(A, 'complete_purchase', {
+    p_supplier_id: importSupplier.id, p_paid: 0, p_invoice_no: 'WB-NEW-001', p_lines: [newWorkbookReceiptLine(newWorkbookRow)],
+    p_import_draft_ids: [newWorkbookDraftId], p_import_row_indices: [0], p_import_receive_all: true,
+    p_import_supplier_id: importSupplier.id, p_import_supplier_confirmed: true,
+  });
+  ok('receiving a linked workbook creates the new product and its stock in one purchase', newProductReceipt);
+  const createdWorkbookProduct = (await select(A, 'products', [{ op: 'eq', field: 'product_code', value: newWorkbookProduct.product_code }]))[0];
+  const createdWorkbookBatch = createdWorkbookProduct && (await select(A, 'batches', [{ op: 'eq', field: 'product_id', value: createdWorkbookProduct.id }]))[0];
+  check('new product fields, supplier/category links, batch stock and audit trail are recorded',
+    createdWorkbookProduct?.name === newWorkbookProduct.name
+      && createdWorkbookProduct?.supplier_id === importSupplier.id
+      && createdWorkbookProduct?.base_unit === 'tablet'
+      && createdWorkbookProduct?.active_ingredient === newWorkbookProduct.active_ingredient
+      && Number(createdWorkbookProduct?.purchase_to_base) === 100
+      && Number(createdWorkbookProduct?.sell_price) === 100
+      && createdWorkbookProduct?.category_id === null
+      && Number(createdWorkbookBatch?.quantity_base) === 100
+      && (await select(A, 'audit_log', [{ op: 'eq', field: 'entity_id', value: createdWorkbookProduct?.id }])).some((entry) => entry.action === 'create' && entry.entity === 'product'));
+  denied('received new-product workbook cannot be applied twice', await rpc(A, 'complete_purchase', {
+    p_supplier_id: importSupplier.id, p_paid: 0, p_invoice_no: 'WB-NEW-001-DUPLICATE', p_lines: [newWorkbookReceiptLine(newWorkbookRow)],
+    p_import_draft_ids: [newWorkbookDraftId], p_import_row_indices: [0], p_import_receive_all: true,
+    p_import_supplier_id: importSupplier.id, p_import_supplier_confirmed: true,
+  }), /unavailable or has already been received/i);
+  check('duplicate new-product workbook receipt creates no extra purchase or product',
+    (await select(A, 'purchases')).length === purchaseCountBeforeNewProduct + 1
+      && (await select(A, 'products', [{ op: 'eq', field: 'product_code', value: newWorkbookProduct.product_code }])).length === 1);
+  const rollbackProduct = { ...newWorkbookProduct, product_code: 'WB-ROLLBACK-001', barcode: 'WB-ROLLBACK-001-BAR', name: 'Workbook rollback medicine', category: 'Rollback-only category', sell_price: 0 };
+  const rollbackRow = newWorkbookPurchaseRow(rollbackProduct, { batch_no: 'WB-ROLLBACK-LOT', quantity: 0, sell_price: 0 });
+  const rollbackDraftResponse = await call('/api/purchase-import-drafts', { draft: {
+    title: 'R98 new-product rollback test', source_name: 'rollback.xlsx', source_type: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
+    source_size: 4, source_last_modified: 6001, source_data_url: 'data:text/csv;base64,Uk93MQ==',
+    state: { rows: [rollbackRow], matched_rows: [], unmatched_rows: [], matched_product_ids: {}, ready_rows: [0], supplier_id: importSupplier.id, supplier_confirmed: true },
+  } }, A);
+  const rollbackDraftId = rollbackDraftResponse.body.draft?.id;
+  const rollbackPurchaseCount = (await select(A, 'purchases')).length;
+  denied('invalid receipt quantity rolls back staged product and category creation', await rpc(A, 'complete_purchase', {
+    p_supplier_id: importSupplier.id, p_paid: 0, p_invoice_no: 'WB-ROLLBACK-001', p_lines: [newWorkbookReceiptLine(rollbackRow)],
+    p_import_draft_ids: [rollbackDraftId], p_import_row_indices: [0], p_import_receive_all: true,
+    p_import_supplier_id: importSupplier.id, p_import_supplier_confirmed: true,
+  }), /quantity/i);
+  check('failed new-product receipt leaves no product, category or purchase side effects',
+    (await select(A, 'purchases')).length === rollbackPurchaseCount
+      && !(await select(A, 'products', [{ op: 'eq', field: 'product_code', value: rollbackProduct.product_code }])).length
+      && !(await select(A, 'categories', [{ op: 'eq', field: 'name', value: rollbackProduct.category }])).length);
+  const purchaseManager = await rpc(A, 'admin_create_staff', {
+    p_email: 'purchase-manager@pharmacy.ug', p_password: 'purchase123', p_full_name: 'Purchase Manager', p_role: 'dispenser',
+    p_dispenser_permissions: { can_edit_purchases: false, can_manage_products: true },
+  });
+  ok('create purchase-only staff for product-creation permission test', purchaseManager);
+  const purchaseManagerProfile = (await select(A, 'profiles')).find((profile) => profile.email === 'purchase-manager@pharmacy.ug');
+  const purchaseManagerSession = session((await call('/api/auth/signin', { username: 'purchase-manager', password: 'purchase123' })).body);
+  const deniedProductRow = newWorkbookPurchaseRow({ ...newWorkbookProduct, product_code: 'WB-DENIED-001', barcode: 'WB-DENIED-001-BAR', name: 'Workbook denied product', category: 'Denied category' }, { batch_no: 'WB-DENIED-LOT', sell_price: 0 });
+  const deniedProductDraftResponse = await call('/api/purchase-import-drafts', { draft: {
+    title: 'R98 product permission test', source_name: 'denied.xlsx', source_type: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
+    source_size: 4, source_last_modified: 6002, source_data_url: 'data:text/csv;base64,Uk93MQ==',
+    state: { rows: [deniedProductRow], matched_rows: [], unmatched_rows: [], matched_product_ids: {}, ready_rows: [0], supplier_id: importSupplier.id, supplier_confirmed: true },
+  } }, purchaseManagerSession);
+  const deniedProductDraftId = deniedProductDraftResponse.body.draft?.id;
+  denied('purchase-only staff cannot create a product without product-management permission', await rpc(purchaseManagerSession, 'complete_purchase', {
+    p_supplier_id: importSupplier.id, p_paid: 0, p_invoice_no: 'WB-DENIED-001', p_lines: [newWorkbookReceiptLine(deniedProductRow)],
+    p_import_draft_ids: [deniedProductDraftId], p_import_row_indices: [0], p_import_receive_all: true,
+    p_import_supplier_id: importSupplier.id, p_import_supplier_confirmed: true,
+  }), /not permitted to create products/i);
+  check('denied staff product creation has no product or purchase side effects', !!purchaseManagerProfile
+    && !(await select(A, 'products', [{ op: 'eq', field: 'product_code', value: 'WB-DENIED-001' }])).length
+    && (await select(A, 'purchases')).length === purchaseCountBeforeNewProduct + 1);
   const receiveTestDraftResponse = await call('/api/purchase-import-drafts', { draft: {
     title: 'R98 import receipt test',
     source_name: 'phenytoin.csv',
@@ -2375,6 +3431,7 @@ async function r7Checks(A) {
   } }, A);
   const receiveTestDraftId = receiveTestDraftResponse.body.draft?.id;
   check('import receipt test draft saved', receiveTestDraftResponse.status === 200 && !!receiveTestDraftId, receiveTestDraftResponse.body);
+  const phenytoinMinimumBeforeReceipt = Number(phenytoin.min_stock || 0);
   const importedPurchaseLines = [{ product_id: phenytoin.id, purchase_unit: 'Amp', purchase_to_base: 5, batch_no: 'RS25384', manufacture_date: daysFromNow(-30), expiry_date: '2029-02-28', quantity: 20, unit_cost: 4200, sell_price: 7000, min_stock: 5 }];
   const purchaseCountBeforeUnconfirmed = (await select(A, 'purchases')).length;
   denied('saved purchase import cannot be received until its supplier is confirmed', await rpc(A, 'complete_purchase', {
@@ -2405,6 +3462,7 @@ async function r7Checks(A) {
     && Number(importedPurchase.data?.total) === 84000
     && Number(importedPurchase.data?.balance) === 84000
     && importedPurchase.data?.status === 'received');
+  check('purchase receipt does not change the product minimum-stock setting', Number((await select(A, 'products', [{ op: 'eq', field: 'id', value: phenytoin.id }]))[0]?.min_stock || 0) === phenytoinMinimumBeforeReceipt);
   const partialImportRows = [
     { name: phenytoin.name, batch_no: 'R98-BULK-A', manufacture_date: daysFromNow(-30), expiry_date: '2029-02-28', unit: 'Amp', unit_kind: 'purchase', quantity: 2, unit_cost: 4200, sell_price: 7000, min_stock: 5 },
     { name: 'Unresolved imported medicine', batch_no: 'R98-UNMATCHED', manufacture_date: daysFromNow(-30), expiry_date: '2029-02-28', unit: 'Amp', unit_kind: 'purchase', quantity: 3, unit_cost: 4200, sell_price: 7000, min_stock: 5 },

@@ -30,7 +30,7 @@ export const ACTION_LABEL = (a: string) => BADGE[a] || VERB[a] || humanize(a);
 export const ENTITY_LABEL = (e: string | null) => (e ? ENTITY[e] || humanize(e) : '');
 
 const FIELD: Record<string, string> = {
-  name: 'Name', full_name: 'Name', sell_price: 'Selling price', wholesale_price: 'Wholesale price', pack_price: 'Price per whole pack', ws_sell_price: 'Wholesale selling price',
+  name: 'Name', full_name: 'Name', sell_price: 'Selling price', sell_price_multiplier: 'Selling-price multiplier', wholesale_price: 'Wholesale price', pack_price: 'Price per whole pack', ws_sell_price: 'Wholesale selling price',
   ws_pack_price: 'Wholesale pack price', purchase_price: 'Cost price', min_stock: 'Minimum stock', reorder_qty: 'Reorder quantity', reorder_custom: 'Custom reorder quantity enabled', reorder_unit: 'Reorder unit', reorder_to_base: 'Units per reorder pack', reorder_stock_at_save: 'Stock when reorder was saved', reorder_max_at_save: 'Maximum stock when reorder was saved', sell_to_base: 'Units per selling pack',
   purchase_to_base: 'Units per purchase pack', sell_unit: 'Selling unit', purchase_unit: 'Purchase pack', base_unit: 'Base unit', category_id: 'Category', supplier_id: 'Supplier',
   customer_id: 'Customer', status: 'Status', barcode: 'Barcode', product_code: 'Product code', generic_name: 'Generic name', brand_name: 'Brand', strength: 'Strength',

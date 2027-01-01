@@ -5,9 +5,14 @@ A short guide for owners (administrators) and dispensers.
 ## Find modules and reports
 
 The module menu follows a practical workflow order: Dashboard and Point of Sale are at the top, with Audit Trail and
-Admin Controls near the bottom. Admin Controls brings local settings together; owner, business-edition, integration and staff access settings are managed from the online platform dashboard at **/platform**. Local machine controls stay under **System & updates**. Reports are alphabetized. Open **Keyboard shortcuts** at the bottom of
+Admin Controls near the bottom. Admin Controls brings system-wide settings together; its **Main Administrator Only**
+tab contains private owner controls. Reports are alphabetized. Open **Keyboard shortcuts** at the bottom of
 the left menu, or **Shortcuts** in the top bar, for the complete keyboard shortcut reference. The Reports search field
 finds reports throughout the list.
+
+Keyboard users can use the arrow keys to move between nearby controls across the sidebar, top bar, and active screen.
+Press **Enter** to activate the focused action; text fields, dropdowns, tabs, choice groups, and menus retain their
+own keyboard behavior. **Tab** and **Shift+Tab** remain available.
 
 On Windows, if the installed Pharmacy Manager app opens automatically at sign-in, turn off **My Pharmacy** under
 **Settings → Apps → Startup**. This only disables the app window launching; it does not remove the desktop shortcut.
@@ -15,7 +20,9 @@ On Windows, if the installed Pharmacy Manager app opens automatically at sign-in
 ## First day (administrator)
 
 1. **Admin Controls → Business**: enter the pharmacy name, address, phone and URA TIN. These print on receipts and reports.
-2. **Admin Controls → Staff & access**: create one login per staff member. Dispensers can sell, manage stock, customers and expenses unless you block something with **Restrictions**. Staff **cannot change prices or give discounts**, and **cannot receive or edit purchases**, unless you allow it for that person (untick it in Restrictions). Staff who may view purchase reports see Purchases read-only. Only administrators see Accounting, Audit Trail and Admin Controls.
+2. **Admin Controls → Staff & access**: **Manage existing user accounts** and **Add new staff** are separate collapsible sections. Create one login per staff member from Add new staff. Dispensers can sell, manage stock, customers and expenses unless you block something with **Restrictions**. Staff **cannot change prices or give discounts**, and **cannot receive or edit purchases**, unless you allow it for that person (untick it in Restrictions). Staff who may view purchase reports see Purchases read-only. Only administrators see Accounting, Audit Trail and Admin Controls.
+   In **Manage existing user accounts**, click an unlocked **Active** or **Deactivated** status to switch access; the status text states the action. Deactivation keeps the login and history, but prevents sign-in. **Delete account** permanently removes sign-in credentials and hides the account from the staff list; business records and an inactive audit-profile record remain so historical activity keeps its attribution. Deleted accounts cannot be reactivated; create a new account if access is needed again. The Main Administrator cannot be deleted, and at least one active administrator must remain.
+   To show a staff member the product buying cost on POS product-selection cards, allow **View buying costs at POS** in that person's **Restrictions**. It is blocked by default and shows the cost per base unit only in POS selection; it does not grant batch/purchase-item cost or profit visibility.
    In **Admin Controls → Business → Rules**, administrators can enable **Block sales at or below buying cost**. It checks the selected batch's cost after discounts and before VAT; the POS also prevents qualifying offline sales.
    The account created at first-time setup is the **main administrator** (crown icon). Only the main administrator can
    add, change or delete other administrators, and can click an administrator's **Restrictions** button to block parts of
@@ -27,22 +34,53 @@ On Windows, if the installed Pharmacy Manager app opens automatically at sign-in
    recorded counts and correcting completed stocktakes are separate restrictions. Corrections require a reason and are
    audited; the main administrator is never restricted. To pass the role to someone else,
    click the crown button on their row (your password is asked).
-   Before going live, remove practice data in **Admin Controls → System & updates → Test data**: *Remove test data* deletes only the
+   Before going live, remove practice data in **Admin Controls → Main Administrator Only → Test data & fresh start**: *Remove test data* deletes only the
    DEMO records; *Erase all records* (main administrator) clears everything except staff, settings and categories.
 3. **Accounting → Opening balances**: enter the cash in the till, bank and Mobile Money balances you start with.
 4. **Suppliers**: add your wholesalers (enter any amount you already owe as the opening balance).
 5. **Products & Stock → Categories**: mark each category **OTC**, **Rx** (prescription-only) or **Mixed**. New products in an
    OTC or Rx category get that medicine type automatically; *Apply to products* updates existing ones. The product list
    can be filtered to *OTC only* or *Prescription-only*.
-   **Products & Stock**: add products (or **Import** from Excel using the template). Set the selling price, barcode,
-   minimum and maximum stock, status (Active, Inactive or Discontinued), and whether it is prescription-only.
-   In **Products & Stock**, open a product and use its stock-tracking details to choose whether staff must record its
-   supplier batch/lot number, expiry date and manufacturing date. These settings are saved per product and require
-   administrator business-settings permission. Turning off expiry tracking stops expiry blocking and expiry alerts for
-   that product; old batch history is retained. Turning off supplier batch numbers hides that field but the system keeps
-   internal stock lots where needed.
-6. Stock you already have on the shelf: open a product → **Batches** → **Add opening-stock batch**. Only the tracking
-   fields enabled for that product are required. Normal deliveries should be entered in **Purchases**.
+   **Products & Stock** is for reviewing and maintaining products. Staff with product-management permission can use
+   **Add product** for one catalog record or **Import products** for a catalog file; these actions do not add stock.
+   Download the product Excel template to add new catalog records, or upload a workbook with recognizable product
+   headers (including common alternatives such as “Product / brand name”). The importer scans worksheets and header
+   rows, then previews recognized fields. The required unit fields are smallest stock unit, customer selling unit,
+   supplier purchase unit, and stock units in each pack. Custom dosage forms and units are retained; new category
+   names are created as **Mixed**. A new supplier name is added with blank contact details only for users who can
+   manage suppliers. Existing products are skipped, not updated. Text-based receipt PDFs can contribute product
+   descriptions, but receipt quantities, batches, expiries, and totals are not posted as stock or purchases. The
+   preview identifies missing or invalid product fields before import.
+   Selling prices are per customer selling unit; minimum and maximum stock are in smallest stock units. Last cost is
+   optional and requires profit-view permission. Tracking and sale-unit restrictions require administrator business
+   settings, and EFRIS mappings can only be imported by the owner. Leave protected columns blank if you lack access.
+   To record inventory, receive stock in **Purchases** or enter the physical count in a **Stocktake** workbook.
+   Bulk Purchases can scan Excel workbooks, Word `.docx` files, and text-based PDF receipts for supplier batch quantities
+   and costs; use it for deliveries because it receives stock. Stocktake uploads accept Excel, CSV/TXT, Word `.docx`,
+   and text-based PDF files with a clearly labelled physical-count column; supplier receipt `Qty` values are not
+   stocktake counts. Stocktake workbooks without the system's hidden identity sheet are mapped from recognizable
+   product and counted-quantity headings, including headings with units or notes in parentheses. In a bulk purchase import, match an unrecognized row to an existing product or use **Add to Products** to
+   create its catalog entry from the row. Confirm the product's stock, selling and purchase-pack units and conversion
+   before receiving; creating the product alone does not post stock. The supplied stocktake workbook uses one **Stocktake** table for existing counts and
+   new products. The purchase and stocktake templates use one **Product name and brand** field; enter a brand in parentheses after the product name.
+   Existing rows are pre-filled for identification: enter the exact physical quantity in **Counted qty** and do not edit
+   the product details. For new products, choose **New** in **Row type**, complete the required product fields, and enter
+   the opening quantity. Use one row per batch and repeat product details for each batch.
+   Fields with dropdowns have a selectable arrow in each entry cell; the vertically listed choices are on the workbook's
+   **Lists** tab. Category and Dosage form also accept a typed custom value. Fixed choices such as row type, item type,
+   status, supplier, reorder unit and Yes/No must use the listed values.
+   Upload review lists existing products by batch with system quantity, counted quantity and variance, and lists each
+   new product with its opening batches. Verify every product before selecting the review checkbox to enable applying.
+   Upload review keeps minimum and maximum stock values already provided. If optional fields are blank, confirm **Skip
+   blank optional fields** to continue; required fields cannot be skipped and any missing required value blocks upload.
+   Edit an existing product to independently choose whether staff must record its supplier batch/lot number, expiry date
+   and manufacturing date under **Stock tracking details**. These settings are saved per product and require administrator
+   business-settings permission. Stock Entry uses those settings to collect the required batch and date details.
+   Turning off expiry tracking stops expiry blocking and expiry alerts for that product; old batch history is retained.
+   Turning off supplier batch numbers hides that field but the system keeps internal stock lots where needed.
+6. Stock already on the shelf: use **Stocktake** to record counts for many items or add an opening-stock batch to an
+   existing product from its **Batches** screen. Only tracking fields enabled for that product are required. Normal
+   supplier deliveries should be entered in **Purchases**.
 7. **Customers**: manage regular/credit customers and starting balances. The customer directory lets you search
    by contact and business details, filter by account status, sort by name/balance/date, and open a profile with
    customer details, recent sales and payments, and the full statement.
@@ -71,20 +109,20 @@ This update connects only to the URA sandbox. It stores the certificate password
 Windows account; the certificate file stays where you put it. Configure and test the certificate on the pharmacy host at
 `http://localhost:4174`. Select the exact invoices to send; **Send selected now** submits only those invoices, while
 **Automatically submit selected** queues only those selected invoices. The connector fails closed for missing mappings,
-discounted sales and excise items. Review failed or uncertain statuses in the platform dashboard under **Pharmacies → Business settings → EFRIS** and never resend an uncertain
+discounted sales and excise items. Review failed or uncertain statuses in Admin Controls → Main Administrator Only → EFRIS and never resend an uncertain
 submission. The connector has not been validated against URA using this pharmacy's authorized sandbox credentials.
 Production submission is not supported.
 
 ## Glovo Partner POS order setup
 
-The **POS** shows incoming Glovo order notifications for authorized users. Glovo order review, sale matching and ready-for-pickup actions are available from POS only; Glovo setup and access are managed from the platform dashboard under **Pharmacies → Business settings**. **Reports → Glovo sales** shows linked completed sales only. The Dashboard Glovo sales card shows the current month's linked sales; an administrator can hide it for everyone under **Admin Controls → Business**.
-The main administrator selects which administrators can process Glovo orders in the platform dashboard under **Pharmacies → Business settings → Integration access**. An
+The **POS** shows incoming Glovo order notifications for authorized users. Glovo order review, sale matching and ready-for-pickup actions are available from POS only; only the main administrator can open **Admin Controls → Main Administrator Only → Glovo** to manage the webhook setup. **Reports → Glovo sales** shows linked completed sales only. The Dashboard Glovo sales card shows the current month's linked sales; an administrator can hide it for everyone under **Admin Controls → Business**.
+The main administrator selects which administrators can process Glovo orders in **Admin Controls → Main Administrator Only → Access**. An
 administrator with staff-management permission can separately allow staff under **Admin Controls → Staff & access →
 Restrictions → Process Glovo orders**. Only the main administrator can configure the Partner webhook token.
 
 Ask Glovo for Partner POS stage onboarding and a shared webhook token/store address external ID. Email
 [partner.integrationseu@glovoapp.com](mailto:partner.integrationseu@glovoapp.com) with the country (Uganda) and public
-HTTPS endpoint URLs shown in **Admin Controls → Integrations → Glovo**; request the dispatched-order endpoint and, if wanted, picked-up and
+HTTPS endpoint URLs shown in **Admin Controls → Main Administrator Only → Glovo**; request the dispatched-order endpoint and, if wanted, picked-up and
 cancelled callbacks. See the [official Partner POS API guide](https://api-docs.glovoapp.com/partners/). Save the exact
 store ID, token, environment and public HTTPS origin at `http://localhost:4174` on the Windows pharmacy host. The token
 is submitted to the local host setup endpoint and protected by Windows DPAPI; it is not included in pharmacy records or
@@ -139,7 +177,9 @@ Business API credential file (if present from R35) is not used by this Partner P
   *Record or change entries on earlier dates*; after month-end you can close the books up to a date.
 
 **Receiving stock (Purchases, administrator)**
-- **Receive stock** → choose supplier → enter the invoice number → one line per batch: product, batch no., manufacture and expiry dates, quantity and cost in the unit on the invoice (box, strip or tablet). Enter the selling price to update the POS price.
+- **Receive stock** → choose supplier → enter the invoice number → one line per batch: product, batch no., manufacture and expiry dates, quantity and supplier cost in the selected **Received in** unit (box, strip or tablet). The selling price is per the product's configured **selling unit** (UGX), not the supplier pack; changing it updates the POS price and requires price permission.
+- Minimum and maximum stock are product setup/reorder settings, not purchase quantities. Change them in **Products & Stock**; for a new product on the Excel purchase workbook, enter them on the **New Products** sheet. Values in a legacy **Minimum stock** column on **Purchase items** rows are ignored.
+- **Import items** accepts the Excel purchase template and supplier files. Review each received unit and its conversion before posting. The template keeps product limits on the **New Products** sheet; supplier cost is per received unit and selling price is per configured selling unit.
 - Several products on one invoice: after each line click **Add another line** - the finished line folds into one summary row
   so you can see everything entered so far. Click a row (or **Edit**) to change it.
 - Under **Paid by**, choose **Credit** when the supplier lets you pay later. The amount paid now becomes zero and the full
@@ -171,7 +211,20 @@ Daily sales, receipts, profit and cash-up use the pharmacy server's business dat
 - **Dashboard → Expiry watch** and **Reports → Expiry report**: return near-expiry stock to suppliers where possible.
 - Expired stock: **Products → Expired batches → Dispose** (keep your destruction record with the NDA/PSU paperwork).
 - **Reports → Reorder list**: **Exact qty needed** is maximum stock minus current usable stock (active, unexpired batches); each row shows quantities in that product's stock-counting unit, such as tablets or bottles. The list shows the number of whole packs to order and the selected order unit, not a second calculated quantity. People allowed to manage products can select the reorder pack unit from the product's stock-counting, selling, or purchase units under **Wholesale prices & reorder levels**. The units-per-pack value follows that unit's conversion automatically; changing the unit in the reorder list recalculates the pack count from the exact stock need. This setting does not change the product's normal purchase pack. A saved order quantity is used while stock and the maximum stay unchanged; when either changes, the suggestion is recalculated from the current exact stock shortfall. People allowed to change prices can also adjust its cost per order unit.
-- **Stocktake**: count the shelves, enter counts, then **Complete** - stock is corrected and shortages are written off.
+- **Stocktake**: count the shelves and enter counts. **Complete** records the count and variances without changing
+  inventory; use **Correct in POS** for an individual variance. For exact batch-by-batch reconciliation, download the
+  one **Download Excel sheet** workbook. Read it from top to bottom: instructions, existing-product counts, new-product
+  entry, then the vertically listed **Dropdown choices** section, all on the same visible worksheet.
+  Enter a physical count in every existing batch row to reconcile those quantities; you can also add new products in
+  the same workbook. If you are adding only new products, leave all existing count cells blank; their stock is not
+  changed and the stocktake stays open. Partial existing counts are rejected. Review the preview and resolve every row
+  error before applying. Existing product detail columns are for identification and are not overwritten.
+  Edit or add Category and Dosage form choices in the on-sheet block to make them available on every row; a custom
+  Category or Dosage form can also be typed for a single row. Fixed choices must remain valid, and supplier names must
+  already exist in Pharmacy Manager. Uploads also accept Excel, Word `.docx`, and text-based PDFs when their headers
+  clearly identify physical counted quantities. Review the scanned columns and row preview before applying; blank
+  optional fields require confirmation to skip, while missing required values always block the upload. For supplier
+  receipts and delivered quantities, use **Bulk Purchases** instead.
   Counts auto-save to the pharmacy server and are also kept in this browser for recovery until confirmed saved. If another
   device has changed the same line, the local draft is kept for review rather than silently overwriting the newer value.
   The main administrator can independently block administrators from using the module, editing recorded counts during an
@@ -183,6 +236,7 @@ Daily sales, receipts, profit and cash-up use the pharmacy server's business dat
 
 ## Backups - please read
 
+- In **Admin Controls → Backups**, automatic backup, download, restore, and backup history each have their own collapsible section.
 - **Admin Controls → Backups → Download backup (Excel)** saves one Excel workbook with all your records - a sheet each for
   Products, Stock batches, Sales, Customers, Suppliers, Expenses and more. It opens in Excel, Google Sheets or LibreOffice.
 - Do this at least once a week and keep the file **off this computer** (USB stick, Google Drive, email to yourself).
@@ -190,7 +244,7 @@ Daily sales, receipts, profit and cash-up use the pharmacy server's business dat
   or on a new one. Staff logins are kept, and a safety copy of the current data is saved first.
 - The computer also saves an **automatic backup every day** (8:00 PM unless you change it) and before every update,
   restore or reset. If it was switched off at that time, a copy is made as soon as it starts again. They are listed
-  under *Automatic backups on this computer*, each with a **Restore** button.
+  under *Automatic backup history*, each with a **Restore** button.
 - **Admin Controls → Backups → Automatic backup**: set the **backup time**, **Choose folder…** to save backups on a USB drive,
   a second disk or a synced OneDrive / Google Drive / Dropbox folder (you can make a new folder there), or press
   **Back up now**. Choosing a new folder writes a backup there immediately; daily backups continue automatically to
@@ -201,7 +255,7 @@ Daily sales, receipts, profit and cash-up use the pharmacy server's business dat
 
 ## Installing the app on a computer or tablet
 
-Click **Install app** (top right, or Admin Controls → System & updates → Updates & install). Pharmacy Manager then opens in its own window
+Click **Install app** (top right, or Admin Controls → Main Administrator Only → Updates & install). Pharmacy Manager then opens in its own window
 with a desktop and Start-menu/taskbar icon. On the main computer this works at `http://127.0.0.1:4174`.
 On other devices opened by network address, use Chrome menu ⋮ → *Cast, save and share → Install page as app*
 (or Edge menu … → *Apps → Install this site as an app*).
@@ -215,7 +269,7 @@ Updates are now **found by themselves**: save the update zip in Downloads, Deskt
 (WhatsApp and browser downloads go there). Within 30 minutes - or at once with **Check now** - **Update ready** appears.
 
 1. Copy the update `.zip` into the **updates** folder of the installation (the exact path is shown in
-   Admin Controls → System & updates → Updates & install), or click **Upload update file** there from any device.
+   Admin Controls → Main Administrator Only → Updates & install), or click **Upload update file** there from any device.
    When a file is waiting, an **Update ready** button appears at the top of every screen.
    After an upload the file is checked automatically and a green **Install update** button appears straight away.
 2. (Optional) **Check** shows the new version and what's new for files copied into the folder by hand.
@@ -316,14 +370,15 @@ on that settings page.
 
 ## Medical supplies and devices
 
-- **Add product → Kind of item**: Medicine, Medical supply, Device or equipment, Cosmetic, Other.
+- When adding a product through a purchase or stocktake workbook, set **Item type** to Medicine, Medical supply, Device
+  or equipment, Cosmetic, or Other.
 - Untick **Track batches & expiry dates** for things that do not expire (wheelchairs, crutches, BP machines). Then
   purchases need no batch or dates.
 - At the POS tap **Supplies & devices** to see only non-medicines.
 
 ## Retail and Wholesale
 
-- Choose how the system is used (main administrator only): **platform dashboard → Pharmacies → Business settings → Edition** gives Retail only, Wholesale only, or Retail + Wholesale.
+- Choose how the system is used (main administrator only): **Admin Controls → Main Administrator Only → Retail & Wholesale → Use this system as** Retail only, Wholesale only, or Retail + Wholesale.
 - Switch with **Retail | Wholesale** at the top. Both sides sell from the **same stock** (one list of
   products, batches, categories and suppliers). Each side has its **own selling prices**, customers, sales, purchases,
   expenses, books and reports; only the stock reports are the same.
@@ -334,9 +389,9 @@ on that settings page.
   Wholesale only*). Retail prices are not changed.
 - In Wholesale the POS sells by the whole box or carton. Use the unit list on the line, or **By strip** / **Loose**, for small quantities.
 - Set a **Price per whole box** on the product if the bulk price is not just strips x number.
-- A new Wholesale has all your Retail settings; the business edition is chosen in the platform dashboard.
+- A new Wholesale has all your Retail settings (copy again any time: **Admin Controls → Main Administrator Only → Retail & Wholesale → Copy now**).
   Products and suppliers need no copying - they are shared.
-- **Retail & Wholesale** and integration settings are managed in the platform dashboard; **System & updates → Updates & install** and **System & updates → Test data** are for the main administrator on the pharmacy computer.
+- **Admin Controls → Main Administrator Only → Retail & Wholesale**, **Updates & install** and **Test data & fresh start** are for the main administrator only.
 - Let a staff member use Wholesale: **Admin Controls → Staff & access → Restrictions → Use Wholesale**.
 - After a sale, print an **Invoice** or **Delivery note** (A4).
 
@@ -377,12 +432,12 @@ on that settings page.
 - Retail only: Retail list. Wholesale only: Wholesale list. Both: both lists.
 - Tick to block, e.g. *Void sales (Retail)* blocked, *Void sales (Wholesale)* allowed.
 
-## Platform and local administration
+## Main admin
 
-- Owner account, business edition, EFRIS/Glovo settings and staff integration access are managed from the online platform dashboard under **Pharmacies → Business settings**. These controls cannot be delegated.
+- **Admin Controls → Main Administrator Only** is private to the main administrator; its controls cannot be delegated.
+- **EFRIS** and **Glovo** setup, system-wide sound control, and staff/admin integration permissions are managed there.
 - **Access & privacy** controls whether the owner's profile is hidden from other staff/admin lists. Audit entries still
   preserve the actor's name, email and role.
-- Updates, installation and test data remain on the pharmacy computer under **Admin Controls → System & updates**.
 - During update checks and installation, a progress banner appears on other modules so work can continue. The main
   computer briefly reconnects sessions when the update finishes.
 
@@ -435,9 +490,8 @@ Admin Controls → Business). The bell at the top of the screen opens the list a
 
 ## Automatic sign-out
 
-In **Admin Controls → Security & sign-out**, set **Sign out after inactivity (minutes)** (15 minutes by default; 1–1,440 minutes).
+In **Admin Controls → Security & sign-out**, open **Automatic sign-out** to set **Sign out after inactivity (minutes)** (15 minutes by default; 1–1,440 minutes). The section can be collapsed and reopened without changing the saved timeout.
 
-The local security event queue and delivery status are recorded on the pharmacy computer. The integrity baseline is unsigned and stored with local application data, so it can identify changes but cannot prove that installed files came from a trusted release. Remote alerts and the optional daily heartbeat require a Nayotec HTTPS notification endpoint and per-installation credential; they do not send until those are configured on the server.
 The app signs out after that long without activity. Refreshing the page keeps the current sign-in; use **Sign out /
 switch user** when finished.
 

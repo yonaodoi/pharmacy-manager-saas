@@ -17,6 +17,12 @@ export const THEMES: ThemeDef[] = [
   { id: 'orange', name: 'Sunset orange', brand: ['#fff7ed', '#ffedd5', '#fed7aa', '#fdba74', '#fb923c', '#f97316', '#d9590b', '#b8450c', '#933712', '#772f12', '#431407'], sidebar: '#2a170c', bg: '#faf6f2', accent: '#fdba74' },
   { id: 'gold', name: 'Gold', brand: ['#fefbe8', '#fef7c3', '#feec8a', '#fdda47', '#f9c416', '#e9ab09', '#b98205', '#935d08', '#7a4a0f', '#673d13', '#3c1f06'], sidebar: '#271c08', bg: '#faf8f1', accent: '#fdda47' },
   { id: 'slate', name: 'Charcoal', brand: ['#f8fafc', '#f1f5f9', '#e2e8f0', '#cbd5e1', '#94a3b8', '#64748b', '#475569', '#334155', '#1e293b', '#0f172a', '#020617'], sidebar: '#111827', bg: '#f4f5f7', accent: '#cbd5e1' },
+  { id: 'indigo', name: 'Indigo', brand: ['#eef2ff', '#e0e7ff', '#c7d2fe', '#a5b4fc', '#818cf8', '#6366f1', '#4f46e5', '#4338ca', '#3730a3', '#312e81', '#1e1b4b'], sidebar: '#1e1b3d', bg: '#f5f5fb', accent: '#a5b4fc' },
+  { id: 'rose', name: 'Rose', brand: ['#fff1f2', '#ffe4e6', '#fecdd3', '#fda4af', '#fb7185', '#f43f5e', '#e11d48', '#be123c', '#9f1239', '#881337', '#4c0519'], sidebar: '#32121f', bg: '#fbf5f7', accent: '#fda4af' },
+  { id: 'cyan', name: 'Cyan', brand: ['#ecfeff', '#cffafe', '#a5f3fc', '#67e8f9', '#22d3ee', '#06b6d4', '#0891b2', '#0e7490', '#155e75', '#164e63', '#083344'], sidebar: '#0b2932', bg: '#f2f8f9', accent: '#67e8f9' },
+  { id: 'mint', name: 'Mint', brand: ['#ecfdf5', '#d1fae5', '#a7f3d0', '#6ee7b7', '#34d399', '#10b981', '#059669', '#047857', '#065f46', '#064e3b', '#022c22'], sidebar: '#102d24', bg: '#f3f8f5', accent: '#6ee7b7' },
+  { id: 'copper', name: 'Copper', brand: ['#fff7ed', '#ffedd5', '#fed7aa', '#fdba74', '#fb923c', '#f97316', '#c2410c', '#9a3412', '#7c2d12', '#65240f', '#431407'], sidebar: '#2c1b15', bg: '#faf6f2', accent: '#fdba74' },
+  { id: 'sky', name: 'Sky', brand: ['#f0f9ff', '#e0f2fe', '#bae6fd', '#7dd3fc', '#38bdf8', '#0ea5e9', '#0284c7', '#0369a1', '#075985', '#0c4a6e', '#082f49'], sidebar: '#10283b', bg: '#f3f8fb', accent: '#7dd3fc' },
 ];
 export const DEFAULT_THEME = 'green';
 

@@ -1,120 +1,232 @@
 /*
- * Backups people can open and reuse.
- *
- * The main backup is an Excel workbook (.xlsx): one sheet per kind of record (Products,
- * Batches, Sales, Customers …) with a heading row, so it opens in Excel, Google Sheets or
- * LibreOffice and the data can be reused elsewhere. The same file restores everything in
- * Admin Controls → Backups → Restore. A hidden "_pm" sheet records which sheet holds which
- * record type, so restoring does not depend on the friendly sheet names.
- *
- * Restore also accepts the older .json backups and the automatic daily backup files.
+ * Backups people can open and reuse. Exports use the live pharmacy backup endpoint,
+ * omit sign-in credentials and demo records, and retain the record links needed to restore.
  */
-import * as XLSX from 'xlsx';
+import { strFromU8, strToU8, unzipSync, zipSync } from 'fflate';
 import { fetchBackup, postBackup, todayKey } from '@/lib/local-db';
-import { vendorLine } from '@/lib/vendor';
-import { getAppName } from '@/lib/appName';
+import { parseBackupCsvTable, serializeBackupCsvTable, type BackupCsvTableMetadata } from '@/lib/backupCsv';
 
-const SHEETS: Record<string, string> = {
-  settings: 'Pharmacy settings', categories: 'Categories', products: 'Products', batches: 'Batches (stock)', stock_ledger: 'Stock movements',
-  suppliers: 'Suppliers', customers: 'Customers', sales: 'Sales', sale_items: 'Sale items', sale_payments: 'Sale payments',
-  purchases: 'Purchases', purchase_items: 'Purchase items', expenses: 'Expenses', customer_payments: 'Customer payments', supplier_payments: 'Supplier payments',
-  accounts: 'Accounts', journal_entries: 'Journal', financing_parties: 'Capital & loans', financing_movements: 'Capital & loan activity', stocktakes: 'Stocktakes', stocktake_items: 'Stocktake counts', day_closures: 'Day closings',
-  audit_log: 'Audit log', profiles: 'Staff (reference)',
+const CSV_FORMAT = 'Pharmacy Manager CSV Backup';
+const SKIP = new Set(['local_users', 'till_devices']);
+const JSON_MIME = 'application/json';
+const ZIP_MIME = 'application/zip';
+type SaveResult = 'saved' | 'downloaded' | 'cancelled';
+type FileWritable = { write(data: Blob): Promise<void>; close(): Promise<void> };
+type SaveHandle = { createWritable(): Promise<FileWritable> };
+type SavePickerWindow = Window & {
+  showSaveFilePicker?: (options: {
+    suggestedName: string;
+    types: Array<{ description: string; accept: Record<string, string[]> }>;
+  }) => Promise<SaveHandle>;
 };
-const FORMAT = 'Pharmacy Manager Excel Backup';
-const SKIP = new Set(['local_users']); // password data never goes into a spreadsheet
+type BackupRecord = { key: string; table: string; data: Record<string, unknown> };
+type BackupSnapshot = { product: string; version: number; exported_at: string; record_count: number; records: BackupRecord[] };
 
-const download = (data: ArrayBuffer, name: string) => {
-  const url = URL.createObjectURL(new Blob([data], { type: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet' }));
-  const a = document.createElement('a'); a.href = url; a.download = name; document.body.appendChild(a); a.click(); a.remove();
-  window.setTimeout(() => URL.revokeObjectURL(url), 3000);
-};
-
-export async function downloadExcelBackup(pharmacyName: string): Promise<{ records: number; file: string }> {
-  const backup = await fetchBackup();
-  const byTable = new Map<string, Record<string, unknown>[]>();
-  for (const r of backup.records) { if (SKIP.has(r.table)) continue; if (!byTable.has(r.table)) byTable.set(r.table, []); byTable.get(r.table)!.push(r.data); }
-  const order = [...Object.keys(SHEETS), ...[...byTable.keys()].filter((t) => !SHEETS[t])];
-  const wb = XLSX.utils.book_new();
-  const index: { sheet: string; table: string; json_columns: string; rows: number }[] = [];
-  const counts: [string, number][] = [];
-  const sheets: [string, XLSX.WorkSheet][] = [];
-  for (const table of order) {
-    const list = byTable.get(table);
-    if (!list?.length) continue;
-    const cols = ['id', ...[...new Set(list.flatMap((r) => Object.keys(r)))].filter((c) => c !== 'id')];
-    const jsonCols = new Set<string>();
-    const rows = list.map((r) => Object.fromEntries(cols.map((c) => {
-      const v = r[c];
-      if (v !== null && typeof v === 'object') { jsonCols.add(c); return [c, JSON.stringify(v)]; }
-      return [c, v ?? null];
-    })));
-    const ws = XLSX.utils.json_to_sheet(rows, { header: cols });
-    ws['!cols'] = cols.map((c) => ({ wch: Math.min(40, Math.max(10, c.length + 2, ...rows.slice(0, 50).map((r) => String(r[c] ?? '').length))) }));
-    ws['!freeze'] = { xSplit: 0, ySplit: 1 } as never;
-    const name = (SHEETS[table] || table).slice(0, 31);
-    sheets.push([name, ws]);
-    index.push({ sheet: name, table, json_columns: [...jsonCols].join(','), rows: list.length });
-    counts.push([name, list.length]);
+async function saveBackupFile(blob: Blob, file: string, description: string, mime: string, extension: string): Promise<SaveResult> {
+  const pickerWindow = window as SavePickerWindow;
+  if (window.isSecureContext && typeof pickerWindow.showSaveFilePicker === 'function') {
+    let handle: SaveHandle;
+    try {
+      handle = await pickerWindow.showSaveFilePicker({
+        suggestedName: file,
+        types: [{ description, accept: { [mime]: [extension] } }],
+      });
+    } catch (error) {
+      if (error instanceof DOMException && error.name === 'AbortError') return 'cancelled';
+      throw error;
+    }
+    const writable = await handle.createWritable();
+    await writable.write(blob);
+    await writable.close();
+    return 'saved';
   }
-  const total = counts.reduce((s, [, n]) => s + n, 0);
-  const readme = XLSX.utils.aoa_to_sheet([
-    [`${getAppName()} backup`], [],
-    ['Pharmacy', pharmacyName], ['Saved on', new Date().toLocaleString('en-GB')], ['Records', total], [],
-    ['How to use this file'],
-    ['• Open any sheet to see or reuse your records (Products, Customers, Sales …).'],
-    [`• To put the data back: ${getAppName()} → Admin Controls → Backups → Restore from a backup file, then choose this file.`],
-    ['• Restoring replaces the pharmacy records with the ones in this file. Staff logins are kept.'],
-    ['• Keep a copy off this computer (USB stick, Google Drive, email to yourself).'],
-    ['• If you edit the file, do not rename the sheets or change the first row (column names).'], [],
-    ['Sheet', 'Records'], ...counts, [],
-    [vendorLine()],
-  ]);
-  readme['!cols'] = [{ wch: 34 }, { wch: 40 }];
-  XLSX.utils.book_append_sheet(wb, readme, 'Read me');
-  for (const [name, ws] of sheets) XLSX.utils.book_append_sheet(wb, ws, name);
-  const meta = XLSX.utils.json_to_sheet([{ sheet: '__format__', table: FORMAT, json_columns: '1', rows: total }, ...index]);
-  XLSX.utils.book_append_sheet(wb, meta, '_pm');
-  wb.Workbook = { Sheets: wb.SheetNames.map((n) => ({ name: n, Hidden: n === '_pm' ? 1 : 0 })) } as XLSX.WBProps;
-  const file = `Pharmacy backup ${todayKey()}.xlsx`;
-  download(XLSX.write(wb, { bookType: 'xlsx', type: 'array', compression: true }), file);
-  return { records: total, file };
+  const url = URL.createObjectURL(blob);
+  const anchor = document.createElement('a');
+  anchor.href = url;
+  anchor.download = file;
+  document.body.appendChild(anchor);
+  anchor.click();
+  anchor.remove();
+  window.setTimeout(() => URL.revokeObjectURL(url), 3000);
+  return 'downloaded';
 }
 
-/** Reads a backup file (.xlsx from this system, or any .json backup) into the form the server restores. */
-export async function readBackupFile(file: File): Promise<{ backup: unknown; records: number; kind: 'excel' | 'json' }> {
-  const name = file.name.toLowerCase();
-  if (name.endsWith('.json')) {
-    let parsed: any;
-    try { parsed = JSON.parse(await file.text()); } catch { throw new Error('This .json file is damaged or is not a backup from this system.'); }
-    const n = Array.isArray(parsed?.records) ? parsed.records.length : Object.values(parsed?.tables || {}).reduce((s: number, v) => s + (Array.isArray(v) ? v.length : 0), 0);
-    return { backup: parsed, records: n, kind: 'json' };
+async function liveBackup(): Promise<BackupSnapshot> {
+  const backup = await fetchBackup();
+  const records = backup.records.filter((record) => !SKIP.has(record.table));
+  return { ...backup, record_count: records.length, records };
+}
+
+function exportOutcome(records: number, file: string, save: SaveResult) {
+  return { records, file, save };
+}
+
+export async function downloadCsvBackup() {
+  const backup = await liveBackup();
+  const byTable = new Map<string, Record<string, unknown>[]>();
+  for (const record of backup.records) {
+    if (!byTable.has(record.table)) byTable.set(record.table, []);
+    byTable.get(record.table)!.push(record.data);
   }
-  if (!/\.(xlsx|xls)$/.test(name)) throw new Error('Choose a backup file ending in .xlsx (Excel) or .json.');
-  let wb: XLSX.WorkBook;
-  try { wb = XLSX.read(await file.arrayBuffer(), { type: 'array' }); } catch { throw new Error('This Excel file could not be read.'); }
-  const metaSheet = wb.Sheets._pm;
-  if (!metaSheet) throw new Error('This Excel file is not a backup from this system (the hidden "_pm" sheet is missing). Use a backup downloaded from Admin Controls → Backups.');
-  const meta = XLSX.utils.sheet_to_json<{ sheet: string; table: string; json_columns?: string }>(metaSheet, { defval: '' });
-  if (!meta.some((m) => m.sheet === '__format__' && m.table === FORMAT)) throw new Error('This Excel file is not a backup from this system.');
-  const records: { key: string; table: string; data: Record<string, unknown> }[] = [];
-  for (const m of meta) {
-    if (m.sheet === '__format__' || SKIP.has(m.table)) continue;
-    const ws = wb.Sheets[m.sheet];
-    if (!ws) throw new Error(`The sheet "${m.sheet}" is missing from this backup.`);
-    const jsonCols = new Set(String(m.json_columns || '').split(',').filter(Boolean));
-    for (const row of XLSX.utils.sheet_to_json<Record<string, unknown>>(ws, { defval: null, raw: true })) {
-      if (row.id === null || row.id === undefined || row.id === '') continue;
-      const data: Record<string, unknown> = {};
-      for (const [k, v] of Object.entries(row)) {
-        if (jsonCols.has(k) && typeof v === 'string' && v) { try { data[k] = JSON.parse(v); } catch { data[k] = v; } }
-        else data[k] = v;
-      }
-      records.push({ key: `${m.table}:${data.id}`, table: m.table, data });
+  const entries: Record<string, Uint8Array> = Object.create(null);
+  const tables: BackupCsvTableMetadata[] = [];
+  for (const [table, records] of byTable) {
+    const serialized = serializeBackupCsvTable(table, records);
+    entries[serialized.metadata.file] = strToU8(serialized.csv);
+    tables.push(serialized.metadata);
+  }
+  const total = tables.reduce((sum, table) => sum + table.rows, 0);
+  if (!total) throw new Error('The pharmacy backup contains no records to export.');
+  entries['backup-manifest.json'] = strToU8(JSON.stringify({
+    product: CSV_FORMAT,
+    version: 1,
+    exported_at: backup.exported_at,
+    records: total,
+    tables,
+  }));
+  const file = `Pharmacy backup ${todayKey()}.zip`;
+  const archive = zipSync(entries, { level: 9 });
+  const save = await saveBackupFile(new Blob([archive], { type: ZIP_MIME }), file, 'CSV backup bundle', ZIP_MIME, '.zip');
+  return exportOutcome(total, file, save);
+}
+
+export async function downloadJsonBackup() {
+  const backup = await liveBackup();
+  if (!backup.records.length) throw new Error('The pharmacy backup contains no records to export.');
+  const file = `Pharmacy backup ${todayKey()}.json`;
+  const save = await saveBackupFile(
+    new Blob([JSON.stringify(backup)], { type: JSON_MIME }),
+    file,
+    'JSON backup',
+    JSON_MIME,
+    '.json',
+  );
+  return exportOutcome(backup.records.length, file, save);
+}
+
+function validRecord(record: unknown, seen: Set<string>, requireKey: boolean): BackupRecord {
+  if (!record || typeof record !== 'object' || Array.isArray(record)) throw new Error('The backup contains an invalid record.');
+  const candidate = record as { key?: unknown; table?: unknown; data?: unknown };
+  if (typeof candidate.table !== 'string' || !/^[a-z][a-z0-9_]*$/.test(candidate.table)
+    || !candidate.data || typeof candidate.data !== 'object' || Array.isArray(candidate.data)) {
+    throw new Error('The backup contains a record with an invalid table or data object.');
+  }
+  const data = candidate.data as Record<string, unknown>;
+  const id = data.id;
+  if ((typeof id !== 'string' && typeof id !== 'number') || (typeof id === 'string' && !id.trim())
+    || (typeof id === 'number' && !Number.isFinite(id))) throw new Error(`A record in ${candidate.table} has no valid ID.`);
+  const key = `${candidate.table}:${id}`;
+  if ((requireKey && candidate.key !== key) || (candidate.key !== undefined && candidate.key !== key)) {
+    throw new Error(`A record key does not match its ${candidate.table} record ID.`);
+  }
+  if (seen.has(key)) throw new Error(`The backup contains duplicate record ${key}.`);
+  seen.add(key);
+  return { key, table: candidate.table, data };
+}
+
+function validRecordBackup(input: unknown, allowLegacy: boolean): { backup: BackupSnapshot; records: number } {
+  if (!input || typeof input !== 'object' || Array.isArray(input)) throw new Error('This is not a supported Pharmacy Manager backup file.');
+  const candidate = input as { product?: unknown; version?: unknown; exported_at?: unknown; record_count?: unknown; records?: unknown };
+  const exact = candidate.product === 'Pharmacy Manager Offline Backup' && candidate.version === 1;
+  const legacy = allowLegacy && !candidate.product && Array.isArray(candidate.records);
+  if ((!exact && !legacy) || !Array.isArray(candidate.records) || !candidate.records.length) {
+    throw new Error('This is not a complete Pharmacy Manager backup file.');
+  }
+  if (candidate.record_count !== undefined && candidate.record_count !== candidate.records.length) {
+    throw new Error('The backup record count does not match its contents.');
+  }
+  const seen = new Set<string>();
+  const records = candidate.records.map((record) => validRecord(record, seen, exact))
+    .filter((record) => !SKIP.has(record.table));
+  if (!records.length) throw new Error('This backup file has no restorable pharmacy records.');
+  const backup: BackupSnapshot = {
+    product: 'Pharmacy Manager Offline Backup',
+    version: 1,
+    exported_at: typeof candidate.exported_at === 'string' ? candidate.exported_at : new Date().toISOString(),
+    record_count: records.length,
+    records,
+  };
+  return { backup, records: records.length };
+}
+
+function readJsonBackup(text: string): { backup: unknown; records: number; kind: 'json' } {
+  let parsed: unknown;
+  try { parsed = JSON.parse(text) as unknown; } catch { throw new Error('This .json file is damaged or is not a backup from this system.'); }
+  if (parsed && typeof parsed === 'object' && !Array.isArray(parsed)
+    && (parsed as { product?: unknown }).product === 'Pharmacy Manager Cloud Export') {
+    const cloud = parsed as { version?: unknown; tables?: unknown };
+    if (cloud.version !== 1 || !cloud.tables || typeof cloud.tables !== 'object' || Array.isArray(cloud.tables)) {
+      throw new Error('This cloud-export backup is incomplete or invalid.');
     }
+    const seen = new Set<string>();
+    let records = 0;
+    for (const [table, values] of Object.entries(cloud.tables)) {
+      if (!/^[a-z][a-z0-9_]*$/.test(table) || !Array.isArray(values)) throw new Error(`The cloud-export table ${table} is invalid.`);
+      for (const data of values) {
+        validRecord({ table, data }, seen, false);
+        records += 1;
+      }
+    }
+    if (!records) throw new Error('This backup file has no records in it.');
+    return { backup: parsed, records, kind: 'json' };
   }
-  if (!records.length) throw new Error('This backup file has no records in it.');
-  return { backup: { product: 'Pharmacy Manager Offline Backup', version: 1, exported_at: new Date().toISOString(), records }, records: records.length, kind: 'excel' };
+  const validated = validRecordBackup(parsed, true);
+  return { backup: validated.backup, records: validated.records, kind: 'json' };
+}
+
+async function readCsvZip(file: File): Promise<{ backup: BackupSnapshot; records: number; kind: 'csv' }> {
+  let contents: Record<string, Uint8Array>;
+  try { contents = unzipSync(new Uint8Array(await file.arrayBuffer())); }
+  catch { throw new Error('This ZIP could not be read as a complete CSV backup.'); }
+  const names = Object.keys(contents);
+  if (!names.includes('backup-manifest.json')) throw new Error('This ZIP is not a Pharmacy Manager CSV backup (the manifest is missing).');
+  let manifest: { product?: unknown; version?: unknown; exported_at?: unknown; records?: unknown; tables?: unknown };
+  try { manifest = JSON.parse(strFromU8(contents['backup-manifest.json'])) as typeof manifest; }
+  catch { throw new Error('The CSV backup manifest is damaged.'); }
+  if (manifest.product !== CSV_FORMAT || manifest.version !== 1 || !Array.isArray(manifest.tables)
+    || !Number.isInteger(manifest.records) || (manifest.records as number) < 1) {
+    throw new Error('The CSV backup manifest is incomplete or invalid.');
+  }
+  const tables = manifest.tables as BackupCsvTableMetadata[];
+  const expectedNames = new Set(['backup-manifest.json']);
+  const seenTables = new Set<string>();
+  const seenRecords = new Set<string>();
+  const records: BackupRecord[] = [];
+  for (const table of tables) {
+    if (!table || typeof table.table !== 'string' || seenTables.has(table.table)) throw new Error('The CSV backup contains duplicate or invalid table definitions.');
+    seenTables.add(table.table);
+    if (typeof table.file !== 'string' || expectedNames.has(table.file)) throw new Error('The CSV backup contains a duplicate or invalid file name.');
+    expectedNames.add(table.file);
+    const bytes = contents[table.file];
+    if (!bytes) throw new Error(`The CSV backup is missing ${table.file}.`);
+    const decoded = parseBackupCsvTable(strFromU8(bytes), table);
+    for (const data of decoded) {
+      const record = validRecord({ table: table.table, data }, seenRecords, false);
+      if (SKIP.has(record.table)) throw new Error(`The CSV backup must not include private table ${record.table}.`);
+      records.push(record);
+    }
+    delete contents[table.file];
+  }
+  if (names.length !== expectedNames.size || names.some((name) => !expectedNames.has(name))) {
+    throw new Error('The CSV backup contains missing or unexpected files.');
+  }
+  if (!records.length || records.length !== manifest.records) throw new Error('The CSV backup record count does not match its manifest.');
+  const backup: BackupSnapshot = {
+    product: 'Pharmacy Manager Offline Backup',
+    version: 1,
+    exported_at: typeof manifest.exported_at === 'string' ? manifest.exported_at : '',
+    record_count: records.length,
+    records,
+  };
+  return { backup, records: records.length, kind: 'csv' };
+}
+
+/** Reads and validates a complete CSV ZIP or JSON backup before restore is offered. */
+export async function readBackupFile(file: File): Promise<{ backup: unknown; records: number; kind: 'csv' | 'json' }> {
+  const name = file.name.toLowerCase();
+  if (name.endsWith('.json')) return readJsonBackup(await file.text());
+  if (name.endsWith('.zip')) return readCsvZip(file);
+  throw new Error('Choose a complete CSV backup ending in .zip or a JSON backup ending in .json.');
 }
 
 export async function restoreBackup(backup: unknown) { return postBackup(backup); }

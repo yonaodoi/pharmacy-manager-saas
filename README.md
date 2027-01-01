@@ -1,6 +1,7 @@
-﻿# Pharmacy Manager
+# Pharmacy Manager
 
-Local-first retail pharmacy management for 64-bit Windows, macOS, and Linux (Uganda defaults: UGX, East Africa Time, NDA numbers, Mobile Money).
+Local-first retail pharmacy management for 64-bit Windows, macOS, and Linux (Uganda defaults: UGX, East Africa Time, NDA numbers, Mobile Money),
+with optional access from other devices on the same network or over Tailscale.
 
 POS with first-expiry-first-out batches · purchases with batch/expiry capture · customers & credit · suppliers & payables ·
 expenses · stocktake · double-entry accounting · 12 reports with PDF/Excel/Word/CSV export · staff roles and restrictions · audit trail · automatic backups.
@@ -26,19 +27,6 @@ npm test          # static audit + business self-test on a temporary database
 npm run build     # production build into dist/
 npm start         # run the server (http://127.0.0.1:4174)
 ```
-
-## Render deployment
-
-The repository includes `render.yaml` for a free Render Node web service intended for demos only. It has no persistent disk.
-
-1. Push this branch to GitHub.
-2. In Render, select **New > Blueprint** and connect this repository.
-3. Apply the `pharmacy-manager` blueprint. Render will run `npm ci && npm run build` and start `npm start`.
-4. Do not enter real pharmacy or customer data in this demo deployment. Its `/tmp/pharmacy-data` directory is ephemeral, so the database, sessions, and backups can be lost when Render restarts or redeploys the service.
-
-The server accepts Render's `PORT` environment variable automatically and serves both the API and production frontend from the same service. For a live deployment, use persistent storage and a paid Render plan, and verify your backup and recovery process before entering business data.
-
-The separate `/platform` dashboard and PostgreSQL control-plane MVP are documented in [docs/ONLINE_SAAS_MVP.md](docs/ONLINE_SAAS_MVP.md). They manage tenant metadata only; they do not make the existing single-pharmacy business API tenant-safe. Do not use the free demo for real multi-pharmacy data.
 
 The package builder runs the audit, typecheck, business self-test and production build in temporary space before creating the installer, so it does not replace the running app's production build. The destination computer needs no separately installed Node.js/npm and makes no application or runtime downloads. The installer does not include pharmacy records; move them separately using the documented backup procedure.
 
@@ -69,21 +57,15 @@ PHARMACY_BACKUP_KEEP=30        # daily backups to keep (made at 20:00, see Setti
 # PHARMACY_KEEP_AWAKE=0         # do not stop Windows from sleeping while the server runs
 PHARMACY_SESSION_DAYS=30       # sign-in lifetime when idle
 # PHARMACY_DATA_DIR=D:\PharmacyData   # keep data outside the app folder
-# DATABASE_URL=                     # optional PostgreSQL control-plane database (see docs/ONLINE_SAAS_MVP.md)
-# PLATFORM_ADMIN_BOOTSTRAP_SECRET=  # one-time secret, 32+ random characters; never expose or commit
 ```
 
 ## Safety notes
 
-- Keep LAN access private; never port-forward to the public internet.
+- Keep LAN/Tailscale access private; never port-forward to the public internet.
 - The EFRIS and Glovo credential integrations currently require Windows DPAPI and are unavailable on macOS/Linux.
 - This software supports, but does not replace, professional pharmacist checks and NDA/PSU regulatory requirements.
 
-## Security monitoring
+## Account and data protections
 
-- The central server keeps a local event queue in `data/security/security-events.jsonl`; events have unique IDs and a hash chain, and are visible to the main administrator in **Settings → Security & sign-out**.
-- The SHA-256 integrity baseline is generated and stored locally. It is unsigned and is not a trusted release signature or protection against a local administrator.
-- Remote incident delivery is not active until Nayotec provides an HTTPS endpoint and a per-installation bearer credential, configured in `.env`; failed deliveries remain queued and retry.
-- The external endpoint must accept `security_event` JSON payloads and deliver incidents to the configured recipient. No Gmail password or signing key is embedded in the application.
-- Optional daily heartbeat reporting uses that endpoint and is disabled unless `NAYOTEC_HEARTBEAT_ENABLED=1` is explicitly set.
-- Core pharmacy operations remain local and do not require internet connectivity.
+- Authentication, account lockout, role-based permissions, and audit history remain active.
+- Pharmacy data remains local and does not require internet connectivity.

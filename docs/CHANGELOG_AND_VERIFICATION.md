@@ -1,5 +1,151 @@
 # Pharmacy Manager - Change Notes and Verification
 
+## Release 2027.01.01-R002 - simplify downloadable backup formats
+
+- **Backup export and restore:** removed Excel workbooks from the downloadable backup and restore options after the workbook export encountered a character-limit issue. Complete CSV ZIP bundles and JSON backups remain available; automatic backups and their restore flow are unchanged.
+- **Validation:** CSV ZIP and JSON round-trip tests confirm complete records are retained; Excel files and incomplete CSV bundles are rejected.
+
+## Release 2026.12.26-R98.11.37 - product import aligned with catalog fields
+
+- **Product workbook:** replaced sample rows with a blank, dropdown-enabled template covering the supported catalog fields, including stock/selling/purchase units and conversions, identifiers, prices, stock limits, product controls, and owner-only EFRIS mapping. Current categories and suppliers populate the selection lists.
+- **Import behavior:** mapped those columns to product records, made prices optional where the product form permits, validated units, conversions, statuses, supplier matches and permissions, and surfaced row-level errors. Existing products are skipped rather than changed; the import does not add stock or record a purchase.
+- **Verification:** business self-test **989 passed, 0 failed**; system audit **0 failures, 1 warning**; typecheck, changed-file ESLint, production build, and production purchase UI regression suite passed.
+
+## Release 2026.12.26-R98.11.36 - clearer purchase units and product settings
+
+- **Purchase fields:** removed minimum stock from manual receipt lines, purchase-row correction, and the purchase-items template. Minimum/maximum stock remain product settings on Products & Stock and the New Products sheet. Legacy purchase-row minimum-stock values are ignored with a visible notice and cannot overwrite existing product settings.
+- **Unit-specific pricing:** supplier cost is labelled per received unit; selling price names the configured selling unit in UGX and remains permission-gated. Correction fields are grouped by product/quantity, batch dates, and supplier cost/product price.
+- **Verification:** business self-test **985 passed, 0 failed**; production purchase UI suite passed. TypeScript check and production build passed; ESLint reported 0 errors and 6 pre-existing warnings in untouched AppShell/NetProfit files. Update and carry installer integrity are verified during packaging.
+
+## Release 2026.12.26-R98.11.35 - purchase product linking and staff account removal
+
+- **Purchase import:** unmatched supplier rows can now create a catalog product directly from the correction flow. Imported name and recognized purchase unit are suggested; staff must enter the pack conversion, and adding the catalog record does not post stock before receipt.
+- **Staff access:** Status now says whether clicking will activate or deactivate an unlocked account. Delete account removes the sign-in credentials and hides the account from Staff & access while retaining its inactive profile for audit attribution and preserving business history. Main Administrator and last-active-administrator protections remain enforced.
+- **Keyboard navigation:** arrow keys move focus between nearby controls across the sidebar, top bar, and active screen, including sidebar/work-area transitions. Enter activates focused controls; text entry, native dropdowns, tabs, choice groups and menus retain their native or existing keyboard behavior.
+- **Verification:** business self-test **984 passed, 0 failed**; production UI tests passed for purchase matching/product creation, account-status changes/deletion, and keyboard navigation; TypeScript check, changed-file ESLint, and production build passed.
+
+## Release 2026.12.26-R98.11.34 - restore product add and import actions
+
+- **Product catalog actions:** restored permission-gated **Add product** and **Import products** buttons in Products & Stock. Both create catalog records only; the page now explains that inventory must be added through Purchases or Stocktake.
+- **Verification:** business self-test **982 passed, 0 failed**; TypeScript check, changed-file ESLint, and production build passed. Production UI confirmed both dialogs open; the broader run then stopped at its existing stale administrator-help assertion.
+
+## Release 2026.12.26-R98.11.33 - purchase quantity and pack-unit choices
+
+- **Unit dropdowns:** the purchase workbook provides cell dropdowns for the supplier's received-in unit and new products' smallest-stock, selling, and purchase-pack units. Fixed choices use the same unit list as product setup.
+- **Safe quantity correction:** when a purchase row has no catalog match, staff can match the product before selecting its configured purchase, selling, or smallest-stock unit. The dialog shows the saved conversion; entered quantity stays in the selected unit and converts using the existing product settings.
+- **Verification:** business self-test **982 passed, 0 failed**; TypeScript check, changed-file ESLint, and production build passed. The purchase UI test passed the new product-match/unit-conversion scenario, then stopped at its existing stale administrator-help assertion.
+
+## Release 2026.12.26-R98.11.32 - flexible document imports
+
+- **Stocktake documents:** scan varying Excel headers and read Word `.docx` tables and text-based PDF tables. Only an explicitly labelled physical-count quantity is applied to existing stock; supplier receipt quantities remain in Bulk Purchases.
+- **Bulk purchase documents:** map supplier receipt Excel headers, read Word `.docx` tables, and recognize wholesale PDF receipts while keeping unit prices separate from line totals and preserving batch and expiry details.
+- **Optional fields:** retain minimum and maximum stock values supplied in the upload. Blank optional fields require an explicit skip confirmation; missing required values and other row validation errors still block application.
+- **Verification:** business self-test **982 passed, 0 failed**; TypeScript check, focused lint, and production build passed. Production UI checks for stocktake template upload and optional/required-field behavior passed; the wider UI run stopped later at its existing stale administrator-help assertion.
+
+## Release 2026.12.26-R98.11.31 - supplied stocktake template
+
+- **Adopted workbook layout:** the stocktake download now starts from the supplied `new-and-existing-blank.xlsx` template, keeping its Stocktake, Lists, and Help tabs. Existing and new product/batch rows share the Stocktake table; existing rows retain hidden product, batch, revision, and expected-quantity identities.
+- **Selectable vertical lists:** dropdowns are applied to the template's actual row-type, category, item, dosage, supplier, status, reorder-unit, and Yes/No columns. Options remain vertical on the included Lists tab; current system categories and suppliers are reflected in the download.
+- **Upload-time stock levels:** when a new product is missing minimum or maximum stock, review prompts for both levels before applying. **Skip for now** imports the product and counted quantity with missing levels saved as 0; existing product details remain identification-only.
+- **Import compatibility:** existing R98.11.29/.30 combined-sheet and older separate-sheet workbooks remain supported. New product names with a parenthesized brand are split into product name and brand fields.
+- **Verification:** business self-test **975 passed, 0 failed**; TypeScript check, focused lint, and production build passed. The production UI test confirmed the supplied-template download, min/max setup, and skip flow. The wider UI suite then stopped at its existing stale administrator-help assertion, after the stocktake checks passed.
+
+## Release 2026.12.26-R98.11.30 - clearer vertical stocktake dropdowns
+
+- **Top-to-bottom worksheet:** shortened the instructions and grouped the new-product columns. The sheet now reads instructions, existing-product counts, new-product entry, then dropdown choices.
+- **Visible in-cell choices:** every field marked **[DROPDOWN]** has an enabled Excel dropdown arrow across the entry rows. Choice lists are stacked vertically, one option per row in column A at the bottom of the same worksheet. Category and Dosage form lists have blank rows for shared additions; one-row custom entries remain supported.
+- **Import safety:** the parser recognizes the revised workbook while retaining compatibility with the earlier combined-sheet format. Existing batch counts, new-product rows, exact-count reconciliation, row validation and duplicate-import protection remain intact.
+- **Verification:** business tests **975 passed, 0 failed**; TypeScript, focused lint, and production build passed. The production UI confirmed the single workbook download. The broader UI suite then stopped at its existing stale administrator help-text assertion, after passing the stocktake interaction. Release archive integrity and size are checked during packaging.
+
+## Release 2026.12.26-R98.11.29 - one-sheet stocktake workbook
+
+- **One download, one worksheet:** existing-product physical counts, new-product details and opening quantities, and the editable dropdown-choice block are together on the same visible worksheet. The hidden system sheet remains for stable product/batch identity and duplicate-import protection.
+- **Safer upload behavior:** the importer infers new-products-only uploads when all existing count cells are blank; otherwise it requires every existing batch count. Existing details are identification-only, and uploaded counts reconcile to exact quantities. Preview and row validation remain before application.
+- **Responsive stocktake header:** actions now sit below the stocktake title so the reference and date remain readable on narrow screens.
+- **Verification:** business self-test **975 passed, 0 failed**; TypeScript check, focused lint, and production build passed. The production UI test confirmed the single combined-sheet download and success notice; the broader UI suite then stopped at its existing stale administrator help-text assertion, after passing the stocktake interaction. Update ZIP and installer integrity/size results are verified during packaging.
+
+## Release 2026.12.26-R98.11.28 - clearer workbook dropdowns and combined product names
+
+- **Visible dropdowns:** purchase and stocktake Excel templates label selection fields, provide validated Excel dropdowns, and include a visible **Dropdown options** sheet. Users can edit or add Category and Dosage form choices for all rows, or enter a one-row custom value for either field. System-controlled values remain restricted to accepted options; supplier names must already exist.
+- **Combined naming:** product name and brand are one workbook field, with the brand entered in parentheses, matching the product form. Purchase matching recognizes this combined display name while keeping generic name and strength separate.
+- **Import compatibility:** workbook dropdown metadata is ignored by upload parsing; existing stocktake system identifiers remain hidden and validated against the downloaded workbook. New categories and one-row custom category/dosage values follow the same validation and preview paths as other workbook entries.
+- **Stocktake download choices:** users can choose **Existing products** for exact physical counts or **New products** for product details and opening counted quantities. New-products-only uploads add inventory with ledger history, leave existing quantities and count rows untouched, and keep the stocktake open; repeated uploads of the same workbook are rejected.
+
+## Release 2026.12.26-R98.11.27 - purchase and stocktake workbook onboarding
+
+- **Receive new products through Purchases:** the purchase Excel workbook now has a clear **New Products** sheet aligned with the product-entry fields. Staff can enter a new product once, link its purchase batches by product code/barcode or exact name and strength, review validation, and create the product only when the complete supplier delivery is received. Existing catalog products continue to match without duplication.
+- **Permissions and transaction safety:** product creation requires product-management permission; price, tracking, sale-unit restriction, and EFRIS fields retain their existing permission boundaries. Product/category creation, stock receipt, accounting, import-draft completion and audit history commit together or roll back together. Received drafts cannot be applied twice.
+- **Stocktake workbook:** staff can download a human-readable count sheet, enter exact physical quantities, add missing products with their identifying and product-form details, preview all rows, and apply counts. Existing products reconcile to counted quantities; new products and their initial counted stock are recorded as part of the stocktake.
+- **Simplified product onboarding:** removed the Products & Stock **Import** and **Add product** entry buttons. The empty state directs staff to add new products through a supplier purchase or stocktake; existing product editing and stock management remain available.
+- **Documentation:** updated the user guide with both onboarding routes and the distinction between purchase receipts and exact-count stocktake adjustments.
+- **Verification:** final audit, business/UI tests, typecheck, lint, production build, update archive integrity, embedded update digest, and carry-package size are recorded after packaging.
+
+## Release 2026.12.22-R98.11.26 - retire security monitoring
+
+- **Feature retirement:** removed Security monitoring, its incident event hooks, queue delivery, integrity scans, heartbeats, APIs, settings and UI. Authentication, account lockout, permissions and audit history remain active.
+- **Data migration:** on startup, the update permanently deletes the monitoring-only `data/security` directory (including the 75 queued incidents and integrity baseline) and removes the retired setting from Retail/Wholesale settings. Other application data, backups, audit records, sessions and business records are preserved.
+- **Settings organization:** Automatic sign-out is collapsible and reopens without changing the saved editable timeout. Staff & access has independent **Manage existing user accounts** and default-collapsed **Add new staff** sections. Backups has collapsible Automatic backup, Download backups, Restore from a backup file, and Automatic backup history sections; device connection remains under Network.
+- **Verification:** migration tests cover queue/baseline removal and preserving business, audit, session and non-settings database records; API tests verify removed monitoring routes and prevent configuration resurrection. Staff creation and sign-out timeout persistence remain covered by the business/UI checks.
+
+## Release 2026.12.22-R98.11.18 - per-line buying price and unit conversion
+
+- **Current sale disclosure:** Main Admin and staff granted **View buying costs at POS** can expand a read-only Buying price section on each sale line. It uses that line's selected batch cost, falling back to product buying price only when the batch has no recorded cost.
+- **Unit conversion:** the selector converts the per-base-unit cost into the configured purchase pack, selling unit, or smallest unit. It changes no sale price, quantity, or total.
+- **Server-side access:** a narrow authenticated read RPC returns only the selected product/batch cost to authorized users; general batch queries continue to redact purchase costs from POS-only staff.
+- **Verification:** production UI/API tests check batch-cost precedence over product cost, product-cost fallback, denied API/UI access, general batch-query redaction, pack/selling/smallest-unit conversions, unchanged line totals, and checkout.
+
+## Release 2026.12.22-R98.11.17 - show recorded batch cost when product cost is unset
+
+- **POS buying-cost fallback:** when a product has no product-level buying price, POS now displays the most recently received, active, in-stock, non-expired batch's recorded cost per base unit. A set product buying price remains preferred.
+- **Access remains scoped:** only users already authorized for POS/product costs receive the fallback in the product response. Staff with only the POS cost permission still cannot read batch purchase costs from batch queries; unauthorized users receive neither product cost nor fallback.
+- **Verification:** production UI/API tests cover Main Admin and authorized-staff card display from a real batch-cost fixture with a null product cost, unauthorized API/UI redaction, batch-cost query redaction, and existing checkout behavior.
+
+## Release 2026.12.19-R98.11.15 - POS buying-cost visibility permission
+
+- **Per-staff POS cost visibility:** added a dedicated, default-blocked **View buying costs at POS** restriction. Administrators can grant or revoke it in **Admin Controls → Staff & access → Restrictions** for each Retail/Wholesale side.
+- **Scoped display and server filtering:** authorized staff see the product buying cost per base unit in POS product-selection cards only. The new permission does not grant batch, purchase-item, or profit-cost visibility; users without the existing broader cost permission or the new POS permission receive no product purchase price from the server.
+- **Pharmacy name in app title:** verified the title uses the configured Pharmacy / facility name from business settings instead of a hardcoded label.
+- **Preserved behavior:** selling prices, cart and payment flow, other permissions, and existing broader cost controls remain unchanged.
+- **Verification:** production UI/API coverage verifies default denial, admin grant/revoke, product price redaction and unit costs, no batch-cost expansion, POS-only display, checkout, and configured pharmacy title. Final self-test, audit, typecheck, lint, build and package verification are recorded with the release artifacts.
+
+## Release 2026.12.19-R98.11.14 - remove POS Take payment F4 shortcut
+
+- **POS shortcut:** removed F4 payment handling from product search and removed its help entry. The Take payment button remains available; other keyboard shortcuts are unchanged.
+- **Regression coverage:** the production UI test seeds available stock, confirms F4 does not open payment, confirms the button does, and checks that the shortcut reference contains no F4 entry.
+- **Verification:** production UI/API suite passed; business self-test: **949 passed, 0 failed**; TypeScript check and production build passed. ESLint completed with 0 errors and 6 existing warnings.
+
+## Release 2026.12.19-R98.11.13 - support browser startup over plain HTTP LAN
+
+- **UUID compatibility:** tab, auth-sharing request, and client-device identifiers no longer call `crypto.randomUUID()` during module initialization. The app creates RFC 4122 version-4 identifiers using `crypto.getRandomValues()` (available on ordinary HTTP origins); a uniqueness fallback is used only if that API is absent.
+- **LAN regression:** production UI coverage disables `crypto.randomUUID()` before the app loads, verifies the app mounts without page errors, and confirms the first API request carries valid device and tab UUIDs.
+- **Verification:** final UI/API, business self-test, typecheck, audit, build, and matching update/carry integrity and size checks are recorded with the release.
+
+## Release 2026.12.19-R98.11.12 - protect Main Admin account actions
+
+- **Per-row access:** non-Main-Admin viewers see no edit, password, or deactivate action on the Main Admin row. The signed-in administrator keeps their own pencil and key actions, and other non-main-admin accounts retain their existing actions.
+- **Backend enforcement:** non-Main-Admins are denied direct Main Admin account edits and password resets; Main Admin deactivation remains denied. Self-edit continues to require the current password for credential changes, while self password change uses its existing current-password flow.
+- **Verification:** production UI/API and business self-tests verify Main Admin action invisibility, denied direct attempts without changing owner credentials, self-row edit/password actions, and unchanged actions for another administrator. Final counts and package hashes are recorded with the release.
+
+## Release 2026.12.19-R98.11.11 - administrator account authority
+
+- **Account editing:** every Admin can edit another account's username, name, email, and password, including the Main Admin. Self-edits remain available with current-password verification for login credential changes. Password updates retain confirmation and existing password hashing.
+- **Account deactivation safeguards:** Admins can deactivate accounts other than the Main Admin. The Main Admin cannot be deactivated through the UI or API, and the final active administrator cannot be deactivated. Deactivation retains account history, is audited, and invalidates the target's sessions.
+- **Preserved boundaries:** staff creation, role/access permissions, global settings, and other system controls keep their existing authorization rules. Account edits validate username/email uniqueness and audit changed fields without recording secrets.
+- **Verification:** the business self-test passes **953 checks, 0 failures**; production UI/API tests cover cross-account credential edits and Main Admin protection. TypeScript, focused lint, production build, and release package checks are recorded with the artifacts.
+
+## Release 2026.12.19-R98.11.10 - combine administrator account edit actions
+
+- **One edit control:** the main administrator now sees one pencil for each other administrator. Its dialog combines full name, sign-in username, email, and optional confirmed password; the separate key/reset and deactivate controls remain visible.
+- **Preserved permissions and audit:** the existing server-side owner guard, username/email uniqueness checks, password hashing/confirmation, active state, restrictions, and sessions remain intact. Username edits now go through the same protected administrator RPC and are recorded in the existing audit event.
+- **Verification:** production UI/API coverage confirms a single edit button, absence of the duplicate pencil, continued presence of reset/deactivate actions, and a successful username/name/email/password edit with sign-in under the new username. Full business self-test: **941 passed, 0 failed**; TypeScript check, focused lint, and production build passed.
+
+## Release 2026.12.19-R98.11.9 - administrator account self-service and owner-managed edits
+
+- **Self-service:** administrators, including the main administrator, can edit their own display name and email and optionally change their password from the account menu. Email or password changes require the current password; password changes require matching confirmation. Username, role, access restrictions, active state, and other settings are not changed by this flow.
+- **Cross-administrator editing:** the main administrator can edit another non-main administrator’s name, email, and optionally password in Staff & access. The main administrator identity cannot be targeted, and ordinary administrators cannot edit other administrator accounts. Existing username editing and staff-management controls remain separate and unchanged.
+- **Credential safety:** every account email is normalized and checked for uniqueness across login accounts. Passwords continue to use per-change random salts and the existing password hash function. Account edits preserve active state, permissions, audit history, and existing sessions; audit entries record actor, target, and which fields changed without recording password values. Existing password-change/reset actions now enforce matching confirmation at the API boundary as well as in the UI.
+- **Verification:** Windows business self-test: **939 passed, 0 failed**. Production browser/API suite passed, including self and main-admin cross-account editing with status/session preservation. Tests cover administrator self/cross edits, non-admin and non-owner denial, main-administrator protection, duplicate/invalid email, wrong current password, password confirmation/length, hashing via sign-in, audit attribution without password values, and session/active/permission preservation. TypeScript check and production build passed.
+
 ## Release 2026.12.16-R98.11.8 - recover network reads after a server restart
 
 - **Transient recovery:** read-only API `GET` requests retry twice after fetch transport failures or HTTP 502/503/504 responses, with short bounded delays. Requests that create or change data are never retried, avoiding duplicate business actions after an ambiguous response.

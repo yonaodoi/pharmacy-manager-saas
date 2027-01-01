@@ -56,9 +56,10 @@ export async function adminCreateStaff(
 }
 
 
-export async function adminResetPassword(userId: string, newPassword: string): Promise<{ error: string | null }> {
+export async function adminResetPassword(userId: string, newPassword: string, confirmPassword: string): Promise<{ error: string | null }> {
   if (!newPassword || newPassword.length < 6) return { error: 'Password must be at least 6 characters.' };
-  const { error } = await localDb.rpc('admin_reset_password', { p_user_id: userId, p_password: newPassword });
+  if (newPassword !== confirmPassword) return { error: 'The two new passwords do not match.' };
+  const { error } = await localDb.rpc('admin_reset_password', { p_user_id: userId, p_password: newPassword, p_confirm_password: confirmPassword });
   if (error) return { error: error.message || 'Could not reset password.' };
   return { error: null };
 }
@@ -77,6 +78,7 @@ export async function updateMainAdminAccount(input: {
   email: string;
   currentPassword: string;
   newPassword?: string;
+  confirmPassword?: string;
 }): Promise<{ error: string | null }> {
   const { error } = await localDb.rpc('update_main_admin_account', {
     p_full_name: input.fullName,
@@ -84,6 +86,7 @@ export async function updateMainAdminAccount(input: {
     p_email: input.email,
     p_current_password: input.currentPassword,
     p_new_password: input.newPassword || '',
+    p_confirm_password: input.confirmPassword || '',
   });
   if (error) return { error: error.message || 'Could not update the main administrator account.' };
   return { error: null };

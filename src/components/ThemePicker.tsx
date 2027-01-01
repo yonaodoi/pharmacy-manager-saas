@@ -2,8 +2,8 @@ import { useState } from 'react';
 import { useAuth } from '@/lib/auth';
 import { localDb } from '@/lib/local-db';
 import { THEMES, resolveTheme, deviceTheme, setDeviceTheme, applyTheme, DEFAULT_THEME } from '@/lib/theme';
-import { Button, Card, CardHeader, toast } from '@/components/ui';
-import { Check, Palette, MonitorSmartphone } from 'lucide-react';
+import { Button, CollapsibleSection, toast } from '@/components/ui';
+import { Check, MonitorSmartphone } from 'lucide-react';
 
 /** Colour theme choice: for this device, or (administrators) for every device in the pharmacy. */
 export function ThemePicker() {
@@ -45,9 +45,11 @@ export function ThemePicker() {
   };
 
   return (
-    <Card><CardHeader title={<span className="flex items-center gap-2"><Palette size={16} className="text-brand-600" /> Colour theme</span>} subtitle="Colours of the app" />
+    <CollapsibleSection id="settings-appearance-theme" title="Colour theme" subtitle="Colours of the app">
       <div className="px-4 pb-4 space-y-4">
-        <div className="grid grid-cols-2 sm:grid-cols-4 gap-2">{THEMES.map((t) => <Swatch key={t.id} id={t.id} />)}</div>
+        <div className="max-h-[55vh] overflow-y-auto overscroll-contain touch-pan-y pr-1">
+          <div className="grid grid-cols-2 sm:grid-cols-4 gap-2">{THEMES.map((t) => <Swatch key={t.id} id={t.id} />)}</div>
+        </div>
         <div className="flex flex-wrap items-center gap-3 rounded-lg bg-slate-50 px-3 py-2">
           <label className="flex items-center gap-2 text-sm text-slate-700">Your own colour
             <input type="color" value={custom} onChange={(e) => setCustom(e.target.value)} className="h-8 w-12 cursor-pointer rounded border border-slate-300 bg-white p-0.5" aria-label="Pick a colour" />
@@ -60,6 +62,6 @@ export function ThemePicker() {
         </div>
         {canShare && <Button loading={busy} disabled={!local || local === settings.theme} onClick={() => void shareAll()} title={!local ? 'Pick a colour first' : undefined}>Use this colour on all devices</Button>}
       </div>
-    </Card>
+    </CollapsibleSection>
   );
 }

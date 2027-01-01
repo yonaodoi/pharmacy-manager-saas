@@ -2,23 +2,25 @@
  
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { localDb, purchaseImportDrafts, formatUGX, formatNumber, formatDate, formatMoney, localDateKey, todayKey, PAYMENT_LABELS, type PurchaseImportDraftRecord } from '@/lib/local-db';
-import { Product, Supplier, Purchase, Category, tracksBatch, tracksExpiry, tracksManufactureDate } from '@/lib/types';
+import { Product, Category, Supplier, Purchase, tracksBatch, tracksExpiry, tracksManufactureDate } from '@/lib/types';
 import { Button, Card, Input, Select, Modal, Badge, PageHeader, EmptyState, ExportMenu, Loading, DateRangeBar, defaultRange, inRange, StatPill, SearchInput, toast, confirmDialog, CollapsibleSection } from '@/components/ui';
 import { ArchiveRecordAction } from '@/components/ArchiveRecords';
 import { activeRecords } from '@/lib/recordArchive';
 import { ExportColumn } from '@/lib/exports';
-import type { BulkPurchaseItemRow } from '@/lib/bulkImport';
+import type { BulkPurchaseItemRow, BulkPurchaseNewProductRow } from '@/lib/bulkImport';
 import { configuredPurchaseImportUnitChoices, defaultPurchaseImportUnit, purchaseImportUnitChoices, resolvePurchaseImportUnit, type PurchaseImportUnitChoice, type PurchaseImportUnitKind } from '@/lib/purchaseImportUnits';
 import { appendPurchaseImportLines } from '@/lib/purchaseImportLines';
 import { matchPurchaseImportRows } from '@/lib/purchaseImportMatching';
 import { detectPurchaseSupplier, type PurchaseSupplierDetection } from '@/lib/purchaseSupplierDetection';
 import { displayLabel } from '@/lib/displayPreferences';
+import { downloadWorkbookWithDropdowns } from '@/lib/workbookDropdowns';
 import { Plus, Eye, Trash2, AlertTriangle, Pencil, ChevronUp, ChevronDown, Upload, FileSpreadsheet, Save, RotateCcw } from 'lucide-react';
 import { useAuth } from '@/lib/auth';
 import { takeAuditTarget } from '@/lib/auditTarget';
-import { productDisplayName } from '@/lib/productDisplay';
-import { ProductModal } from '@/components/Products';
+import { productDisplayName, productNameWithBrand } from '@/lib/productDisplay';
+import { PRODUCT_UNIT_OPTIONS } from '@/lib/productOptions';
 import { SupplierModal } from '@/components/Suppliers';
+import { ProductModal } from '@/components/Products';
 
 async function downloadPurchaseImportTemplate() {
   try {
@@ -26,7 +28,12 @@ async function downloadPurchaseImportTemplate() {
       import('xlsx'),
       import('@/lib/purchaseImportTemplate'),
     ]);
-    xlsx.writeFile(buildPurchaseImportWorkbook(xlsx), 'pharmacy-purchase-items-template.xlsx');
+    const categoryResult = await localDb.from('categories').select('name').order('name');
+    if (categoryResult.error) throw new Error(categoryResult.error.message);
+    const { workbook, lists, rules } = buildPurchaseImportWorkbook(
+      xlsx, (categoryResult.data || []).map((category: { name?: string | null }) => String(category.name || '')),
+    );
+    downloadWorkbookWithDropdowns(xlsx, workbook, 'pharmacy-purchase-items-template.xlsx', lists, rules);
   } catch (error) {
     toast(`Could not create the purchase import template: ${error instanceof Error ? error.message : String(error)}`, 'error');
   }
@@ -143,8 +150,12 @@ export function Purchases() {
 type UnitKind = 'purchase' | 'sell' | 'base' | 'saved';
 type ImportReceiptPaymentMode = 'unpaid' | 'fully_paid' | 'partial';
 type ImportReceiptRequest = { rowIndexes: number[] };
-type PurchaseImportDraft = BulkPurchaseItemRow & { unit_kind?: PurchaseImportUnitKind };
-type Line = { id: number; product: Product | null; unit: UnitKind; saved?: { name: string; factor: number }; batch_no: string; manufacture_date: string; expiry_date: string; original_expiry?: string; quantity: string; unit_cost: string; sell_price: string; min_stock: string; collapsed?: boolean };
+type PurchaseImportDraft = BulkPurchaseItemRow;
+type Line = { id: number; product: Product | null; new_product?: BulkPurchaseNewProductRow; new_product_key?: string; unit: UnitKind; saved?: { name: string; factor: number }; batch_no: string; manufacture_date: string; expiry_date: string; original_expiry?: string; quantity: string; unit_cost: string; sell_price: string; collapsed?: boolean };
+const importUnitKind = (value?: string): PurchaseImportUnitKind | undefined => {
+  const kind = String(value || '').trim().toLowerCase();
+  return kind === 'purchase' ? 'purchase' : kind === 'sell' || kind === 'selling' ? 'sell' : kind === 'base' || kind === 'stock' ? 'base' : undefined;
+};
 const purchaseImportRowMatchesFilter = (row: PurchaseImportDraft | undefined, product: Product | undefined, search: string, status: string) => {
   if (!row) return false;
   const searchable = [
@@ -153,10 +164,10 @@ const purchaseImportRowMatchesFilter = (row: PurchaseImportDraft | undefined, pr
   ].filter((value) => value !== null && value !== undefined).join(' ').toLowerCase();
   return searchable.includes(search);
 };
-const emptyLine = (id: number): Line => ({ id, product: null, unit: 'purchase', batch_no: '', manufacture_date: '', expiry_date: '', quantity: '', unit_cost: '', sell_price: '', min_stock: '' });
+const emptyLine = (id: number): Line => ({ id, product: null, unit: 'purchase', batch_no: '', manufacture_date: '', expiry_date: '', quantity: '', unit_cost: '', sell_price: '' });
 const PACK_UNITS = ['box', 'carton', 'strip', 'blister', 'pack', 'packet', 'bottle', 'tin', 'jar', 'tube', 'sachet', 'ampoule', 'vial', 'bag', 'roll', 'dozen', 'set', 'kit', 'piece', 'pair', 'tablet', 'capsule', 'unit'];
-const factorOf = (p: Product | null, u: UnitKind, l?: Line) => (!p ? 1 : u === 'saved' ? l?.saved?.factor || 1 : u === 'purchase' ? Number(p.purchase_to_base) || 1 : u === 'sell' ? Number(p.sell_to_base) || 1 : 1);
-const unitName = (p: Product | null, u: UnitKind, l?: Line) => (!p ? '' : u === 'saved' ? l?.saved?.name || p.base_unit : u === 'purchase' ? p.purchase_unit : u === 'sell' ? p.sell_unit : p.base_unit);
+const factorOf = (p: Product | null, u: UnitKind, l?: Line) => u === 'saved' && l?.saved ? l.saved.factor : !p ? 1 : u === 'purchase' ? Number(p.purchase_to_base) || 1 : u === 'sell' ? Number(p.sell_to_base) || 1 : 1;
+const unitName = (p: Product | null, u: UnitKind, l?: Line) => u === 'saved' && l?.saved ? l.saved.name : !p ? '' : u === 'purchase' ? p.purchase_unit : u === 'sell' ? p.sell_unit : p.base_unit;
 /* No negative numbers: typing "-" is ignored. */
 const nonNeg = (v: string) => (v.trim().startsWith('-') ? '' : v);
 
@@ -200,7 +211,7 @@ export function EditPurchase({ purchase, suppliers, onClose, onSaved }: { purcha
         const product = byId.get(i.product_id) || null;
         const factor = Number(i.purchase_to_base) || 1;
         const kind = (['purchase', 'sell', 'base'] as const).find((u) => product && factorOf(product, u) === factor && unitName(product, u) === i.unit);
-        return { id: n + 1, product, unit: kind || 'saved', saved: { name: i.unit, factor }, batch_no: i.batch_no || '', manufacture_date: i.manufacture_date || '', expiry_date: i.expiry_date || '', original_expiry: i.expiry_date || '', quantity: String(i.quantity_purchase ?? ''), unit_cost: i.unit_cost != null ? String(i.unit_cost) : '', sell_price: i.sell_price ? String(i.sell_price) : '', min_stock: '', collapsed: true };
+        return { id: n + 1, product, unit: kind || 'saved', saved: { name: i.unit, factor }, batch_no: i.batch_no || '', manufacture_date: i.manufacture_date || '', expiry_date: i.expiry_date || '', original_expiry: i.expiry_date || '', quantity: String(i.quantity_purchase ?? ''), unit_cost: i.unit_cost != null ? String(i.unit_cost) : '', sell_price: i.sell_price ? String(i.sell_price) : '', collapsed: true };
       });
       setData({ products, lines, onPaid, later });
     })();
@@ -210,12 +221,11 @@ export function EditPurchase({ purchase, suppliers, onClose, onSaved }: { purcha
 }
 
 function PurchaseForm({ suppliers, products, onClose, onSaved, edit, startImport, onImportStarted }: { suppliers: Supplier[]; products: Product[]; onClose: () => void; onSaved: () => void; edit?: { purchase: Purchase; lines: Line[]; onPaid: number; later: number }; startImport?: boolean; onImportStarted?: () => void }) {
-  const { hasPermission, isOwner } = useAuth();
+  const { hasPermission, isOwner, adminCan, profile } = useAuth();
   const canPrice = hasPermission('can_change_prices');
   const canCreateProducts = hasPermission('can_manage_products');
   const canCreateSuppliers = hasPermission('can_edit_suppliers');
-  const canViewCosts = hasPermission('can_view_costs');
-  const canViewProfits = hasPermission('can_view_profits');
+  const canConfigureProductSettings = profile?.role === 'admin' && adminCan('admin_settings');
   const [supplierId, setSupplierId] = useState(edit?.purchase.supplier_id || '');
   const [supplierConfirmed, setSupplierConfirmed] = useState(!!edit?.purchase.supplier_id);
   const [invoice, setInvoice] = useState(edit?.purchase.invoice_no || '');
@@ -253,12 +263,16 @@ function PurchaseForm({ suppliers, products, onClose, onSaved, edit, startImport
   const [importSourceDataUrl, setImportSourceDataUrl] = useState('');
   const [supplierDetection, setSupplierDetection] = useState<PurchaseSupplierDetection | null>(null);
   const [supplierCreateOpen, setSupplierCreateOpen] = useState(false);
-  const [importTab, setImportTab] = useState<'matched' | 'unmatched'>('matched');
+  const [importTab, setImportTab] = useState<'matched' | 'new' | 'unmatched'>('matched');
   const [importRowSearch, setImportRowSearch] = useState('');
   const [matchedRows, setMatchedRows] = useState<number[]>([]);
   const [readyImportRows, setReadyImportRows] = useState<number[]>([]);
   const [matchedProducts, setMatchedProducts] = useState<Record<number, Product>>({});
+  const [newProductRows, setNewProductRows] = useState<number[]>([]);
   const [manualCorrectionRowIndex, setManualCorrectionRowIndex] = useState<number | null>(null);
+  const [addProductRowIndex, setAddProductRowIndex] = useState<number | null>(null);
+  const [productCategories, setProductCategories] = useState<Category[]>([]);
+  const [loadingProductCategories, setLoadingProductCategories] = useState(false);
   const [dismissedCorrectionRowIndex, setDismissedCorrectionRowIndex] = useState<number | null>(null);
   const [importErrors, setImportErrors] = useState<string[]>([]);
   const [unmatchedRows, setUnmatchedRows] = useState<number[]>([]);
@@ -277,15 +291,19 @@ function PurchaseForm({ suppliers, products, onClose, onSaved, edit, startImport
   const [importReceiptRequest, setImportReceiptRequest] = useState<ImportReceiptRequest | null>(null);
   const [overwriteConfirmed, setOverwriteConfirmed] = useState(false);
   const [draftBusy, setDraftBusy] = useState(false);
-  const [productCategories, setProductCategories] = useState<Category[]>([]);
-  const [productCreateRow, setProductCreateRow] = useState<number | null>(null);
   const firstImportError = importErrors.find((error) => /^Row \d+/.test(error));
   const firstErrorRowIndex = firstImportError ? Number(firstImportError.match(/^Row (\d+)/)?.[1]) - 2 : null;
   const correctionRowIndex = manualCorrectionRowIndex ?? (firstErrorRowIndex !== dismissedCorrectionRowIndex ? firstErrorRowIndex : null);
   const correctionMatch = correctionRowIndex === null ? null : matchPurchaseImportRows(importDrafts, prodList)[correctionRowIndex];
   const correctionProduct = correctionMatch?.status === 'matched' ? correctionMatch.product : null;
+  const correctionDraft = correctionRowIndex === null ? null : importDrafts[correctionRowIndex] || null;
   const correctionUnitChoices = correctionProduct ? configuredPurchaseImportUnitChoices(correctionProduct) : [];
+  const correctionSellingUnit = correctionProduct?.sell_unit || correctionDraft?.new_product?.sell_unit || '';
+  const correctionSelectedUnit = correctionProduct && correctionDraft
+    ? resolvePurchaseImportUnit(correctionProduct, String(correctionDraft.unit || ''), importUnitKind(correctionDraft.unit_kind))
+    : null;
   const importSearchTerm = importRowSearch.trim().toLowerCase();
+  const purchaseRowsContainMinimumStock = importDrafts.some((row) => row.min_stock !== undefined && row.min_stock !== null && String(row.min_stock).trim() !== '');
   const readyImportRowSet = useMemo(() => new Set(readyImportRows), [readyImportRows]);
   const filteredMatchedRows = useMemo(
     () => matchedRows.filter((rowIndex) => purchaseImportRowMatchesFilter(
@@ -304,6 +322,15 @@ function PurchaseForm({ suppliers, products, onClose, onSaved, edit, startImport
       'unmatched needs correction unresolved',
     )),
     [unmatchedRows, importDrafts, importSearchTerm],
+  );
+  const filteredNewProductRows = useMemo(
+    () => newProductRows.filter((rowIndex) => purchaseImportRowMatchesFilter(
+      importDrafts[rowIndex],
+      undefined,
+      importSearchTerm,
+      'new product will be created on receipt',
+    )),
+    [newProductRows, importDrafts, importSearchTerm],
   );
   const pendingImportRows = importDrafts.map((_, index) => index).filter((index) => !receivedImportRows[index]);
   const readyToReceiveRows = readyImportRows.filter((index) => !receivedImportRows[index]);
@@ -339,7 +366,7 @@ function PurchaseForm({ suppliers, products, onClose, onSaved, edit, startImport
   useEffect(() => { if (importOpen) void refreshSavedImportDrafts(); }, [importOpen, refreshSavedImportDrafts]);
   const later = edit?.later || 0;
   const upd = (id: number, patch: Partial<Line>) => setLines((ls) => ls.map((l) => (l.id === id ? { ...l, ...patch } : l)));
-  const pick = (l: Line, p: Product) => upd(l.id, { product: p, unit: 'purchase', batch_no: '', manufacture_date: '', expiry_date: '', original_expiry: undefined, unit_cost: p.purchase_price ? String(Math.round(Number(p.purchase_price) * (Number(p.purchase_to_base) || 1))) : '', sell_price: p.sell_price ? String(p.sell_price) : '', min_stock: p.min_stock ? String(p.min_stock) : '' });
+  const pick = (l: Line, p: Product) => upd(l.id, { product: p, unit: 'purchase', batch_no: '', manufacture_date: '', expiry_date: '', original_expiry: undefined, unit_cost: p.purchase_price ? String(Math.round(Number(p.purchase_price) * (Number(p.purchase_to_base) || 1))) : '', sell_price: p.sell_price ? String(p.sell_price) : '' });
   const lineTotal = (l: Line) => (Number(l.quantity) || 0) * (Number(l.unit_cost) || 0);
   const total = lines.reduce((s, l) => s + lineTotal(l), 0);
   const paidToRecord = edit
@@ -348,10 +375,10 @@ function PurchaseForm({ suppliers, products, onClose, onSaved, edit, startImport
   const paidForDelivery = paidToRecord + later;
   const used = lines.filter((l) => l.product);
   const problems = (l: Line) => {
-    if (!l.product) return null;
-    const batchRequired = tracksBatch(l.product);
-    const manufactureRequired = tracksManufactureDate(l.product);
-    const expiryRequired = tracksExpiry(l.product);
+    if (!l.product && !l.new_product) return null;
+    const batchRequired = l.product ? tracksBatch(l.product) : !!l.new_product?.track_batch;
+    const manufactureRequired = l.product ? tracksManufactureDate(l.product) : !!l.new_product?.track_manufacture_date;
+    const expiryRequired = l.product ? tracksExpiry(l.product) : !!l.new_product?.track_expiry;
     if (batchRequired && !l.batch_no.trim()) return 'Batch number needed';
     if (manufactureRequired && !l.manufacture_date) return 'Manufacturing date needed';
     if (expiryRequired && !l.expiry_date) return 'Expiry date needed';
@@ -365,110 +392,278 @@ function PurchaseForm({ suppliers, products, onClose, onSaved, edit, startImport
     setImportErrors([]);
     setImportPreview([]);
     setReadyImportRows([]);
-      setUnmatchedRows([]);
-      const errors: string[] = [];
-      const imported: Line[] = [];
-      const importedRows: Array<{ rowIndex: number; line: Line }> = [];
-      const unmatched: number[] = [];
-      const matched: number[] = [];
-      const matchedProductByRow: Record<number, Product> = {};
-      const rowMatches = matchPurchaseImportRows(records, availableProducts);
-      let draftsChanged = false;
-      const resolvedRecords = records.map((record, index) => {
-        const rowMatch = rowMatches[index];
-        if (rowMatch.status !== 'matched') return record;
-        const unitName = String(record.unit || '').trim();
-        const selectedUnit = record.unit_kind
-          ? resolvePurchaseImportUnit(rowMatch.product, unitName, record.unit_kind)
-          : defaultPurchaseImportUnit(rowMatch.product, unitName);
-        if (!selectedUnit || (record.unit === selectedUnit.name && record.unit_kind === selectedUnit.kind)) return record;
-        draftsChanged = true;
-        return { ...record, unit: selectedUnit.name, unit_kind: selectedUnit.kind };
-      });
-      if (draftsChanged) setImportDrafts(resolvedRecords);
-      const parseImportDate = (value?: string): string | null => {
-        const date = String(value || '').trim();
-        if (!date) return '';
-        if (!/^\d{4}-\d{2}-\d{2}$/.test(date)) return null;
-        const timestamp = Date.parse(`${date}T00:00:00Z`);
-        return Number.isFinite(timestamp) && new Date(timestamp).toISOString().slice(0, 10) === date ? date : null;
-      };
-      resolvedRecords.forEach((record, index) => {
-        const rowNumber = index + 2;
-        const code = String(record.product_code || '').trim().toLowerCase();
-        const name = String(record.name || '').trim();
-        if (!code && !name) { unmatched.push(index); errors.push(`Row ${rowNumber}: Enter a product code or product name.`); return; }
-        const rowMatch = rowMatches[index];
-        if (rowMatch.status !== 'matched') {
-          unmatched.push(index);
-          if (rowMatch.status === 'ambiguous') errors.push(`Row ${rowNumber}: Product code/name matches more than one product. Use an exact product code.`);
-          return;
+    setUnmatchedRows([]);
+    const errors: string[] = [];
+    const imported: Line[] = [];
+    const importedRows: Array<{ rowIndex: number; line: Line }> = [];
+    const unmatched: number[] = [];
+    const matched: number[] = [];
+    const plannedNewProducts: number[] = [];
+    const matchedProductByRow: Record<number, Product> = {};
+    const rowMatches = matchPurchaseImportRows(records, availableProducts);
+    let draftsChanged = false;
+    const resolvedRecords = records.map((record, index) => {
+      const rowMatch = rowMatches[index];
+      if (record.new_product || rowMatch.status !== 'matched') return record;
+      const unitName = String(record.unit || '').trim();
+      const selectedKind = importUnitKind(record.unit_kind);
+      if (record.unit_kind && !selectedKind) return record;
+      const selectedUnit = selectedKind
+        ? resolvePurchaseImportUnit(rowMatch.product, unitName, selectedKind)
+        : defaultPurchaseImportUnit(rowMatch.product, unitName);
+      if (!selectedUnit || (record.unit === selectedUnit.name && record.unit_kind === selectedUnit.kind)) return record;
+      draftsChanged = true;
+      return { ...record, unit: selectedUnit.name, unit_kind: selectedUnit.kind };
+    });
+    const parseImportDate = (value?: string): string | null => {
+      const date = String(value || '').trim();
+      if (!date) return '';
+      if (!/^\d{4}-\d{2}-\d{2}$/.test(date)) return null;
+      const timestamp = Date.parse(`${date}T00:00:00Z`);
+      return Number.isFinite(timestamp) && new Date(timestamp).toISOString().slice(0, 10) === date ? date : null;
+    };
+    const normalizeText = (value?: string | null) => String(value || '').trim().toLowerCase().replace(/\s+/g, ' ');
+    resolvedRecords.forEach((record, index) => {
+      const rowNumber = record.source_row_number || index + 2;
+      const code = String(record.product_code || '').trim().toLowerCase();
+      const name = String(record.name || '').trim();
+      const rowMatch = rowMatches[index];
+      if (record.new_product) {
+        plannedNewProducts.push(index);
+        const detail = record.new_product;
+        const productRow = detail.source_row_number || record.new_product_sheet_row || 2;
+        const productIssue = (message: string) => errors.push(`New Products row ${productRow} for Purchase items row ${rowNumber}: ${message}`);
+        if (!canCreateProducts) productIssue('Your account needs product-management permission to create new products from a purchase.');
+        if (rowMatch.status === 'matched') productIssue('This product already exists in Pharmacy Manager. Remove it from New Products and use the existing item.');
+        if (rowMatch.status === 'ambiguous') productIssue('This name and strength match more than one existing product. Add a unique product code or barcode, then resolve the existing product first.');
+        if (record.new_product_link_error) productIssue(record.new_product_link_error);
+        if (normalizeText(name) !== normalizeText(detail.name)) productIssue('Product name must match the Purchase items sheet.');
+        if (record.strength && normalizeText(record.strength) !== normalizeText(detail.strength)) productIssue('Strength / size must match the New Products sheet.');
+        if (record.product_code && normalizeText(record.product_code) !== normalizeText(detail.product_code) && normalizeText(record.product_code) !== normalizeText(detail.barcode)) productIssue('Product code must match the New Products sheet.');
+        if (record.barcode && normalizeText(record.barcode) !== normalizeText(detail.barcode)) productIssue('Barcode must match the New Products sheet.');
+        if (!record.new_product_key) productIssue('The workbook product link is missing. Re-download the template and link by product code, barcode, or exact name and strength.');
+        const requiredText: Array<[keyof BulkPurchaseNewProductRow, string]> = [
+          ['name', 'Product name'], ['base_unit', 'Smallest stock unit'], ['sell_unit', 'Unit sold to customer'], ['purchase_unit', 'Unit bought from supplier'],
+        ];
+        for (const [field, label] of requiredText) if (!String(detail[field] || '').trim()) productIssue(`${label} is required.`);
+        const itemType = normalizeText(detail.item_type || 'medicine');
+        if (!['medicine', 'supply', 'device', 'cosmetic', 'other'].includes(itemType)) productIssue('Item type must be medicine, supply, device, cosmetic, or other.');
+        if (itemType !== 'medicine' && (detail.prescription || detail.controlled)) productIssue('Prescription-only and controlled flags are only valid for medicines.');
+        const status = normalizeText(detail.status || 'active');
+        if (!['active', 'inactive'].includes(status)) productIssue('Status must be Active or Inactive for a new product.');
+        const positiveFields: Array<[keyof BulkPurchaseNewProductRow, string]> = [
+          ['sell_to_base', 'Stock units in one selling unit'], ['purchase_to_base', 'Stock units in one purchase unit'],
+        ];
+        const numericProduct: Record<string, number> = {};
+        for (const [field, label] of positiveFields) {
+          const value = Number(detail[field]);
+          numericProduct[field] = value;
+          if (!Number.isFinite(value) || value <= 0) productIssue(`${label} must be a number greater than zero.`);
         }
-        const product = rowMatch.product;
-        matched.push(index);
-        matchedProductByRow[index] = product;
-        if (code && name && ![product.name, product.generic_name, product.brand_name].some((value) => value?.trim().toLowerCase() === name.toLowerCase())) {
-          errors.push(`Row ${rowNumber}: Product name does not match product code "${code}".`);
-          return;
+        const optionalNumberFields: Array<[keyof BulkPurchaseNewProductRow, string]> = [
+          ['sell_price', 'Selling price per selling unit'], ['wholesale_price', 'Wholesale selling price'], ['pack_price', 'Price per purchase pack'],
+          ['min_stock', 'Minimum stock'], ['max_stock', 'Maximum stock'], ['reorder_to_base', 'Stock units in one reorder unit'],
+        ];
+        for (const [field, label] of optionalNumberFields) {
+          const value = detail[field];
+          if (value !== undefined && (!Number.isFinite(Number(value)) || Number(value) < 0)) productIssue(`${label} must be a non-negative number.`);
         }
-        const unitName = String(record.unit || '').trim();
-        const matchingUnits = purchaseImportUnitChoices(product, unitName);
-        const selectedUnit = record.unit_kind
-          ? resolvePurchaseImportUnit(product, unitName, record.unit_kind)
-          : defaultPurchaseImportUnit(product, unitName);
+        if (!canPrice && [detail.sell_price, detail.wholesale_price, detail.pack_price].some((value) => Number(value || 0) > 0)) {
+          productIssue('Your account cannot set selling prices. Leave selling-price fields blank or 0; purchase cost is entered separately on Purchase items.');
+        }
+        const trackingFields: Array<[keyof BulkPurchaseNewProductRow, string]> = [
+          ['track_batch', 'Track batch number'], ['track_expiry', 'Track expiry'], ['track_manufacture_date', 'Track manufactured date'],
+          ['prescription', 'Prescription only'], ['controlled', 'Controlled medicine'],
+          ['restrict_small_unit_sales', 'Restrict sales to larger units'], ['restrict_to_small_unit_sales', 'Restrict sales to smaller units'],
+        ];
+        for (const [field, label] of trackingFields) if (typeof detail[field] !== 'boolean') productIssue(`${label} must be Yes or No.`);
+        const defaultTracksDetails = ['medicine', 'supply', 'cosmetic'].includes(itemType);
+        if (!canConfigureProductSettings && (
+          detail.track_batch !== defaultTracksDetails
+          || detail.track_expiry !== defaultTracksDetails
+          || detail.track_manufacture_date !== defaultTracksDetails
+          || detail.restrict_small_unit_sales === true
+          || detail.restrict_to_small_unit_sales === true
+        )) productIssue('Only an administrator with business-settings permission can change tracking or sale-unit restrictions. Use the default tracking values for this item type.');
+        const baseUnit = normalizeText(detail.base_unit);
+        const sellUnit = normalizeText(detail.sell_unit);
+        const purchaseUnit = normalizeText(detail.purchase_unit);
+        const sellFactor = Number(detail.sell_to_base);
+        const purchaseFactor = Number(detail.purchase_to_base);
+        const reorderUnit = normalizeText(detail.reorder_unit || detail.purchase_unit);
+        const reorderFactor = Number(detail.reorder_to_base ?? (
+          reorderUnit === baseUnit ? 1
+            : reorderUnit === normalizeText(detail.sell_unit) ? sellFactor : purchaseFactor
+        ));
+        const allowedReorder = [
+          { unit: baseUnit, factor: 1 },
+          { unit: normalizeText(detail.sell_unit), factor: sellFactor },
+          { unit: purchaseUnit, factor: purchaseFactor },
+        ];
+        if (!allowedReorder.some((choice) => choice.unit === reorderUnit && Math.abs(choice.factor - reorderFactor) < 0.0001)) {
+          productIssue('Reorder unit must be the smallest stock, selling, or purchase unit, with its matching conversion.');
+        }
+        if (baseUnit && sellUnit === baseUnit && sellFactor !== 1) productIssue('When the selling unit is the smallest stock unit, its conversion must be 1.');
+        if (baseUnit && purchaseUnit === baseUnit && purchaseFactor !== 1) productIssue('When the purchase unit is the smallest stock unit, its conversion must be 1.');
+        if (sellFactor > purchaseFactor) productIssue('The selling unit cannot contain more stock units than the purchase unit.');
+        if (detail.restrict_small_unit_sales && detail.restrict_to_small_unit_sales) productIssue('Choose only one sale-unit restriction.');
+        if (detail.restrict_small_unit_sales && sellFactor <= 1 && purchaseFactor <= 1) productIssue('Restricting sales to larger units requires a selling or purchase unit larger than the stock unit.');
+        if (Number(detail.max_stock || 0) > 0 && Number(detail.max_stock) < Number(detail.min_stock || 0)) productIssue('Maximum stock must be at least minimum stock.');
+        if (availableProducts.some((product) => normalizeText(product.name) === normalizeText(detail.name) && normalizeText(product.strength) === normalizeText(detail.strength))) {
+          productIssue('A product with this name and strength already exists. Use the existing product instead of creating a duplicate.');
+        }
+        if (detail.product_code && availableProducts.some((product) => normalizeText(product.product_code) === normalizeText(detail.product_code) || normalizeText(product.barcode) === normalizeText(detail.product_code))) productIssue(`Product code "${detail.product_code}" is already in use.`);
+        if (detail.barcode && availableProducts.some((product) => normalizeText(product.barcode) === normalizeText(detail.barcode) || normalizeText(product.product_code) === normalizeText(detail.barcode))) productIssue(`Barcode "${detail.barcode}" is already in use.`);
+        const efrisFields: Array<keyof BulkPurchaseNewProductRow> = [
+          'efris_item_code', 'efris_goods_category_id', 'efris_goods_category_name', 'efris_tax_category_code',
+          'efris_unit_of_measure', 'efris_tax_rate', 'efris_tax_rate_name', 'efris_deemed_flag',
+          'efris_excise_flag', 'efris_vat_applicable_flag',
+        ];
+        if (efrisFields.some((field) => detail[field] !== undefined && detail[field] !== null && String(detail[field]).trim() !== '') && !isOwner) {
+          productIssue('EFRIS product mappings can only be set by the main administrator. Leave those optional fields blank.');
+        }
+        if (detail.efris_tax_rate !== undefined && (!Number.isFinite(detail.efris_tax_rate) || detail.efris_tax_rate < 0 || detail.efris_tax_rate > 1)) {
+          productIssue('EFRIS tax rate must be a decimal from 0 to 1, for example 0.18.');
+        }
+        const productUnits = {
+          base_unit: String(detail.base_unit || ''),
+          sell_unit: String(detail.sell_unit || ''),
+          sell_to_base: sellFactor,
+          purchase_unit: String(detail.purchase_unit || ''),
+          purchase_to_base: purchaseFactor,
+        };
+        const requestedUnit = String(record.unit || detail.purchase_unit || '').trim();
+        const rawKind = normalizeText(record.unit_kind);
+        const explicitKind: PurchaseImportUnitKind | undefined = rawKind === 'purchase' ? 'purchase'
+          : rawKind === 'sell' || rawKind === 'selling' ? 'sell'
+            : rawKind === 'base' || rawKind === 'stock' ? 'base' : undefined;
+        if (rawKind && !explicitKind) productIssue('Received unit type must be Purchase, Selling, or Stock.');
+        const unitChoices = purchaseImportUnitChoices(productUnits, requestedUnit);
+        const selectedUnit = explicitKind
+          ? resolvePurchaseImportUnit(productUnits, requestedUnit, explicitKind)
+          : defaultPurchaseImportUnit(productUnits, requestedUnit);
         if (!selectedUnit) {
-          const factors = new Set(matchingUnits.map((choice) => choice.factor));
-          errors.push(`Row ${rowNumber}: ${unitName ? `Received in unit "${unitName}" is ${matchingUnits.length ? 'ambiguous' : 'unknown'}` : 'Product purchase unit is unavailable'}. ${factors.size > 1 ? 'Choose whether it is the purchase, selling, or stock unit.' : 'Use a configured product unit.'}`);
-          return;
+          const factors = new Set(unitChoices.map((choice) => choice.factor));
+          productIssue(`${requestedUnit ? `Received in unit "${requestedUnit}" is ${unitChoices.length ? 'ambiguous' : 'unknown'}` : 'Purchase unit is missing'}. ${factors.size > 1 ? 'Set Received unit type to Purchase, Selling, or Stock.' : 'Use a unit listed on the New Products sheet.'}`);
+        } else if (record.unit !== selectedUnit.name || record.unit_kind !== selectedUnit.kind) {
+          resolvedRecords[index] = { ...record, unit: selectedUnit.name, unit_kind: selectedUnit.kind };
+          draftsChanged = true;
         }
-        const batchNo = String(record.batch_no || '').trim();
         const manufactureDate = parseImportDate(record.manufacture_date);
         const expiryDate = parseImportDate(record.expiry_date);
-        if (manufactureDate === null || expiryDate === null) {
-          errors.push(`Row ${rowNumber}: Dates must be valid YYYY-MM-DD dates or Excel dates.`);
-          return;
-        }
+        if (manufactureDate === null || expiryDate === null) productIssue('Manufactured and expiry dates must be valid YYYY-MM-DD dates or Excel dates.');
         const quantity = record.quantity;
         const unitCost = record.unit_cost;
-        const sellPrice = record.sell_price;
-        const minStock = record.min_stock;
-        if (!Number.isFinite(quantity) || !Number.isFinite(unitCost) || (sellPrice !== undefined && !Number.isFinite(sellPrice)) || (minStock !== undefined && !Number.isFinite(minStock))) {
-          errors.push(`Row ${rowNumber}: Quantity and cost must be numbers; optional selling price and minimum stock must also be numbers when entered.`);
-          return;
-        }
+        if (!Number.isFinite(quantity) || quantity! <= 0) productIssue('Quantity must be a number greater than zero.');
+        if (!Number.isFinite(unitCost) || unitCost! < 0) productIssue('Cost per unit must be a non-negative number in UGX.');
+        if (record.sell_price !== undefined && (!Number.isFinite(record.sell_price) || record.sell_price < 0)) productIssue('Selling price must be a non-negative number in UGX.');
+        if (errors.some((error) => error.startsWith(`New Products row ${productRow} for Purchase items row ${rowNumber}:`))) return;
+        const normalizedProduct: BulkPurchaseNewProductRow = {
+          ...detail,
+          item_type: itemType,
+          status,
+          reorder_unit: String(detail.reorder_unit || detail.purchase_unit || '').trim(),
+          reorder_to_base: reorderFactor,
+          sell_to_base: sellFactor,
+          purchase_to_base: purchaseFactor,
+        };
         const line: Line = {
           id: seq.current + imported.length,
-          product,
-          unit: selectedUnit.kind,
-          batch_no: batchNo,
-          manufacture_date: manufactureDate,
-          expiry_date: expiryDate,
-          quantity: String(quantity),
-          unit_cost: String(unitCost),
-          sell_price: String(sellPrice ?? product.sell_price ?? ''),
-          min_stock: String(minStock ?? product.min_stock ?? ''),
+          product: null,
+          new_product: normalizedProduct,
+          new_product_key: record.new_product_key,
+          unit: 'saved',
+          saved: selectedUnit ? { name: selectedUnit.name, factor: selectedUnit.factor } : undefined,
+          batch_no: String(record.batch_no || '').trim(),
+          manufacture_date: manufactureDate || '',
+          expiry_date: expiryDate || '',
+          quantity: String(quantity ?? ''),
+          unit_cost: String(unitCost ?? ''),
+          sell_price: String(record.sell_price ?? detail.sell_price ?? ''),
         };
         const issue = problems(line);
-        if (issue) { errors.push(`Row ${rowNumber} (${product.name}): ${issue}.`); return; }
+        if (issue) { errors.push(`Purchase items row ${rowNumber} (${detail.name}): ${issue}.`); return; }
         imported.push(line);
         importedRows.push({ rowIndex: index, line });
-      });
-      setUnmatchedRows(unmatched);
-      setMatchedRows(matched);
-      setMatchedProducts(matchedProductByRow);
-      if (errors.length) setImportErrors(errors);
-      setImportPreview(imported);
-      setReadyImportRows(importedRows.map(({ rowIndex }) => rowIndex));
-      return {
-        rows: resolvedRecords,
-        errors,
-        imported,
-        importedRows,
-        unmatched,
-        matched,
-        matchedProducts: matchedProductByRow,
-        complete: errors.length === 0 && unmatched.length === 0,
+        return;
+      }
+      if (!code && !name) { unmatched.push(index); errors.push(`Row ${rowNumber}: Enter a product code or product name.`); return; }
+      if (rowMatch.status !== 'matched') {
+        unmatched.push(index);
+        if (rowMatch.status === 'ambiguous') errors.push(`Row ${rowNumber}: Product code/name matches more than one product. Use an exact product code.`);
+        return;
+      }
+      const product = rowMatch.product;
+      matched.push(index);
+      matchedProductByRow[index] = product;
+      if (code && name && ![product.name, product.generic_name, product.brand_name].some((value) => value?.trim().toLowerCase() === name.toLowerCase())) {
+        errors.push(`Row ${rowNumber}: Product name does not match product code "${code}".`);
+        return;
+      }
+      const unitName = String(record.unit || '').trim();
+      const matchingUnits = purchaseImportUnitChoices(product, unitName);
+      const selectedKind = importUnitKind(record.unit_kind);
+      if (record.unit_kind && !selectedKind) {
+        errors.push(`Row ${rowNumber}: Received unit type must be Purchase, Selling, or Stock.`);
+        return;
+      }
+      const selectedUnit = selectedKind
+        ? resolvePurchaseImportUnit(product, unitName, selectedKind)
+        : defaultPurchaseImportUnit(product, unitName);
+      if (!selectedUnit) {
+        const factors = new Set(matchingUnits.map((choice) => choice.factor));
+        errors.push(`Row ${rowNumber}: ${unitName ? `Received in unit "${unitName}" is ${matchingUnits.length ? 'ambiguous' : 'unknown'}` : 'Product purchase unit is unavailable'}. ${factors.size > 1 ? 'Choose whether it is the purchase, selling, or stock unit.' : 'Use a configured product unit.'}`);
+        return;
+      }
+      const batchNo = String(record.batch_no || '').trim();
+      const manufactureDate = parseImportDate(record.manufacture_date);
+      const expiryDate = parseImportDate(record.expiry_date);
+      if (manufactureDate === null || expiryDate === null) {
+        errors.push(`Row ${rowNumber}: Dates must be valid YYYY-MM-DD dates or Excel dates.`);
+        return;
+      }
+      const quantity = record.quantity;
+      const unitCost = record.unit_cost;
+      const sellPrice = record.sell_price;
+      if (!Number.isFinite(quantity) || !Number.isFinite(unitCost) || (sellPrice !== undefined && !Number.isFinite(sellPrice))) {
+        errors.push(`Row ${rowNumber}: Quantity and cost must be numbers; optional selling price must also be a number when entered.`);
+        return;
+      }
+      const line: Line = {
+        id: seq.current + imported.length,
+        product,
+        unit: selectedUnit.kind,
+        batch_no: batchNo,
+        manufacture_date: manufactureDate,
+        expiry_date: expiryDate,
+        quantity: String(quantity),
+        unit_cost: String(unitCost),
+        sell_price: String(sellPrice ?? product.sell_price ?? ''),
       };
+      const issue = problems(line);
+      if (issue) { errors.push(`Row ${rowNumber} (${product.name}): ${issue}.`); return; }
+      imported.push(line);
+      importedRows.push({ rowIndex: index, line });
+    });
+    if (draftsChanged) setImportDrafts(resolvedRecords);
+    setUnmatchedRows(unmatched);
+    setMatchedRows(matched);
+    setMatchedProducts(matchedProductByRow);
+    setNewProductRows(plannedNewProducts);
+    if (errors.length) setImportErrors(errors);
+    setImportPreview(imported);
+    setReadyImportRows(importedRows.map(({ rowIndex }) => rowIndex));
+    return {
+      rows: resolvedRecords,
+      errors,
+      imported,
+      importedRows,
+      unmatched,
+      matched,
+      newProducts: plannedNewProducts,
+      matchedProducts: matchedProductByRow,
+      complete: errors.length === 0 && unmatched.length === 0,
+    };
   };
   const importItems = async (file: File) => {
     importController.current?.abort();
@@ -494,6 +689,7 @@ function PurchaseForm({ suppliers, products, onClose, onSaved, edit, startImport
     setImportDrafts([]);
     setMatchedRows([]);
     setMatchedProducts({});
+    setNewProductRows([]);
     setUnmatchedRows([]);
     setUnmatchedLimit(200);
     setImportMessage('');
@@ -540,36 +736,33 @@ function PurchaseForm({ suppliers, products, onClose, onSaved, edit, startImport
     setImportProgress('');
     setImportErrors(['Import cancelled. Choose a file to start again.']);
   };
-  const addMissingProduct = async (rowIndex: number) => {
-    if (!canCreateProducts) { toast('Your account needs Products & Stock permission to add a missing product.', 'error'); return; }
-    if (!productCategories.length) {
-      const { data, error } = await localDb.from('categories').select('*').order('name');
-      if (error) { toast(error.message, 'error'); return; }
-      setProductCategories((data || []) as Category[]);
-    }
-    setProductCreateRow(rowIndex);
-  };
   const matchImportProduct = (rowIndex: number, product: Product) => {
     const updated = importDrafts.map((draft, index) => index !== rowIndex ? draft : {
       ...draft,
-      name: product.name,
+      name: productNameWithBrand(product),
+      strength: product.strength || draft.strength,
       product_code: product.product_code || product.barcode || undefined,
     });
     setImportDrafts(updated);
     setImportTab('matched');
     validateImportRecords(updated);
   };
-  const refreshAfterProductAdded = async () => {
-    setProductCreateRow(null);
-    const { data, error } = await localDb.from('products').select('*').neq('status', 'discontinued').order('name');
-    if (error) { toast(error.message, 'error'); return; }
-    const refreshed = (data || []) as Product[];
-    setProdList(refreshed);
-    validateImportRecords(importDrafts, refreshed);
-    setImportTab('matched');
+  const openMissingProductForm = async (rowIndex: number) => {
+    if (!canCreateProducts) return;
+    setLoadingProductCategories(true);
+    try {
+      const { data, error } = await localDb.from('categories').select('*').order('name');
+      if (error) throw new Error(error.message);
+      setProductCategories((data || []) as Category[]);
+      setAddProductRowIndex(rowIndex);
+    } catch (error) {
+      toast(`Could not load product categories: ${error instanceof Error ? error.message : String(error)}`, 'error');
+    } finally {
+      setLoadingProductCategories(false);
+    }
   };
   const updateImportDraft = (index: number, field: keyof BulkPurchaseItemRow, value: string) => {
-    const numericFields: Array<keyof BulkPurchaseItemRow> = ['quantity', 'unit_cost', 'sell_price', 'min_stock'];
+    const numericFields: Array<keyof BulkPurchaseItemRow> = ['quantity', 'unit_cost', 'sell_price'];
     setImportDrafts((drafts) => drafts.map((draft, row) => row !== index ? draft : {
       ...draft,
       [field]: numericFields.includes(field) ? (value.trim() ? Number(value) : undefined) : value,
@@ -606,6 +799,7 @@ function PurchaseForm({ suppliers, products, onClose, onSaved, edit, startImport
       const unmatchedToSave = validation?.unmatched ?? unmatchedRows;
       const errorsToSave = validation?.errors ?? importErrors;
       const productsToSave = validation?.matchedProducts ?? matchedProducts;
+      const newProductsToSave = validation?.newProducts ?? newProductRows;
       const savedToPurchase = options?.importedToPurchase ?? importedToPurchase;
       const saveLine = (line: Line) => {
         const { product, ...fields } = line;
@@ -615,6 +809,7 @@ function PurchaseForm({ suppliers, products, onClose, onSaved, edit, startImport
         rows: rowsToSave,
         matched_rows: matchedToSave,
         unmatched_rows: unmatchedToSave,
+        new_product_rows: newProductsToSave,
         matched_product_ids: Object.fromEntries(Object.entries(productsToSave).map(([row, product]) => [row, product.id])),
         errors: errorsToSave,
         preview: previewToSave.map(saveLine),
@@ -741,17 +936,19 @@ function PurchaseForm({ suppliers, products, onClose, onSaved, edit, startImport
     if (!draftId) return;
     const receiptLines = rowIndexes.map((rowIndex) => {
       const line = readyByRow.get(rowIndex)!;
+      const sourceRow = importDrafts[rowIndex];
       return {
-        product_id: line.product!.id,
-        purchase_unit: unitName(line.product!, line.unit, line),
-        purchase_to_base: factorOf(line.product!, line.unit, line),
+        product_id: line.product?.id || null,
+        new_product_key: line.new_product_key || null,
+        new_product: sourceRow?.new_product || null,
+        purchase_unit: unitName(line.product, line.unit, line),
+        purchase_to_base: factorOf(line.product, line.unit, line),
         batch_no: line.batch_no.trim(),
         manufacture_date: line.manufacture_date || null,
         expiry_date: line.expiry_date || null,
         quantity: Number(line.quantity),
         unit_cost: Number(line.unit_cost),
         sell_price: Number(line.sell_price) || 0,
-        min_stock: Number(line.min_stock) || 0,
         import_row_index: rowIndex,
       };
     });
@@ -823,12 +1020,13 @@ function PurchaseForm({ suppliers, products, onClose, onSaved, edit, startImport
         rows?: PurchaseImportDraft[];
         matched_rows?: number[];
         unmatched_rows?: number[];
+        new_product_rows?: number[];
         matched_product_ids?: Record<string, string>;
         errors?: string[];
         preview?: Array<Omit<Line, 'product'> & { product_id?: string | null }>;
         ready_rows?: number[];
         received_rows?: Record<string, string>;
-        tab?: 'matched' | 'unmatched';
+        tab?: 'matched' | 'new' | 'unmatched';
         manual_row?: number | null;
         dismissed_row?: number | null;
         line_sequence?: number;
@@ -859,6 +1057,7 @@ function PurchaseForm({ suppliers, products, onClose, onSaved, edit, startImport
       setImportDrafts(rows);
       setMatchedRows(Array.isArray(state.matched_rows) ? state.matched_rows : []);
       setUnmatchedRows(Array.isArray(state.unmatched_rows) ? state.unmatched_rows : []);
+      setNewProductRows(Array.isArray(state.new_product_rows) ? state.new_product_rows : []);
       setMatchedProducts(Object.fromEntries(Object.entries(state.matched_product_ids || {}).flatMap(([row, productId]) => {
         const product = productsById.get(productId);
         return product ? [[Number(row), product]] : [];
@@ -866,7 +1065,7 @@ function PurchaseForm({ suppliers, products, onClose, onSaved, edit, startImport
       setImportErrors(Array.isArray(state.errors) ? state.errors : []);
       setImportPreview(restoredPreview.filter((_, index) => !restoredReceivedRows[restoredReadyRows[index]]));
       setReadyImportRows(restoredReadyRows);
-      setImportTab(state.tab === 'unmatched' ? 'unmatched' : 'matched');
+      setImportTab(state.tab === 'unmatched' || state.tab === 'new' ? state.tab : 'matched');
       setManualCorrectionRowIndex(typeof state.manual_row === 'number' ? state.manual_row : null);
       setDismissedCorrectionRowIndex(typeof state.dismissed_row === 'number' ? state.dismissed_row : null);
       const restoredLines = Array.isArray(state.form?.lines) ? state.form!.lines!.map(restoreLine) : [emptyLine(1)];
@@ -946,11 +1145,15 @@ function PurchaseForm({ suppliers, products, onClose, onSaved, edit, startImport
     toast('Import row skipped. This changes only the draft; no stock or accounting was posted.', 'success');
   };
   const addImportedLines = async () => {
+    if (newProductRows.length) {
+      showImportError('New products are created only when you receive the complete delivery. Use Receive entire delivery instead.');
+      return;
+    }
     if (importedToPurchase) {
       setImportMessage('These import rows have already been added to the purchase draft. Resume restores them without adding duplicates.');
       return;
     }
-    const retained = lines.filter((line) => line.product || line.batch_no || line.manufacture_date || line.expiry_date || line.quantity || line.unit_cost || line.sell_price || line.min_stock);
+    const retained = lines.filter((line) => line.product || line.batch_no || line.manufacture_date || line.expiry_date || line.quantity || line.unit_cost || line.sell_price);
     const appended = appendPurchaseImportLines(retained, importPreview, seq.current);
     const validation = validateImportRecords(importDrafts);
     const savedDraftId = await saveImportProgress(validation, { formLines: appended.lines, importedToPurchase: true, notifySuccess: false });
@@ -973,6 +1176,7 @@ function PurchaseForm({ suppliers, products, onClose, onSaved, edit, startImport
     setMatchedRows([]);
     setReadyImportRows([]);
     setMatchedProducts({});
+    setNewProductRows([]);
     setManualCorrectionRowIndex(null);
     setDismissedCorrectionRowIndex(null);
     setImportErrors([]);
@@ -980,7 +1184,6 @@ function PurchaseForm({ suppliers, products, onClose, onSaved, edit, startImport
     setUnmatchedLimit(200);
     setImportMessage('');
     setImportProgress('');
-    setProductCreateRow(null);
     setActiveImportDraftId(null);
     setImportedToPurchase(false);
     setReceivedImportRows({});
@@ -1015,7 +1218,7 @@ function PurchaseForm({ suppliers, products, onClose, onSaved, edit, startImport
       p_import_draft_ids: purchaseImportDraftIds,
       p_import_supplier_id: supplierId,
       p_import_supplier_confirmed: supplierConfirmed,
-      p_lines: used.map((l) => ({ product_id: l.product!.id, purchase_unit: unitName(l.product, l.unit, l), purchase_to_base: factorOf(l.product, l.unit, l), batch_no: l.batch_no.trim(), manufacture_date: l.manufacture_date || null, expiry_date: l.expiry_date || null, quantity: Number(l.quantity), unit_cost: Number(l.unit_cost), sell_price: Number(l.sell_price) || 0, min_stock: Number(l.min_stock) || 0 })),
+      p_lines: used.map((l) => ({ product_id: l.product!.id, purchase_unit: unitName(l.product, l.unit, l), purchase_to_base: factorOf(l.product, l.unit, l), batch_no: l.batch_no.trim(), manufacture_date: l.manufacture_date || null, expiry_date: l.expiry_date || null, quantity: Number(l.quantity), unit_cost: Number(l.unit_cost), sell_price: Number(l.sell_price) || 0 })),
     };
     const { error } = edit ? await localDb.rpc('update_purchase', { ...payload, p_purchase_id: edit.purchase.id }) : await localDb.rpc('complete_purchase', payload);
     setBusy(false);
@@ -1040,10 +1243,10 @@ function PurchaseForm({ suppliers, products, onClose, onSaved, edit, startImport
   const folded = lines.filter((l) => l.collapsed && l.product).length;
   return (
     <>
-    <Modal open={productCreateRow === null && !importReceiptRequest} onClose={() => importOpen ? closeImport() : onClose()} title={importOpen ? 'Import purchase items' : edit ? `Edit purchase ${edit.purchase.reference}` : 'Receive stock'} subtitle={importOpen ? 'Upload a purchase file. Missing details are flagged here before the lines are added.' : edit ? `Entered ${formatDate(edit.purchase.created_at)}` : 'One line per batch'} size={importOpen ? 'xl' : 'full'} footer={importOpen ? <>
+    <Modal open={!importReceiptRequest} onClose={() => importOpen ? closeImport() : onClose()} title={importOpen ? 'Import purchase items' : edit ? `Edit purchase ${edit.purchase.reference}` : 'Receive stock'} subtitle={importOpen ? 'Upload a purchase file. Missing details are flagged before the whole delivery is received.' : edit ? `Entered ${formatDate(edit.purchase.created_at)}` : 'One line per batch'} size={importOpen ? 'xl' : 'full'} footer={importOpen ? <>
       <Button variant="secondary" onClick={closeImport}>Close</Button>
       {importDrafts.length > 0 && !allImportRowsReceived && <Button variant="outline" loading={draftBusy} disabled={draftBusy} onClick={() => void saveImportProgress()}><Save size={14} /> {activeImportDraftId ? 'Update saved progress' : 'Save import progress'}</Button>}
-      {importedToPurchase ? <p className="self-center text-sm text-green-800" role="status">These rows are already in the purchase draft. Stock and accounting change only when you receive the complete delivery.</p> : (importPreview.length > 0 || unmatchedRows.length > 0) && <Button loading={busy} disabled={importErrors.length > 0 || unmatchedRows.length > 0 || !supplierId || !supplierConfirmed || importPreview.length === 0 || Object.keys(receivedImportRows).length > 0} title={Object.keys(receivedImportRows).length > 0 ? 'This import already has received rows; do not post another delivery from the remaining rows' : !supplierId || !supplierConfirmed ? 'Choose and confirm the supplier before adding imported lines' : unmatchedRows.length ? 'Resolve the products not found in Products & Stock first' : undefined} onClick={() => void addImportedLines()}>Add {importPreview.length} item(s) to purchase</Button>}
+      {importedToPurchase ? <p className="self-center text-sm text-green-800" role="status">These rows are already in the purchase draft. Stock and accounting change only when you receive the complete delivery.</p> : (importPreview.length > 0 || unmatchedRows.length > 0) && <Button loading={busy} disabled={importErrors.length > 0 || unmatchedRows.length > 0 || newProductRows.length > 0 || !supplierId || !supplierConfirmed || importPreview.length === 0 || Object.keys(receivedImportRows).length > 0} title={newProductRows.length ? 'New products are created only when the complete delivery is received.' : Object.keys(receivedImportRows).length > 0 ? 'This import already has received rows; do not post another delivery from the remaining rows' : !supplierId || !supplierConfirmed ? 'Choose and confirm the supplier before adding imported lines' : unmatchedRows.length ? 'Resolve unmatched products first' : undefined} onClick={() => void addImportedLines()}>Add {importPreview.length} item(s) to purchase</Button>}
     </> : <>
       <div className="mr-auto text-sm text-slate-600 self-center">Total <strong className="tabular text-slate-900">{formatUGX(total)}</strong> · Balance to owe <strong className="tabular">{formatUGX(Math.max(0, total - paidForDelivery))}</strong>{later > 0 && <span className="ml-2 text-xs">(includes {formatUGX(later)} paid later)</span>}</div>
       <Button variant="secondary" onClick={onClose}>Cancel</Button><Button loading={busy} onClick={() => void save()}>{edit ? 'Save changes' : 'Receive stock'}</Button>
@@ -1069,7 +1272,7 @@ function PurchaseForm({ suppliers, products, onClose, onSaved, edit, startImport
           {!supplierId && <p className="mt-2 font-medium">Confirm the supplier before adding imported lines or receiving stock.</p>}
         </div>
         {importMessage && <div className={`mb-3 rounded-lg border px-3 py-2 text-sm ${importMessageIsError ? 'border-red-200 bg-red-50 text-red-800' : 'border-sky-200 bg-sky-50 text-sky-900'}`} role={importMessageIsError ? 'alert' : 'status'}>{importMessage}</div>}
-        {importErrors.length > 0 && correctionRowIndex === null && <div className="text-sm text-red-700 bg-red-50 border border-red-200 rounded-lg px-3 py-2 mb-3" role="alert">{importErrors.join(' ')}</div>}
+        {importErrors.length > 0 && correctionRowIndex === null && <ul className="text-sm text-red-700 bg-red-50 border border-red-200 rounded-lg px-3 py-2 mb-3 list-disc list-inside space-y-1" role="alert">{importErrors.map((error, index) => <li key={`${index}-${error}`}>{error}</li>)}</ul>}
         {importProgress && <div data-testid="purchase-import-progress" className="mb-3 flex flex-wrap items-center justify-between gap-2 rounded-lg border border-sky-200 bg-sky-50 px-3 py-2 text-sm text-sky-900" role="status"><span>Reading invoice locally: {importProgress}. Your file stays on this computer.</span><Button size="sm" variant="outline" onClick={cancelImportParsing}>Cancel import</Button></div>}
         {importFile && <p className="mb-2 text-xs text-slate-500" role="status">Loaded from <strong>{importFile.name}</strong> · {importDrafts.length} source row(s) retained while completing product details.</p>}
         <section className="mb-3 rounded-lg border border-slate-200 bg-slate-50" aria-label="Import setup">
@@ -1091,7 +1294,7 @@ function PurchaseForm({ suppliers, products, onClose, onSaved, edit, startImport
             <button type="button" onClick={() => importFileRef.current?.click()} onDragOver={(event) => event.preventDefault()} onDrop={(event) => { event.preventDefault(); const file = event.dataTransfer.files?.[0]; if (file) void importItems(file); }} className="w-full border-2 border-dashed border-slate-300 hover:border-brand-400 rounded-xl p-6 text-center">
               <Upload size={28} className="mx-auto text-slate-400 mb-2" /><div className="text-sm font-medium text-slate-700">Drop an invoice or purchase file here, or click to choose</div><div className="text-xs text-slate-500 mt-1">Excel, CSV, Word (.docx), text-based PDF, or JPG/PNG/WebP photo (OCR runs locally)</div>
             </button>
-            <input ref={importFileRef} type="file" accept=".csv,.xlsx,.xls,.docx,.pdf,.txt,.jpg,.jpeg,.png,.webp" className="hidden" aria-label="Choose purchase items file" onChange={(event) => { const file = event.target.files?.[0]; event.target.value = ''; if (file) void importItems(file); }} />
+            <input ref={importFileRef} type="file" accept=".csv,.xlsx,.xls,.xlsm,.xlsb,.docx,.pdf,.txt,.jpg,.jpeg,.png,.webp" className="hidden" aria-label="Choose purchase items file" onChange={(event) => { const file = event.target.files?.[0]; event.target.value = ''; if (file) void importItems(file); }} />
             <button type="button" onClick={() => { void downloadPurchaseImportTemplate(); }} className="mt-3 inline-flex items-center gap-1.5 text-sm text-brand-700 hover:underline"><FileSpreadsheet size={15} /> Download the Excel template</button>
           </div>
         </section>
@@ -1100,8 +1303,10 @@ function PurchaseForm({ suppliers, products, onClose, onSaved, edit, startImport
             <span>{allImportRowsReceived ? 'All imported rows have been received as one delivery.' : hasPreviouslyReceivedImportRows ? `${readyToReceiveRows.length} row(s) remain, but this import already has separate receipts from an earlier version.` : `${readyToReceiveRows.length} ready · ${unresolvedImportRows.length} unresolved · receipt creates one delivery for the whole import`}</span>
             {!allImportRowsReceived && !hasPreviouslyReceivedImportRows && readyToReceiveRows.length > 0 && <Button size="sm" variant="outline" data-testid="import-receive-whole-delivery" loading={draftBusy} disabled={draftBusy || !supplierConfirmed || unresolvedImportRows.length > 0} title={!supplierConfirmed ? 'Choose and confirm the supplier first' : unresolvedImportRows.length ? 'Resolve or skip every row before receiving one complete delivery' : 'Posts every imported row together as one purchase, with one supplier and one payment transaction'} onClick={() => openImportReceipt()}>Receive entire delivery</Button>}
           </div>
+          {purchaseRowsContainMinimumStock && <p className="mb-3 rounded-lg border border-blue-200 bg-blue-50 p-3 text-sm text-blue-950" role="note">Minimum stock is a product setting, not a purchase quantity. Values in Purchase items rows are not applied. Set it in Products &amp; Stock for existing products or on the New Products sheet for new products.</p>}
           <div className="mb-3 flex flex-wrap gap-2 border-b border-slate-200" role="tablist" aria-label="Purchase import items">
             <button type="button" role="tab" aria-selected={importTab === 'matched'} onClick={() => setImportTab('matched')} className={`px-3 py-2 text-sm font-medium border-b-2 ${importTab === 'matched' ? 'border-brand-600 text-brand-700' : 'border-transparent text-slate-600 hover:text-slate-900'}`}>Items already in the system <span className="ml-1 rounded-full bg-slate-100 px-2 py-0.5 text-xs">{matchedRows.length}</span></button>
+            <button type="button" role="tab" aria-selected={importTab === 'new'} onClick={() => setImportTab('new')} className={`px-3 py-2 text-sm font-medium border-b-2 ${importTab === 'new' ? 'border-brand-600 text-brand-700' : 'border-transparent text-slate-600 hover:text-slate-900'}`}>New products on receipt <span className="ml-1 rounded-full bg-blue-100 px-2 py-0.5 text-xs">{newProductRows.length}</span></button>
             <button type="button" role="tab" aria-selected={importTab === 'unmatched'} onClick={() => setImportTab('unmatched')} className={`px-3 py-2 text-sm font-medium border-b-2 ${importTab === 'unmatched' ? 'border-brand-600 text-brand-700' : 'border-transparent text-slate-600 hover:text-slate-900'}`}>Items not in the system <span className="ml-1 rounded-full bg-amber-100 px-2 py-0.5 text-xs">{unmatchedRows.length}</span></button>
           </div>
           <div className="mb-3 flex flex-wrap items-end gap-2 rounded-lg border border-slate-200 bg-white p-3" data-testid="import-row-filter">
@@ -1111,24 +1316,35 @@ function PurchaseForm({ suppliers, products, onClose, onSaved, edit, startImport
             </label>
             {importRowSearch && <Button size="sm" variant="outline" aria-label="Clear import row filter" onClick={() => setImportRowSearch('')}>Clear</Button>}
             {importSearchTerm && <p className="w-full text-xs text-slate-500" role="status" data-testid="import-row-filter-summary">
-              Showing {importTab === 'matched' ? filteredMatchedRows.length : filteredUnmatchedRows.length} of {importTab === 'matched' ? matchedRows.length : unmatchedRows.length} rows in this tab.
+              Showing {importTab === 'matched' ? filteredMatchedRows.length : importTab === 'new' ? filteredNewProductRows.length : filteredUnmatchedRows.length} of {importTab === 'matched' ? matchedRows.length : importTab === 'new' ? newProductRows.length : unmatchedRows.length} rows in this tab.
             </p>}
           </div>
           {importTab === 'matched' ? <div role="tabpanel" aria-label="Items already in the system">
             {matchedRows.length === 0 && !importSearchTerm ? <p className="rounded-lg border border-slate-200 p-4 text-sm text-slate-500">No imported rows currently match a product. Check the other tab to recheck or add products.</p> : <>
-              <p className="text-sm text-slate-600 mb-2"><strong>{matchedRows.length}</strong> source row(s) match products. Edit any row to complete batch, expiry, quantity, unit, cost, selling price, or minimum stock. Receipt is posted once for the complete delivery, not one row at a time.</p>
+              <p className="text-sm text-slate-600 mb-2"><strong>{matchedRows.length}</strong> source row(s) match products. Edit any row to complete batch, expiry, received unit, quantity, supplier cost, or the product's selling price. Receipt is posted once for the complete delivery, not one row at a time.</p>
               {filteredMatchedRows.length === 0 ? <p className="rounded-lg border border-slate-200 p-4 text-sm text-slate-500" role="status">No rows in this tab match “{importRowSearch}”. Clear the search to see all {matchedRows.length} matched rows.</p> :
-              <div className="max-h-[45vh] overflow-auto border border-slate-200 rounded-lg"><table className="pm-table"><thead><tr><th>Product</th><th>Batch</th><th>Expiry</th><th>Received in</th><th className="num">Quantity</th><th className="num">Cost / unit</th><th className="num">Selling price</th><th className="num">Min stock</th><th>Status</th><th></th></tr></thead><tbody>
+              <div className="max-h-[45vh] overflow-auto border border-slate-200 rounded-lg"><table className="pm-table"><thead><tr><th>Product</th><th>Batch</th><th>Expiry</th><th>Received in</th><th className="num">Quantity</th><th className="num">Cost / received unit (UGX)</th><th className="num">POS price / selling unit (UGX)</th><th>Status</th><th></th></tr></thead><tbody>
                 {filteredMatchedRows.slice(0, 300).map((rowIndex) => {
                   const row = importDrafts[rowIndex];
-                  return <tr key={rowIndex}><td className="font-medium">{matchedProducts[rowIndex]?.name || row?.name || '-'}</td><td>{row?.batch_no || '—'}</td><td>{row?.expiry_date || '—'}</td><td>{row?.unit || '—'}</td><td className="num">{row?.quantity === undefined ? '—' : formatNumber(row.quantity)}</td><td className="num">{row?.unit_cost === undefined ? '—' : formatUGX(row.unit_cost)}</td><td className="num">{row?.sell_price === undefined ? '—' : formatUGX(row.sell_price)}</td><td className="num">{row?.min_stock === undefined ? '—' : formatNumber(row.min_stock)}</td><td>{receivedImportRows[rowIndex] ? <Badge color="green">Received</Badge> : readyImportRows.includes(rowIndex) ? <Badge color="blue">Ready</Badge> : <span className="text-xs text-amber-800">Needs correction</span>}</td><td><Button size="sm" variant="ghost" onClick={() => setManualCorrectionRowIndex(rowIndex)}><Pencil size={13} /> Edit details</Button></td></tr>;
+                  return <tr key={rowIndex}><td className="font-medium">{matchedProducts[rowIndex]?.name || row?.name || '-'}</td><td>{row?.batch_no || '—'}</td><td>{row?.expiry_date || '—'}</td><td>{row?.unit || '—'}</td><td className="num">{row?.quantity === undefined ? '—' : formatNumber(row.quantity)}</td><td className="num">{row?.unit_cost === undefined ? '—' : formatUGX(row.unit_cost)}</td><td className="num">{row?.sell_price === undefined ? '—' : formatUGX(row.sell_price)}</td><td>{receivedImportRows[rowIndex] ? <Badge color="green">Received</Badge> : readyImportRows.includes(rowIndex) ? <Badge color="blue">Ready</Badge> : <span className="text-xs text-amber-800">Needs correction</span>}</td><td><Button size="sm" variant="ghost" onClick={() => setManualCorrectionRowIndex(rowIndex)}><Pencil size={13} /> Edit details</Button></td></tr>;
                 })}
               </tbody></table></div>}
               {filteredMatchedRows.length > 300 && <p className="text-xs text-slate-500 mt-1">{importSearchTerm ? `Showing first 300 of ${filteredMatchedRows.length} matching rows.` : 'Showing first 300 rows.'}</p>}
             </>}
+          </div> : importTab === 'new' ? <div role="tabpanel" aria-label="New products on receipt">
+            {newProductRows.length === 0 && !importSearchTerm ? <p className="rounded-lg border border-slate-200 p-4 text-sm text-slate-500">No new products are linked to this purchase workbook.</p> : <>
+              <p className="mb-2 rounded-lg border border-blue-200 bg-blue-50 p-3 text-sm text-blue-950">These catalog records will be created together with the stock receipt after you confirm the complete delivery. No product or stock data is saved before that confirmation. Product details come from the New Products sheet.</p>
+              {filteredNewProductRows.length === 0 ? <p className="rounded-lg border border-slate-200 p-4 text-sm text-slate-500" role="status">No rows in this tab match “{importRowSearch}”. Clear the search to see all {newProductRows.length} new-product rows.</p> : <div className="max-h-[45vh] overflow-auto border border-slate-200 rounded-lg"><table className="pm-table"><thead><tr><th>Product details</th><th>Product code / barcode</th><th>Units</th><th>Batch</th><th className="num">Quantity</th><th className="num">Cost / unit</th><th>Status</th></tr></thead><tbody>
+                {filteredNewProductRows.slice(0, 300).map((rowIndex) => {
+                  const row = importDrafts[rowIndex];
+                  const product = row?.new_product;
+                  return <tr key={rowIndex}><td className="font-medium">{product?.name || row?.name || '-'}{product?.strength && <div className="text-xs text-slate-500">{product.strength}{product.dosage_form ? ` · ${product.dosage_form}` : ''}{product.item_type ? ` · ${product.item_type}` : ''}</div>}</td><td>{product?.product_code || product?.barcode || '—'}</td><td>{product ? `${product.base_unit || '—'} · sell ${product.sell_unit || '—'} × ${product.sell_to_base ?? '—'} · buy ${product.purchase_unit || '—'} × ${product.purchase_to_base ?? '—'}` : '—'}</td><td>{row?.batch_no || '—'}{row?.expiry_date && <div className="text-xs text-slate-500">Expires {row.expiry_date}</div>}</td><td className="num">{row?.quantity === undefined ? '—' : formatNumber(row.quantity)}</td><td className="num">{row?.unit_cost === undefined ? '—' : formatUGX(row.unit_cost)}</td><td>{receivedImportRows[rowIndex] ? <Badge color="green">Received</Badge> : readyImportRows.includes(rowIndex) ? <Badge color="blue">Ready to create</Badge> : <span className="text-xs text-amber-800">Needs correction</span>}</td></tr>;
+                })}
+              </tbody></table></div>}
+            </>}
           </div> : <div role="tabpanel" aria-label="Items not in the system">
             {unmatchedRows.length === 0 && !importSearchTerm ? <p className="rounded-lg border border-slate-200 p-4 text-sm text-slate-500">All imported products match products in the system.</p> : <>
-              <p className="text-sm font-semibold text-amber-950">{unmatchedRows.length} item(s) need a product match or creation in Products &amp; Stock.</p>
+              <p className="text-sm font-semibold text-amber-950">{unmatchedRows.length} item(s) need a product match, an in-system product entry, or complete details on the Excel template’s New Products sheet.</p>
               {filteredUnmatchedRows.length === 0 ? <p className="mt-2 rounded-lg border border-slate-200 p-4 text-sm text-slate-500" role="status">No rows in this tab match “{importRowSearch}”. Clear the search to see all {unmatchedRows.length} unmatched rows.</p> : <div className="mt-2 space-y-2">{filteredUnmatchedRows.slice(0, unmatchedLimit).map((rowIndex) => {
                 const row = importDrafts[rowIndex];
                 return <div key={rowIndex} className="flex flex-wrap items-center justify-between gap-2 rounded-md border border-amber-200 bg-amber-50 p-2 text-sm">
@@ -1139,38 +1355,132 @@ function PurchaseForm({ suppliers, products, onClose, onSaved, edit, startImport
                   </div>
                   <div className="flex flex-wrap gap-2">
                     <Button size="sm" variant="ghost" onClick={() => setManualCorrectionRowIndex(rowIndex)}><Pencil size={13} /> Complete row</Button>
+                    {canCreateProducts && <Button size="sm" variant="outline" loading={loadingProductCategories} disabled={loadingProductCategories} onClick={() => void openMissingProductForm(rowIndex)}><Plus size={13} /> Add to Products</Button>}
                     <Button size="sm" variant="ghost" onClick={checkImportDrafts}>Recheck name</Button>
-                    <Button size="sm" variant="outline" disabled={!canCreateProducts} title={!canCreateProducts ? 'Your account needs Products & Stock permission' : undefined} onClick={() => void addMissingProduct(rowIndex)}>Add in Products &amp; Stock</Button>
+                    {!canCreateProducts && <span className="self-center text-xs text-slate-600">Your account needs Manage products &amp; stock permission to add this product.</span>}
                   </div>
                 </div>;
               })}</div>}
               {filteredUnmatchedRows.length > unmatchedLimit && <div className="mt-2 flex flex-wrap items-center justify-between gap-2"><p className="text-xs text-slate-500">Showing {unmatchedLimit.toLocaleString()} of {filteredUnmatchedRows.length.toLocaleString()} {importSearchTerm ? 'matching ' : ''}unmatched rows.</p><Button size="sm" variant="outline" onClick={() => setUnmatchedLimit((limit) => Math.min(limit + 200, filteredUnmatchedRows.length))}>Show 200 more unmatched rows</Button></div>}
-              <p className="mt-2 text-xs text-amber-900">The original upload and every extracted field stay here while you recheck or add products.</p>
+              <p className="mt-2 text-xs text-amber-900">The original upload and extracted fields stay here while you match or correct these rows.</p>
             </>}
           </div>}
           {!allImportRowsReceived && !hasPreviouslyReceivedImportRows && readyToReceiveRows.length > 0 && <div className="mt-3 flex justify-end"><Button size="sm" variant="outline" data-testid="import-receive-whole-delivery-footer" loading={draftBusy} disabled={draftBusy || !supplierConfirmed || unresolvedImportRows.length > 0} title={!supplierConfirmed ? 'Choose and confirm the supplier first' : unresolvedImportRows.length ? 'Resolve or skip every row before receiving one complete delivery' : 'Posts every imported row together as one purchase and one payment transaction'} onClick={() => openImportReceipt()}>Receive entire delivery</Button></div>}
           {importPreview.length > 0 && <p className="mt-3 text-xs text-slate-600"><strong>{importPreview.length}</strong> valid purchase line(s) are ready. They remain draft-only until you add them to the purchase or select <strong>Receive entire delivery</strong>.</p>}
         </div>}
         {correctionRowIndex !== null && importDrafts[correctionRowIndex] && <Modal open onClose={() => { if (manualCorrectionRowIndex !== null) setManualCorrectionRowIndex(null); else setDismissedCorrectionRowIndex(correctionRowIndex); }} title={`Complete purchase row ${correctionRowIndex + 2}`} subtitle={importErrors.find((error) => error.startsWith(`Row ${correctionRowIndex + 2}`)) || 'Apply and save this row; other unresolved rows stay in the import.'} size="lg" footer={<><Button variant="secondary" onClick={() => { if (manualCorrectionRowIndex !== null) setManualCorrectionRowIndex(null); else setDismissedCorrectionRowIndex(correctionRowIndex); }}>Close</Button><Button variant="secondary" onClick={skipImportRow}>Skip row</Button><Button loading={draftBusy} disabled={draftBusy} onClick={() => void applyCorrectionAndSave()}><Save size={14} /> Apply correction &amp; save row</Button></>}>
-          <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-            <Input label="Product name" value={importDrafts[correctionRowIndex].name || ''} onChange={(event) => updateImportDraft(correctionRowIndex, 'name', event.target.value)} />
-            <Input label="Product code (optional)" value={importDrafts[correctionRowIndex].product_code || ''} onChange={(event) => updateImportDraft(correctionRowIndex, 'product_code', event.target.value)} />
-            <Input label="Batch number" value={importDrafts[correctionRowIndex].batch_no || ''} onChange={(event) => updateImportDraft(correctionRowIndex, 'batch_no', event.target.value)} />
-            {correctionProduct && correctionUnitChoices.length > 0 ? <Select label="Received unit" value={importDrafts[correctionRowIndex].unit_kind || ''} onChange={(event) => {
-              const choice = correctionUnitChoices.find((unit) => unit.kind === event.target.value);
-              if (choice) updateImportUnitChoice(correctionRowIndex, choice);
-            }} required>
-              <option value="">Choose a configured unit…</option>
-              {correctionUnitChoices.map((choice) => <option key={choice.kind} value={choice.kind}>{choice.kind === 'purchase' ? 'Purchase' : choice.kind === 'sell' ? 'Selling' : 'Stock'} — {choice.name} ({formatNumber(choice.factor)} {choice.baseUnit})</option>)}
-            </Select> : <div className="self-end rounded-lg border border-slate-200 bg-slate-50 p-3 text-sm text-slate-600">{correctionProduct ? 'This product has no configured purchase, selling, or stock unit. Configure a unit before importing.' : 'Match or add this product to choose its configured received unit.'}</div>}
-            <Input label="Manufacturing date" type="date" value={importDrafts[correctionRowIndex].manufacture_date || ''} onChange={(event) => updateImportDraft(correctionRowIndex, 'manufacture_date', event.target.value)} />
-            <Input label="Expiry date" type="date" value={importDrafts[correctionRowIndex].expiry_date || ''} onChange={(event) => updateImportDraft(correctionRowIndex, 'expiry_date', event.target.value)} />
-            <Input label="Quantity" type="number" min="0" value={importDrafts[correctionRowIndex].quantity ?? ''} onChange={(event) => updateImportDraft(correctionRowIndex, 'quantity', event.target.value)} />
-            <Input label="Unit cost" type="number" min="0" value={importDrafts[correctionRowIndex].unit_cost ?? ''} onChange={(event) => updateImportDraft(correctionRowIndex, 'unit_cost', event.target.value)} />
-            <Input label="Selling price (optional)" type="number" min="0" value={importDrafts[correctionRowIndex].sell_price ?? ''} onChange={(event) => updateImportDraft(correctionRowIndex, 'sell_price', event.target.value)} />
-            <Input label="Minimum stock (optional)" type="number" min="0" value={importDrafts[correctionRowIndex].min_stock ?? ''} onChange={(event) => updateImportDraft(correctionRowIndex, 'min_stock', event.target.value)} />
+          <div className="space-y-4">
+            <section aria-label="Product and received quantity" className="rounded-xl border border-brand-100 bg-brand-50/30 p-4">
+              <div className="mb-3 flex items-start gap-3">
+                <span className="flex h-7 w-7 shrink-0 items-center justify-center rounded-full bg-brand-100 text-xs font-bold text-brand-800">1</span>
+                <div className="min-w-0 flex-1">
+                  <h3 className="text-sm font-semibold text-slate-900">Product and received quantity</h3>
+                  <p className="mt-0.5 text-xs text-slate-600">Confirm the catalog item, then choose the invoice unit and quantity.</p>
+                </div>
+                {correctionProduct ? <Badge color="green">Product matched</Badge> : <Badge color="amber">Match required</Badge>}
+              </div>
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                <Input label="Product name" value={importDrafts[correctionRowIndex].name || ''} onChange={(event) => updateImportDraft(correctionRowIndex, 'name', event.target.value)} />
+                <Input label="Product code (optional)" value={importDrafts[correctionRowIndex].product_code || ''} onChange={(event) => updateImportDraft(correctionRowIndex, 'product_code', event.target.value)} />
+                {correctionProduct && correctionUnitChoices.length > 0 ? <Select label="Received quantity unit" value={correctionSelectedUnit?.kind || ''} onChange={(event) => {
+                  const choice = correctionUnitChoices.find((unit) => unit.kind === event.target.value);
+                  if (choice) updateImportUnitChoice(correctionRowIndex, choice);
+                }} required hint="Choose the unit printed on the supplier invoice. Its saved conversion determines stock units.">
+                  <option value="">Choose a configured unit…</option>
+                  {correctionUnitChoices.map((choice) => <option key={choice.kind} value={choice.kind}>{choice.kind === 'purchase' ? 'Purchase pack' : choice.kind === 'sell' ? 'Selling unit' : 'Smallest stock unit'} — {choice.name} ({formatNumber(choice.factor)} {choice.baseUnit})</option>)}
+                </Select> : correctionProduct ? <div className="self-end rounded-lg border border-slate-200 bg-slate-50 p-3 text-sm text-slate-600">This product has no configured purchase, selling, or stock unit. Configure its units before importing.</div> : <div className="sm:col-span-2 rounded-lg border border-slate-200 bg-slate-50 p-3 text-sm text-slate-600">
+                  <p>Match an existing product or add it to the catalog to load its saved quantity unit and pack conversion. Do not guess a stock conversion.</p>
+                  <div className="mt-2"><ProductPicker products={prodList} value={null} onPick={(product) => matchImportProduct(correctionRowIndex, product)} autoFocus /></div>
+                  {canCreateProducts
+                    ? <Button size="sm" variant="outline" className="mt-2" loading={loadingProductCategories} disabled={loadingProductCategories} onClick={() => void openMissingProductForm(correctionRowIndex)}><Plus size={14} /> Add new product to Products</Button>
+                    : <p className="mt-2 text-xs text-slate-500">Your account needs Manage products &amp; stock permission to add a product here.</p>}
+                  <p className="mt-1 text-xs text-slate-500">The catalog entry is saved now; no stock is added until you receive the purchase.</p>
+                </div>}
+                <Input
+                  label={correctionSelectedUnit ? `Quantity (${correctionSelectedUnit.name})` : 'Quantity'}
+                  type="number"
+                  min="0"
+                  value={importDrafts[correctionRowIndex].quantity ?? ''}
+                  hint={correctionSelectedUnit
+                    ? `1 ${correctionSelectedUnit.name} = ${formatNumber(correctionSelectedUnit.factor)} ${correctionSelectedUnit.baseUnit}; received stock is recorded in ${correctionSelectedUnit.baseUnit}.`
+                    : correctionProduct ? 'Choose the saved quantity unit above before receiving this row.' : 'Match a product to select its saved quantity unit.'}
+                  onChange={(event) => updateImportDraft(correctionRowIndex, 'quantity', event.target.value)}
+                />
+              </div>
+            </section>
+            <section aria-label="Batch and date details" className="rounded-xl border border-slate-200 bg-white p-4">
+              <div className="mb-3 flex items-start gap-3">
+                <span className="flex h-7 w-7 shrink-0 items-center justify-center rounded-full bg-slate-100 text-xs font-bold text-slate-700">2</span>
+                <div>
+                  <h3 className="text-sm font-semibold text-slate-900">Batch and date details</h3>
+                  <p className="mt-0.5 text-xs text-slate-600">Keep these values aligned with the supplier pack.</p>
+                </div>
+              </div>
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                <Input label="Batch / lot number" value={importDrafts[correctionRowIndex].batch_no || ''} onChange={(event) => updateImportDraft(correctionRowIndex, 'batch_no', event.target.value)} />
+                <Input label="Manufacturing date" type="date" value={importDrafts[correctionRowIndex].manufacture_date || ''} onChange={(event) => updateImportDraft(correctionRowIndex, 'manufacture_date', event.target.value)} />
+                <Input label="Expiry date" type="date" value={importDrafts[correctionRowIndex].expiry_date || ''} onChange={(event) => updateImportDraft(correctionRowIndex, 'expiry_date', event.target.value)} />
+              </div>
+            </section>
+            <section aria-label="Supplier cost and selling price" className="rounded-xl border border-emerald-100 bg-emerald-50/40 p-4">
+              <div className="mb-3 flex items-start gap-3">
+                <span className="flex h-7 w-7 shrink-0 items-center justify-center rounded-full bg-emerald-100 text-xs font-bold text-emerald-800">3</span>
+                <div>
+                  <h3 className="text-sm font-semibold text-slate-900">Supplier cost and product selling price</h3>
+                  <p className="mt-0.5 text-xs text-slate-600">Supplier cost uses the received unit; POS price uses the configured selling unit.</p>
+                </div>
+              </div>
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                <Input
+                  label={correctionSelectedUnit ? `Cost per ${correctionSelectedUnit.name} (UGX)` : 'Cost per received unit (UGX)'}
+                  type="number"
+                  min="0"
+                  value={importDrafts[correctionRowIndex].unit_cost ?? ''}
+                  hint="The supplier's cost for one unit selected above."
+                  onChange={(event) => updateImportDraft(correctionRowIndex, 'unit_cost', event.target.value)}
+                />
+                <Input
+                  label={correctionSellingUnit ? `Selling price per ${correctionSellingUnit} (UGX)` : 'Selling price (UGX)'}
+                  type="number"
+                  min="0"
+                  value={importDrafts[correctionRowIndex].sell_price ?? ''}
+                  disabled={!canPrice}
+                  hint={canPrice ? 'Updates the POS price; leave blank to keep the current price.' : 'Price changes require administrator permission.'}
+                  onChange={(event) => updateImportDraft(correctionRowIndex, 'sell_price', event.target.value)}
+                />
+              </div>
+            </section>
           </div>
         </Modal>}
+        {addProductRowIndex !== null && importDrafts[addProductRowIndex] && <ProductModal
+          initialName={importDrafts[addProductRowIndex].name || ''}
+          initialProduct={{
+            base_unit: '',
+            sell_unit: '',
+            sell_to_base: 0,
+            purchase_unit: PRODUCT_UNIT_OPTIONS.find((unit) => unit.toLowerCase() === String(importDrafts[addProductRowIndex].unit || '').trim().toLowerCase()) || '',
+            purchase_to_base: 0,
+          }}
+          products={prodList}
+          categories={productCategories}
+          suppliers={supplierList}
+          canViewCosts={hasPermission('can_view_costs')}
+          canViewProfits={hasPermission('can_view_profits')}
+          canConfigureEfris={isOwner}
+          onCategoryAdded={(category) => setProductCategories((current) => [...current, category].sort((left, right) => left.name.localeCompare(right.name)))}
+          onClose={() => setAddProductRowIndex(null)}
+          onSaved={(product) => {
+            if (!product) {
+              toast('The product was saved, but its catalog record could not be loaded for this purchase row.', 'error');
+              return;
+            }
+            const rowIndex = addProductRowIndex;
+            setProdList((current) => [...current.filter((item) => item.id !== product.id), product].sort((left, right) => left.name.localeCompare(right.name)));
+            matchImportProduct(rowIndex, product);
+            if (manualCorrectionRowIndex !== rowIndex) setManualCorrectionRowIndex(rowIndex);
+            setAddProductRowIndex(null);
+          }}
+        />}
       </div> : <div className="space-y-4">
         {edit ? <>
           <div className="grid grid-cols-2 md:grid-cols-3 gap-3">
@@ -1238,14 +1548,21 @@ function PurchaseForm({ suppliers, products, onClose, onSaved, edit, startImport
                   {l.product && tracksBatch(l.product) && <Input label="Batch / lot no." required value={l.batch_no} onChange={(e) => upd(l.id, { batch_no: e.target.value })} className="md:col-span-2" />}
                   {l.product && tracksManufactureDate(l.product) && <Input label="Manufacturing date" type="date" required value={l.manufacture_date} max={todayKey()} onChange={(e) => upd(l.id, { manufacture_date: e.target.value })} className="md:col-span-2" />}
                   {l.product && tracksExpiry(l.product) && <Input label="Expiry date" type="date" required value={l.expiry_date} min={l.original_expiry && l.original_expiry < todayKey() ? undefined : todayKey()} onChange={(e) => upd(l.id, { expiry_date: e.target.value })} className="md:col-span-2" />}
+                  <div className="col-span-2 md:col-span-12 mt-1 flex flex-wrap items-center justify-between gap-1 rounded-lg border border-blue-100 bg-blue-50 px-3 py-2 text-xs">
+                    <span className="font-semibold uppercase tracking-wide text-blue-900">Supplier delivery</span>
+                    <span className="text-blue-800">Quantity and cost are per the selected received unit.</span>
+                  </div>
                   <Select label="Received in" value={l.unit} disabled={!l.product} onChange={(e) => { const u = e.target.value as UnitKind; const p = l.product; upd(l.id, { unit: u, unit_cost: p?.purchase_price ? String(Math.round(Number(p.purchase_price) * factorOf(p, u, l))) : l.unit_cost }); }} className="md:col-span-2">
                     {l.product ? [...new Map(([...(l.unit === 'saved' ? ['saved'] : []), 'purchase', 'sell', 'base'] as UnitKind[]).map((u) => [unitName(l.product, u, l) + factorOf(l.product, u, l), u])).values()].map((u) => <option key={u} value={u}>{unitName(l.product, u, l)} ({formatNumber(factorOf(l.product, u, l))} {l.product!.base_unit})</option>) : <option>-</option>}
                   </Select>
                   <Input label={`Quantity (${unitName(l.product, l.unit, l) || 'units'})`} type="number" min="0" value={l.quantity} onChange={(e) => upd(l.id, { quantity: nonNeg(e.target.value) })} className="md:col-span-2" hint={l.product && Number(l.quantity) > 0 ? `= ${formatNumber(Number(l.quantity) * f)} ${l.product.base_unit}s` : undefined} />
-                  <Input label={`Cost per ${unitName(l.product, l.unit, l) || 'unit'}`} type="number" min="0" value={l.unit_cost} onChange={(e) => upd(l.id, { unit_cost: nonNeg(e.target.value) })} className="md:col-span-2" hint={l.product && Number(l.unit_cost) > 0 && f > 1 ? `${formatUGX(Number(l.unit_cost) / f)} per ${l.product.base_unit}` : undefined} />
-                  <Input label={`Selling price per ${l.product?.sell_unit || 'sell unit'}`} type="number" min="0" value={l.sell_price} disabled={!canPrice} onChange={(e) => upd(l.id, { sell_price: nonNeg(e.target.value) })} className="md:col-span-2" hint={canPrice ? 'Updates the POS price' : 'Set by an administrator'} />
-                  <Input label={`Min stock (${l.product?.base_unit || 'base'})`} type="number" min="0" value={l.min_stock} onChange={(e) => upd(l.id, { min_stock: nonNeg(e.target.value) })} className="md:col-span-2" />
-                  <div className="md:col-span-2 text-right self-end pb-2"><div className="text-[0.7rem] text-slate-500">Line total</div><div className="font-semibold tabular">{formatUGX(lineTotal(l))}</div></div>
+                  <Input label={`Cost per ${unitName(l.product, l.unit, l) || 'unit'} (UGX)`} type="number" min="0" value={l.unit_cost} onChange={(e) => upd(l.id, { unit_cost: nonNeg(e.target.value) })} className="md:col-span-2" hint={l.product && Number(l.unit_cost) > 0 && f > 1 ? `${formatUGX(Number(l.unit_cost) / f)} per ${l.product.base_unit}` : undefined} />
+                  <div className="col-span-2 md:col-span-12 mt-1 flex flex-wrap items-center justify-between gap-1 rounded-lg border border-emerald-100 bg-emerald-50 px-3 py-2 text-xs">
+                    <span className="font-semibold uppercase tracking-wide text-emerald-900">POS selling price</span>
+                    <span className="text-emerald-800">Optional update, per the configured selling unit.</span>
+                  </div>
+                  <Input label={`Selling price per ${l.product?.sell_unit || 'sell unit'} (UGX)`} type="number" min="0" value={l.sell_price} disabled={!canPrice} onChange={(e) => upd(l.id, { sell_price: nonNeg(e.target.value) })} className="md:col-span-3" hint={canPrice ? 'Updates the POS price; leave the current value to keep it unchanged.' : 'Price changes require administrator permission.'} />
+                  <div className="md:col-span-9 text-right self-end pb-2"><div className="text-[0.7rem] text-slate-500">Line total</div><div className="font-semibold tabular">{formatUGX(lineTotal(l))}</div></div>
                 </div>
                 {l.product && <PackUnits line={l} onUnit={(u, saved) => { const p = l.product!; const f2 = u === 'saved' ? saved!.factor : factorOf(p, u); upd(l.id, { unit: u, saved: u === 'saved' ? saved : l.saved, unit_cost: p.purchase_price ? String(Math.round(Number(p.purchase_price) * f2)) : l.unit_cost && Number(l.unit_cost) > 0 ? String(Math.round((Number(l.unit_cost) / f) * f2)) : l.unit_cost }); }} onPackChanged={(next) => {
                   // Everything that depends on the pack sizes follows: cost per pack, selling price per selling pack, every line of this product.
@@ -1324,18 +1641,6 @@ function PurchaseForm({ suppliers, products, onClose, onSaved, edit, startImport
         <p className="rounded-lg border border-amber-200 bg-amber-50 px-3 py-2 text-sm text-amber-950">Confirming posts stock, supplier balance, and accounting together. Canceling this dialog records no receipt or payment.</p>
       </div>
     </Modal>}
-    {productCreateRow !== null && importDrafts[productCreateRow] && <ProductModal
-      initialName={importDrafts[productCreateRow].name}
-      products={prodList}
-      categories={productCategories}
-      suppliers={suppliers}
-      canViewCosts={canViewCosts}
-      canViewProfits={canViewProfits}
-      canConfigureEfris={isOwner}
-      onCategoryAdded={(category) => setProductCategories((current) => [...current, category].sort((a, b) => a.name.localeCompare(b.name)))}
-      onClose={() => setProductCreateRow(null)}
-      onSaved={() => void refreshAfterProductAdded()}
-    />}
     {supplierCreateOpen && <SupplierModal
       compact
       initialSupplier={{ name: supplierDetection?.candidateName || '', email: supplierDetection?.candidateEmail || '', phone: supplierDetection?.candidatePhone || '', credit_days: 30 }}
