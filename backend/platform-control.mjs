@@ -807,7 +807,7 @@ export function createPlatformControl({ pool, bootstrapSecret, ownerInviteMailer
 
       if (route === '/api/platform/activity' && method === 'GET') {
         const records = await pool.query(
-          `SELECT id, action, tenant_id, created_at
+          `SELECT id, action, tenant_id, created_at, details
            FROM platform_activity
            WHERE action <> ALL($1::text[])
            ORDER BY created_at DESC, id DESC

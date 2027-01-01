@@ -33,7 +33,7 @@ type Overview = {
   emailNotifications?: boolean;
   subscriptionReminders?: { autoSuspend: boolean };
 };
-type ActivityRecord = Overview['activity'][number];
+type ActivityRecord = Overview['activity'][number] & { details?: Record<string, unknown> | null };
 type ActivityCategory = 'all' | 'tenant' | 'owner' | 'subscription' | 'release' | 'settings' | 'other';
 const activityCategoryOf = (action: string): Exclude<ActivityCategory, 'all'> => {
   if (action.startsWith('owner_')) return 'owner';
@@ -2621,12 +2621,20 @@ export function PlatformDashboard() {
                   </div>
                   {visibleActivity.length ? (
                     <ul className="divide-y divide-slate-100">
-                      {visibleActivity.map((item) => (
-                        <li key={item.id} className="flex flex-wrap items-center justify-between gap-x-4 gap-y-1 py-3 text-sm">
-                          <span className="font-medium text-slate-700">{label(item.action)}</span>
+                      {visibleActivity.map((item) => {
+                        const detail = item.action === 'tenant_data_restored' && item.details
+                          ? `Restored ${String(item.details.restoredRecords ?? '?')} records from ${String(item.details.snapshot || 'backup')}${item.details.preRestoreSnapshot ? ` (safety: ${String(item.details.preRestoreSnapshot)})` : ''}`
+                          : '';
+                        return (
+                        <li key={item.id} className="flex flex-wrap items-start justify-between gap-x-4 gap-y-1 py-3 text-sm">
+                          <div>
+                            <span className="font-medium text-slate-700">{label(item.action)}</span>
+                            {detail && <p className="mt-0.5 text-xs text-slate-500">{detail}</p>}
+                          </div>
                           <time className="shrink-0 text-xs text-slate-500">{new Date(item.created_at).toLocaleString()}</time>
                         </li>
-                      ))}
+                        );
+                      })}
                     </ul>
                   ) : <p className="rounded-xl border border-dashed border-slate-200 p-6 text-center text-sm text-slate-500">{activityRecords.length ? 'No activity records match this filter.' : 'No platform activity recorded yet.'}</p>}
                   <p className="mt-3 text-[11px] leading-5 text-slate-500">Service health is live status, not a stored record. Deleting activity never removes platform settings, client orders or subscription reminders that the system still needs.</p>
