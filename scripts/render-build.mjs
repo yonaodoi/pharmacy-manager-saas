@@ -3,7 +3,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 
 const root = process.cwd();
-const zipRelative = process.env.RENDER_UPDATE_ZIP || 'updates/Pharmacy_Manager_update_2026.12.19-R98.11.11.zip';
+const zipRelative = process.env.RENDER_UPDATE_ZIP || 'updates/Pharmacy_Manager_update_2027.01.01-R002.zip';
 const zipPath = path.resolve(root, zipRelative);
 const stageRoot = path.join(root, '.render-update');
 
