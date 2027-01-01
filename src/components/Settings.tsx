@@ -1038,7 +1038,7 @@ function StaffSettings() {
           <Input label="Sign-in username" autoComplete="username" minLength={3} maxLength={30} pattern={'[A-Za-z0-9][A-Za-z0-9._\\x2D]{2,29}'} required value={adminAccountEdit.username} onChange={(event) => setAdminAccountEdit({ ...adminAccountEdit, username: event.target.value })} hint="3-30 letters, numbers, dots, underscores or hyphens." />
           <Input label="Email address" type="email" autoComplete="email" required value={adminAccountEdit.email} onChange={(event) => setAdminAccountEdit({ ...adminAccountEdit, email: event.target.value })} />
           {adminAccountEdit.p.id === user?.id && (adminAccountEdit.newPassword || adminAccountEdit.email.trim().toLowerCase() !== String(adminAccountEdit.p.email || '').trim().toLowerCase() || adminAccountEdit.username.trim().toLowerCase() !== String(adminAccountEdit.p.username || '').trim().toLowerCase()) && <Input label="Current password (to confirm this change)" type="password" autoComplete="current-password" value={adminAccountEdit.currentPassword} onChange={(event) => setAdminAccountEdit({ ...adminAccountEdit, currentPassword: event.target.value })} />}
-          <Input label="New password (optional)" type="password" autoComplete="new-password" value={adminAccountEdit.newPassword} onChange={(event) => setAdminAccountEdit({ ...adminAccountEdit, newPassword: event.target.value })} hint="Leave blank to keep the current password." />
+          <Input label="New password" type="password" autoComplete="new-password" value={adminAccountEdit.newPassword} onChange={(event) => setAdminAccountEdit({ ...adminAccountEdit, newPassword: event.target.value })} />
         </div>
       </Modal>}
       {perms && (
