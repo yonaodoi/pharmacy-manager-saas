@@ -1075,10 +1075,7 @@ export function PlatformDashboard() {
     setRestoreBusy(true);
     setTenantDataError('');
     try {
-      const result = await request<{ ok: boolean; restoredRecords: number; preRestoreSnapshot: string; sourceExportedAt?: string | null }>(`/api/platform/tenants/${tenant.id}/restore`, token, {
-        method: 'POST',
-        body: JSON.stringify({ confirmPharmacyId: typed.trim(), snapshot }),
-      });
+      const result = await request<{ ok: boolean; restoredRecords: number; preRestoreSnapshot: string; sourceExportedAt?: string | null }>(`/api/platform/tenants/${tenant.id}/restore`, token, { confirmPharmacyId: typed.trim(), snapshot }, 'POST');
       await loadTenantBackups(tenant);
       // refresh summary
       const summary = await request<{ summary: Array<{ record_type: string; count: number; latest_at: string | null }> }>(`/api/platform/tenants/${tenant.id}/data`, token);
