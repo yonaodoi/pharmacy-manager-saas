@@ -4817,6 +4817,28 @@ if (!TENANT_SAAS_MODE) {
   setInterval(() => { if (sessionsDirty) saveSessions(); }, 5 * 60 * 1000).unref();
   setInterval(compactAll, 15 * 60 * 1000).unref();
 }
+const ARCHIVE_RETENTION_MS = 48 * 60 * 60 * 1000;
+async function purgeExpiredArchives() {
+  const cutoff = Date.now() - ARCHIVE_RETENTION_MS;
+  if (!TENANT_SAAS_MODE) {
+    for (const store of [RETAIL, WHOLESALE]) {
+      try {
+        openStore(store);
+        const prev = S; S = store;
+        const expired = allRecords().filter((r) => r?.data?.archived_at && Date.parse(String(r.data.archived_at)) < cutoff);
+        if (expired.length) tx(() => { for (const rec of expired) del(rec.table, rec.id); });
+        S = prev;
+      } catch (error) { console.error('Archive purge failed:', error?.message || error); }
+    }
+  }
+  if (platformPool) {
+    try {
+      await platformPool.query(`DELETE FROM tenant_business_records WHERE (data->>'archived_at') IS NOT NULL AND (data->>'archived_at') <> '' AND ((data->>'archived_at')::timestamptz < now() - interval '48 hours')`);
+    } catch (error) { console.error('Hosted archive purge failed:', error?.message || error); }
+  }
+}
+setInterval(() => { void purgeExpiredArchives(); }, 60 * 60 * 1000).unref?.();
+void purgeExpiredArchives();
 const shutdown = () => { try { if (!TENANT_SAAS_MODE) { compactAll(); if (sessionsDirty) saveSessions(); } } catch (e) { console.error(e.message); } process.exit(0); };
 process.on('SIGINT', shutdown);
 process.on('SIGTERM', shutdown);
