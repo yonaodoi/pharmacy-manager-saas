@@ -9,7 +9,6 @@ import { useAuth } from '@/lib/auth';
 import { formatPhone } from '@/lib/phone';
 import { adminCreateStaff, adminDeleteUser, adminResetPassword } from '@/lib/admin';
 import { InstallAppCard } from '@/components/Updates';
-import { MainAdmin } from '@/components/MainAdmin';
 import { TailscalePanel, ConnectDevicesCard, DeviceAccessCard } from '@/components/Network';
 import { ThemePicker } from '@/components/ThemePicker';
 import { AboutCard } from '@/components/Vendor';
@@ -24,38 +23,24 @@ import { Bell, FolderOpen, Folder, ArrowUp, Clock } from 'lucide-react';
 import { takeAuditTarget } from '@/lib/auditTarget';
 import { DEFAULT_PRINT_ITEMS_PER_PAGE, isValidPrintItemsPerPage, normalizePrintItemsPerPage } from '@/lib/invoiceLayout';
 
-type Tab = 'business' | 'security' | 'reports' | 'staff' | 'backup' | 'network' | 'admin' | 'appearance' | 'about';
+type Tab = 'business' | 'security' | 'reports' | 'staff' | 'backup' | 'network' | 'appearance' | 'about';
 export function Settings({ initialTab }: { initialTab?: Tab } = {}) {
   const { adminCan, isOwner, profile } = useAuth();
   const localMainComputer = typeof window !== 'undefined' && ['localhost', '127.0.0.1', '::1'].includes(window.location.hostname.toLowerCase());
   const localTailscaleAccess = profile?.role === 'admin' && localMainComputer;
-  const allowed = useMemo<Record<Tab, boolean>>(() => ({ business: adminCan('admin_settings'), security: adminCan('admin_settings'), reports: adminCan('admin_letterhead'), staff: profile?.role === 'admin', backup: adminCan('admin_backups'), network: adminCan('admin_network') || adminCan('admin_device_access') || localTailscaleAccess, admin: isOwner, appearance: true, about: true }), [adminCan, isOwner, localTailscaleAccess, profile?.role]);
+  const allowed = useMemo<Record<Tab, boolean>>(() => ({ business: adminCan('admin_settings'), security: adminCan('admin_settings'), reports: adminCan('admin_letterhead'), staff: profile?.role === 'admin', backup: adminCan('admin_backups'), network: adminCan('admin_network') || adminCan('admin_device_access') || localTailscaleAccess, appearance: true, about: true }), [adminCan, localTailscaleAccess, profile?.role]);
   const firstTab = useMemo(() => (Object.keys(allowed) as Tab[]).find((t) => allowed[t]) || 'appearance', [allowed]);
   // Opens on the tab asked for (Update ready), else the one last used, also after switching Retail / Wholesale.
   const [tab, setTabState] = useState<Tab>(() => {
     if (initialTab && allowed[initialTab]) return initialTab;
     try {
-      const requested = (sessionStorage.getItem('pm-settings-tab') || sessionStorage.getItem('pm-settings-tab-last')) as Tab | 'updates' | null;
+      const requested = (sessionStorage.getItem('pm-settings-tab') || sessionStorage.getItem('pm-settings-tab-last')) as Tab | null;
       sessionStorage.removeItem('pm-settings-tab');
-      if (requested === 'updates') {
-        sessionStorage.setItem('pm-mainadmin-tab', 'updates');
-        return allowed.admin ? 'admin' : firstTab;
-      }
       if (requested && allowed[requested]) return requested;
     } catch { /* ignore */ }
     return firstTab;
   });
   const setTab = useCallback((t: Tab) => { setTabState(t); try { sessionStorage.setItem('pm-settings-tab-last', t); } catch { /* ignore */ } }, []);
-  useEffect(() => {
-    const openAdminUpdates = () => {
-      if (allowed.admin) {
-        try { sessionStorage.setItem('pm-mainadmin-tab', 'updates'); } catch { /* ignore */ }
-        setTabState('admin');
-      }
-    };
-    window.addEventListener('pm-open-admin-updates', openAdminUpdates);
-    return () => window.removeEventListener('pm-open-admin-updates', openAdminUpdates);
-  }, [allowed.admin]);
   useEffect(() => {
     const target = takeAuditTarget('settings');
     if (!target) return;
@@ -72,7 +57,7 @@ export function Settings({ initialTab }: { initialTab?: Tab } = {}) {
   return (
     <div>
       <PageHeader title={getMode() === 'wholesale' ? 'Admin Controls - Wholesale' : 'Admin Controls'} subtitle="One place for authorized business, staff, security, integrations, backup, network, and system controls." />
-      <Tabs tabs={[{ id: 'business', label: 'Business', hidden: !allowed.business }, { id: 'security', label: 'Security & sign-out', hidden: !allowed.security }, { id: 'reports', label: 'Reports & letterhead', hidden: !allowed.reports }, { id: 'staff', label: 'Staff & access', hidden: !allowed.staff }, { id: 'backup', label: 'Backups', hidden: !allowed.backup }, { id: 'network', label: 'Network & VPN', hidden: !allowed.network }, { id: 'admin', label: 'Main Administrator Only', hidden: !allowed.admin }, { id: 'appearance', label: 'Appearance' }, { id: 'about', label: 'About & support' }]} value={show} onChange={setTab} />
+      <Tabs tabs={[{ id: 'business', label: 'Business', hidden: !allowed.business }, { id: 'security', label: 'Security & sign-out', hidden: !allowed.security }, { id: 'reports', label: 'Reports & letterhead', hidden: !allowed.reports }, { id: 'staff', label: 'Staff & access', hidden: !allowed.staff }, { id: 'backup', label: 'Backups', hidden: !allowed.backup }, { id: 'network', label: 'Network & VPN', hidden: !allowed.network }, { id: 'appearance', label: 'Appearance' }, { id: 'about', label: 'About & support' }]} value={show} onChange={setTab} />
       {show === 'business' && <BusinessSettings />}
       {show === 'security' && <SecuritySettings />}
       {show === 'reports' && <ReportSettings />}
@@ -83,7 +68,6 @@ export function Settings({ initialTab }: { initialTab?: Tab } = {}) {
         {(adminCan('admin_network') || localTailscaleAccess) && <CollapsibleSection id="settings-network-tailscale" title="Tailscale VPN" subtitle="Secure access from outside the pharmacy network"><TailscalePanel /></CollapsibleSection>}
         {adminCan('admin_device_access') && <CollapsibleSection id="settings-network-device-access" title="Device access" subtitle="Review and manage browsers that can use this pharmacy"><DeviceAccessCard /></CollapsibleSection>}
       </div>}
-      {show === 'admin' && <MainAdmin embedded />}
       {show === 'appearance' && <div className="grid grid-cols-1 xl:grid-cols-2 gap-4 items-start"><ThemePicker /><div className="space-y-4"><GlobalFeedbackSoundCard /><NotificationsCard /><AppearanceSettings /><CollapsibleSection id="settings-appearance-install-app" title="Install app" subtitle="Add Pharmacy Manager to this device" defaultOpen={false}><InstallAppCard /></CollapsibleSection></div></div>}
       {show === 'about' && <div className="w-full max-w-5xl"><AboutCard version={version} /></div>}
     </div>
