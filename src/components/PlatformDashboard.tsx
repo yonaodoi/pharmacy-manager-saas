@@ -2641,7 +2641,23 @@ export function PlatformDashboard() {
             {tenantDataLoading && <div className="flex items-center gap-2 py-6 text-sm text-slate-500"><Loader2 size={16} className="animate-spin" />Loading…</div>}
             {!tenantDataLoading && !tenantDataType && (
               <div>
-                <p className="mb-3 text-sm text-slate-600">Stored record types for this pharmacy (read-only).</p>
+                <div className="mb-3 flex flex-wrap items-center justify-between gap-2">
+                  <p className="text-sm text-slate-600">Stored record types for this pharmacy (read-only).</p>
+                  <button type="button" className={secondaryButtonClass} disabled={!tenantDataSummary.length} onClick={async () => {
+                    if (!dataTenant) return;
+                    setTenantDataLoading(true); setTenantDataError('');
+                    try {
+                      const all: Record<string, unknown[]> = {};
+                      for (const row of tenantDataSummary) {
+                        const result = await request<{ records: Array<{ record_id: string; updated_at: string | null; data: unknown }> }>(`/api/platform/tenants/${dataTenant.id}/data/${encodeURIComponent(row.record_type)}`, token);
+                        all[row.record_type] = result.records || [];
+                      }
+                      const blob = new Blob([JSON.stringify({ exportedAt: new Date().toISOString(), tenant: { id: dataTenant.id, pharmacy_id: dataTenant.pharmacy_id, name: dataTenant.name }, data: all }, null, 2)], { type: 'application/json' });
+                      const a = document.createElement('a'); a.href = URL.createObjectURL(blob); a.download = `${dataTenant.pharmacy_id}-all-data.json`; a.click(); URL.revokeObjectURL(a.href);
+                    } catch (cause) { setTenantDataError(cause instanceof Error ? cause.message : String(cause)); }
+                    finally { setTenantDataLoading(false); }
+                  }}><Download size={14} />Download all JSON</button>
+                </div>
                 <div className="overflow-x-auto rounded-xl border border-slate-200">
                   <table className="w-full text-left text-sm">
                     <thead className="border-b border-slate-200 bg-slate-50 text-xs uppercase tracking-wide text-slate-500"><tr><th className="px-3 py-2">Record type</th><th className="px-3 py-2">Count</th><th className="px-3 py-2">Last updated</th><th className="px-3 py-2">Action</th></tr></thead>
