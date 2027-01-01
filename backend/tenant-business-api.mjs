@@ -2,8 +2,18 @@ import crypto from 'node:crypto';
 import { isBusinessRecordType } from './business-record-types.mjs';
 
 const PRIVATE_RECORD_TYPES = new Set(['local_users', 'till_devices']);
+const WRITABLE_RECORD_TYPES = new Set(['categories', 'products', 'batches']);
 const CATEGORY_FIELDS = new Set(['name', 'medicine_class']);
 const MEDICINE_CLASSES = new Set(['otc', 'pom', 'mixed']);
+const PRODUCT_FIELDS = new Set([
+  'name', 'generic_name', 'brand_name', 'category_id', 'base_unit', 'sell_unit', 'purchase_unit',
+  'purchase_price', 'sell_price', 'min_stock', 'track_expiry', 'track_batch', 'track_manufacture_date',
+  'item_type', 'status', 'prescription', 'controlled', 'is_otc',
+]);
+const PRODUCT_STATUSES = new Set(['active', 'inactive', 'blocked', 'discontinued']);
+const ITEM_TYPES = new Set(['medicine', 'supply', 'device', 'cosmetic', 'other']);
+const BATCH_FIELDS = new Set(['product_id', 'batch_no', 'manufacture_date', 'expiry_date', 'quantity_base', 'purchase_cost', 'received_at']);
+const DATE_ONLY = /^\d{4}-\d{2}-\d{2}$/;
 const RELATIONS = {
   products: { category: { table: 'categories', fk: 'category_id' }, supplier: { table: 'suppliers', fk: 'supplier_id' } },
   batches: { product: { table: 'products', fk: 'product_id' }, supplier: { table: 'suppliers', fk: 'supplier_id' } },
@@ -109,6 +119,150 @@ function validateCategoryFields(value) {
   return result;
 }
 
+function textValue(value, label, { max = 120, required = false } = {}) {
+  if (value == null || value === '') {
+    if (required) throw queryError(`${label} is required.`);
+    return null;
+  }
+  if (typeof value !== 'string') throw queryError(`${label} must be text.`);
+  const text = value.trim().replace(/\s+/g, ' ');
+  if (!text) {
+    if (required) throw queryError(`${label} is required.`);
+    return null;
+  }
+  if (text.length > max) throw queryError(`${label} must be at most ${max} characters.`);
+  return text;
+}
+
+function numberValue(value, label, { min = 0, required = false } = {}) {
+  if (value == null || value === '') {
+    if (required) throw queryError(`${label} is required.`);
+    return null;
+  }
+  const number = typeof value === 'number' ? value : Number(value);
+  if (!Number.isFinite(number) || number < min) throw queryError(`${label} must be a number of at least ${min}.`);
+  return number;
+}
+
+function dateValue(value, label) {
+  if (value == null || value === '') return null;
+  if (typeof value !== 'string' || !DATE_ONLY.test(value)) throw queryError(`${label} must be a date like 2026-12-31.`);
+  const parsed = new Date(`${value}T00:00:00Z`);
+  if (Number.isNaN(parsed.getTime()) || parsed.toISOString().slice(0, 10) !== value) throw queryError(`${label} is not a valid date.`);
+  return value;
+}
+
+function validateProductFields(value) {
+  if (!value || typeof value !== 'object' || Array.isArray(value)) throw queryError('Product data must be an object.');
+  const unsupported = Object.keys(value).filter((key) => !PRODUCT_FIELDS.has(key) && !['id', 'created_at', 'updated_at'].includes(key));
+  if (unsupported.length) throw queryError(`Unsupported product field: ${unsupported[0]}.`);
+  const has = (key) => Object.prototype.hasOwnProperty.call(value, key);
+  const result = {};
+  if (has('name')) result.name = textValue(value.name, 'Product name', { max: 200, required: true });
+  for (const [key, label, max] of [
+    ['generic_name', 'Generic name', 200], ['brand_name', 'Brand name', 160],
+    ['base_unit', 'Base unit', 30], ['sell_unit', 'Selling unit', 30], ['purchase_unit', 'Purchase unit', 30],
+  ]) {
+    if (has(key)) result[key] = textValue(value[key], label, { max });
+  }
+  if (has('category_id')) {
+    if (value.category_id == null || value.category_id === '') result.category_id = null;
+    else if (typeof value.category_id === 'string' && value.category_id.length <= 255) result.category_id = value.category_id;
+    else throw queryError('Choose a valid category.');
+  }
+  for (const [key, label] of [['purchase_price', 'Purchase price'], ['sell_price', 'Selling price'], ['min_stock', 'Minimum stock']]) {
+    if (has(key)) result[key] = numberValue(value[key], label, { min: 0 });
+  }
+  for (const [key, label] of [
+    ['track_expiry', 'Track expiry'], ['track_batch', 'Track batch'], ['track_manufacture_date', 'Track manufacture date'],
+    ['prescription', 'Prescription only'], ['controlled', 'Controlled medicine'], ['is_otc', 'Over the counter'],
+  ]) {
+    if (has(key)) {
+      if (typeof value[key] !== 'boolean') throw queryError(`${label} must be true or false.`);
+      result[key] = value[key];
+    }
+  }
+  if (has('item_type')) {
+    if (!ITEM_TYPES.has(value.item_type)) throw queryError('Choose a valid item type.');
+    result.item_type = value.item_type;
+  }
+  if (has('status')) {
+    if (!PRODUCT_STATUSES.has(value.status)) throw queryError('Choose a valid product status.');
+    result.status = value.status;
+  }
+  if (!Object.keys(result).length) throw queryError('Provide product details to save.');
+  return result;
+}
+
+function buildNewProduct(id, fields) {
+  const now = new Date().toISOString();
+  const baseUnit = fields.base_unit || 'unit';
+  const trackExpiry = fields.track_expiry ?? true;
+  return {
+    id,
+    name: fields.name,
+    generic_name: fields.generic_name ?? null,
+    brand_name: fields.brand_name ?? null,
+    category_id: fields.category_id ?? null,
+    base_unit: baseUnit,
+    sell_unit: fields.sell_unit || baseUnit,
+    purchase_unit: fields.purchase_unit || baseUnit,
+    sell_to_base: 1,
+    purchase_to_base: 1,
+    purchase_price: fields.purchase_price ?? 0,
+    sell_price: fields.sell_price ?? 0,
+    min_stock: fields.min_stock ?? 0,
+    reorder_qty: 0,
+    track_expiry: trackExpiry,
+    track_batch: fields.track_batch ?? trackExpiry,
+    track_manufacture_date: fields.track_manufacture_date ?? trackExpiry,
+    item_type: fields.item_type || 'medicine',
+    status: fields.status || 'active',
+    prescription: fields.prescription ?? false,
+    controlled: fields.controlled ?? false,
+    is_otc: fields.is_otc ?? !(fields.prescription ?? false),
+    created_at: now,
+    updated_at: now,
+  };
+}
+
+function validateBatchFields(value) {
+  if (!value || typeof value !== 'object' || Array.isArray(value)) throw queryError('Stock batch data must be an object.');
+  const unsupported = Object.keys(value).filter((key) => !BATCH_FIELDS.has(key) && !['id', 'created_at'].includes(key));
+  if (unsupported.length) throw queryError(`Unsupported stock batch field: ${unsupported[0]}.`);
+  const productId = value.product_id;
+  if (typeof productId !== 'string' || !productId.trim() || productId.length > 255) throw queryError('Choose a product for this stock.');
+  const quantity = numberValue(value.quantity_base, 'Quantity', { min: 0, required: true });
+  if (!(quantity > 0)) throw queryError('Quantity must be greater than zero.');
+  return {
+    product_id: productId,
+    batch_no: textValue(value.batch_no, 'Batch number', { max: 60 }) || '',
+    manufacture_date: dateValue(value.manufacture_date, 'Manufacture date'),
+    expiry_date: dateValue(value.expiry_date, 'Expiry date'),
+    quantity_base: quantity,
+    purchase_cost: numberValue(value.purchase_cost, 'Purchase cost', { min: 0 }) ?? 0,
+  };
+}
+
+async function writeAudit(records, context, action, entity, entityId, details) {
+  const auditId = crypto.randomUUID();
+  await records.put('audit_log', auditId, {
+    id: auditId, user_id: context.userId, action, entity,
+    entity_id: String(entityId), details, created_at: new Date().toISOString(),
+  });
+}
+
+async function returnChanges(records, recordType, changes, body) {
+  if (!body.returning) return null;
+  if (body.single === 'single' && changes.length !== 1) throw queryError(`Expected one ${recordType} record, found ${changes.length}.`);
+  if (body.single === 'maybeSingle' && changes.length > 1) throw queryError(`Expected at most one ${recordType} record.`);
+  const selection = typeof body.select === 'string' ? body.select : '*';
+  const cache = new Map([[recordType, changes]]);
+  const projected = await Promise.all(changes.map((row) => projectRow(row, recordType, selection, records, cache)));
+  if (body.single === 'single' || body.single === 'maybeSingle') return projected[0] ?? null;
+  return projected;
+}
+
 export function createTenantBusinessApi(store) {
   return Object.freeze({
     async handleQuery(context, body) {
@@ -116,7 +270,7 @@ export function createTenantBusinessApi(store) {
       if (!isBusinessRecordType(recordType)) throw Object.assign(new Error(`Unknown tenant record type: ${recordType}`), { status: 400, code: 'unknown_record_type' });
       if (PRIVATE_RECORD_TYPES.has(recordType)) throw Object.assign(new Error('This record type is not available through the tenant business API.'), { status: 403, code: 'private_record_type' });
       const action = body?.action || 'select';
-      if (action !== 'select' && recordType !== 'categories') throw queryError(
+      if (action !== 'select' && !WRITABLE_RECORD_TYPES.has(recordType)) throw queryError(
         'Writes for this pharmacy record type are not enabled until its workflow migration is complete.',
         'tenant_business_write_disabled',
         503,
@@ -143,11 +297,7 @@ export function createTenantBusinessApi(store) {
               const saved = { ...fields, id, created_at: new Date().toISOString(), updated_at: new Date().toISOString() };
               await records.put('categories', id, saved);
               changes.push(saved);
-              const auditId = crypto.randomUUID();
-              await records.put('audit_log', auditId, {
-                id: auditId, user_id: context.userId, action: 'create', entity: 'categories',
-                entity_id: id, details: { name: saved.name }, created_at: new Date().toISOString(),
-              });
+              await writeAudit(records, context, 'create', 'categories', id, { name: saved.name });
             }
           } else {
             const filters = Array.isArray(body.filters) ? body.filters : [];
@@ -169,22 +319,84 @@ export function createTenantBusinessApi(store) {
               changedNames.add(normalizedName);
               await records.put('categories', old.id, saved);
               changes.push(saved);
-              const auditId = crypto.randomUUID();
-              await records.put('audit_log', auditId, {
-                id: auditId, user_id: context.userId, action: 'update', entity: 'categories',
-                entity_id: String(old.id), details: { name: saved.name }, created_at: new Date().toISOString(),
-              });
+              await writeAudit(records, context, 'update', 'categories', old.id, { name: saved.name });
             }
           }
-          if (!body.returning) return null;
-          if (body.single === 'single' && changes.length !== 1) throw queryError(`Expected one category record, found ${changes.length}.`);
-          if (body.single === 'maybeSingle' && changes.length > 1) throw queryError('Expected at most one category record.');
-          const selection = typeof body.select === 'string' ? body.select : '*';
-          const cache = new Map([['categories', changes]]);
-          const projected = await Promise.all(changes.map((row) => projectRow(row, 'categories', selection, records, cache)));
-          if (body.single === 'single' || body.single === 'maybeSingle') return projected[0] ?? null;
-          return projected;
+          return returnChanges(records, 'categories', changes, body);
         }
+
+        if (recordType === 'products' && ['insert', 'update'].includes(action)) {
+          const existing = await records.select('products', { limit: 5000 });
+          const categories = await records.select('categories', { limit: 5000 });
+          const changes = [];
+          if (action === 'insert') {
+            const payloads = Array.isArray(body.payload) ? body.payload : [body.payload];
+            if (!payloads.length || payloads.length > 500) throw queryError('A product save must contain 1 to 500 records.');
+            for (const payload of payloads) {
+              const fields = validateProductFields(payload);
+              if (!fields.name) throw queryError('Product name is required.');
+              if (fields.category_id != null && !categories.some((category) => String(category.id) === fields.category_id)) {
+                throw queryError('Choose an existing category.');
+              }
+              const id = payload.id == null ? crypto.randomUUID() : String(payload.id);
+              if (existing.some((product) => String(product.id) === id) || changes.some((product) => product.id === id)) {
+                throw queryError('A product with this ID already exists.', 'duplicate_record', 409);
+              }
+              const saved = buildNewProduct(id, fields);
+              await records.put('products', id, saved);
+              changes.push(saved);
+              await writeAudit(records, context, 'create', 'products', id, { name: saved.name });
+            }
+          } else {
+            const filters = Array.isArray(body.filters) ? body.filters : [];
+            if (!filters.length) throw queryError('Choose a product before updating it.');
+            const targets = existing.filter((row) => filters.every((filter) => {
+              if (filter.op === 'eq') return row[filter.field] === filter.value;
+              if (filter.op === 'is' && filter.value === null) return row[filter.field] == null;
+              return false;
+            }));
+            if (targets.length > 500) throw queryError('Update no more than 500 products at a time.');
+            const patch = validateProductFields(body.payload);
+            if (patch.category_id != null && !categories.some((category) => String(category.id) === patch.category_id)) {
+              throw queryError('Choose an existing category.');
+            }
+            for (const old of targets) {
+              const saved = { ...old, ...patch, id: old.id, updated_at: new Date().toISOString() };
+              await records.put('products', old.id, saved);
+              changes.push(saved);
+              await writeAudit(records, context, 'update', 'products', old.id, { name: saved.name });
+            }
+          }
+          return returnChanges(records, 'products', changes, body);
+        }
+
+        if (recordType === 'batches' && action === 'insert') {
+          const payloads = Array.isArray(body.payload) ? body.payload : [body.payload];
+          if (!payloads.length || payloads.length > 500) throw queryError('A stock batch save must contain 1 to 500 records.');
+          const products = await records.select('products', { limit: 5000 });
+          const existing = await records.select('batches', { limit: 5000 });
+          const changes = [];
+          for (const payload of payloads) {
+            const fields = validateBatchFields(payload);
+            const product = products.find((row) => String(row.id) === fields.product_id);
+            if (!product) throw queryError('Choose an existing product.');
+            if (product.track_expiry !== false && !fields.expiry_date) throw queryError('Enter the expiry date for this stock.');
+            const id = payload.id == null ? crypto.randomUUID() : String(payload.id);
+            if (existing.some((batch) => String(batch.id) === id) || changes.some((batch) => batch.id === id)) {
+              throw queryError('A stock batch with this ID already exists.', 'duplicate_record', 409);
+            }
+            const now = new Date().toISOString();
+            const saved = {
+              id, ...fields, status: 'active',
+              received_at: fields.received_at || now, created_at: now,
+            };
+            await records.put('batches', id, saved);
+            changes.push(saved);
+            await writeAudit(records, context, 'create', 'batches', id, { product_id: saved.product_id, quantity_base: saved.quantity_base });
+          }
+          return returnChanges(records, 'batches', changes, body);
+        }
+
         if (action !== 'select') throw queryError(
           action === 'delete' ? 'Permanent business-record deletion is disabled; use the archive workflow.' : 'This pharmacy operation is not supported.',
           'tenant_business_write_disabled',
@@ -199,7 +411,7 @@ export function createTenantBusinessApi(store) {
           throw Object.assign(new Error(`Expected one ${recordType} record, found ${rows.length}.`), { status: 400, code: 'single_record_mismatch' });
         }
         if (body?.single === 'maybeSingle' && rows.length > 1) {
-          throw Object.assign(new Error(`Expected at most one ${recordType} record.`), { status: 400, code: 'single_record_mismatch' });
+          throw Object.assign(new Error(`Expected at most one ${recordType} record, found ${rows.length}.`), { status: 400, code: 'single_record_mismatch' });
         }
         const cache = new Map([[recordType, rows]]);
         const selection = typeof body?.select === 'string' ? body.select : '*';
