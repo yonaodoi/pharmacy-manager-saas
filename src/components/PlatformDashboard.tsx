@@ -714,6 +714,7 @@ export function PlatformDashboard() {
   const [inviteNotice, setInviteNotice] = useState<{ tenantId: string; email: string; expiresInDays: number; reinvited: boolean } | null>(null);
   const [planNotice, setPlanNotice] = useState<{ tenantId: string; kind: 'success' | 'error'; message: string } | null>(null);
   const [savingPlanTenantId, setSavingPlanTenantId] = useState<string | null>(null);
+  const [deletingTenantId, setDeletingTenantId] = useState<string | null>(null);
   const [copiedKey, setCopiedKey] = useState<string | null>(null);
   const [tokenTenant, setTokenTenant] = useState<Tenant | null>(null);
   const [issuedToken, setIssuedToken] = useState<{ tenantName: string; token: string; label: string } | null>(null);
@@ -751,6 +752,8 @@ export function PlatformDashboard() {
   const togglePharmacyExpanded = (tenantId: string) => setExpandedPharmacyIds((ids) => ids.includes(tenantId) ? ids.filter((id) => id !== tenantId) : [...ids, tenantId]);
   const [expandedOrderIds, setExpandedOrderIds] = useState<string[]>([]);
   const [intakeOpen, setIntakeOpen] = useState(true);
+  const [showReminders, setShowReminders] = useState(false);
+  const [showStatus, setShowStatus] = useState(false);
   const toggleOrderExpanded = (orderId: string) => setExpandedOrderIds((ids) => ids.includes(orderId) ? ids.filter((id) => id !== orderId) : [...ids, orderId]);
 
   const load = useCallback(async (sessionToken: string) => {
@@ -997,6 +1000,23 @@ export function PlatformDashboard() {
       setNotice(`${tenant.name} is now ${status === 'active' ? 'active' : 'suspended'}.`);
       await load(token);
     } catch (cause) { setError(cause instanceof Error ? cause.message : String(cause)); }
+  };
+
+  const deleteTenant = async (tenant: Tenant) => {
+    if (tenant.status !== 'suspended') {
+      setError('Suspend the tenant before deleting it.');
+      return;
+    }
+    const confirmed = window.confirm(`Delete "${tenant.name}" (${tenant.pharmacy_id}) permanently? This removes the tenant account, owner access, and stored tenant data. This cannot be undone.`);
+    if (!confirmed) return;
+    setDeletingTenantId(tenant.id);
+    setError(''); setNotice('');
+    try {
+      await request(`/api/platform/tenants/${tenant.id}`, token, null, 'DELETE');
+      setNotice(`${tenant.name} was deleted.`);
+      await load(token);
+    } catch (cause) { setError(cause instanceof Error ? cause.message : String(cause)); }
+    finally { setDeletingTenantId(null); }
   };
 
   const savePlan = async (event: FormEvent<HTMLFormElement>, tenant: Tenant) => {
@@ -1413,9 +1433,9 @@ export function PlatformDashboard() {
     finally { setDeletingActivity(false); }
   };
   const attentionItems = [
-    { key: 'suspended', label: 'Suspended pharmacies', detail: 'Review access before reactivating a workspace.', count: suspendedCount, tone: 'bg-red-50 text-red-700', onClick: () => { setPharmacyFilter('suspended'); navigate('pharmacies'); } },
-    { key: 'owners', label: 'Owners not yet active', detail: 'Invite or reinvite owners so they can sign in.', count: ownersAwaitingCount, tone: 'bg-amber-50 text-amber-700', onClick: () => { setPharmacyFilter('all'); navigate('pharmacies'); } },
-    { key: 'orders', label: 'Open client orders', detail: 'New or in-progress requests from Nayotec clients.', count: openOrders, tone: 'bg-sky-50 text-sky-700', onClick: () => { setOrderFilter('all'); navigate('orders'); } },
+    { key: 'suspended', label: 'Suspended pharmacies', detail: 'Paused accounts.', count: suspendedCount, tone: 'bg-red-50 text-red-700', onClick: () => { setPharmacyFilter('suspended'); navigate('pharmacies'); } },
+    { key: 'owners', label: 'Owners not active', detail: 'Need invite or activation.', count: ownersAwaitingCount, tone: 'bg-amber-50 text-amber-700', onClick: () => { setPharmacyFilter('all'); navigate('pharmacies'); } },
+    { key: 'orders', label: 'Open client orders', detail: 'New or in-progress requests.', count: openOrders, tone: 'bg-sky-50 text-sky-700', onClick: () => { setOrderFilter('all'); navigate('orders'); } },
   ];
 
   return (
@@ -1516,7 +1536,7 @@ export function PlatformDashboard() {
 
               <div className="mb-4 flex items-start gap-2.5 rounded-2xl border border-teal-200/80 bg-teal-50/60 p-3.5 text-xs leading-5 text-teal-950 sm:text-sm">
                 <ShieldCheck size={18} className="mt-0.5 shrink-0 text-teal-700" />
-                <p><strong>Control plane.</strong> This dashboard manages tenant metadata, package labels, invitations and subscription tokens. Owners can already open their business workspace at <code className="rounded bg-teal-100/80 px-1 py-0.5 font-mono text-[12px]">/tenant</code> to view their inventory and manage categories; stock-moving workflows and billing enforcement are not enabled here yet.</p>
+                <p><strong>Admin control panel.</strong> Manage pharmacies, owners, tokens, and client orders. Owners use <code className="rounded bg-teal-100/80 px-1 py-0.5 font-mono text-[12px]">/tenant</code> for their workspace.</p>
               </div>
 
               <section className="mb-4 grid gap-3 sm:grid-cols-2 xl:grid-cols-4" aria-label="Platform summary">
@@ -1538,15 +1558,18 @@ export function PlatformDashboard() {
               </section>
               <div className="grid gap-4 xl:grid-cols-[minmax(0,1.15fr)_minmax(0,0.85fr)]">
                 <div className="space-y-4">
-                  <section className="rounded-2xl border border-slate-200/80 bg-white p-4 shadow-sm sm:p-5">
-                    <div className="mb-4 flex items-start justify-between gap-3">
+                  <details open className="group rounded-2xl border border-slate-200/80 bg-white p-4 shadow-sm sm:p-5">
+                    <summary className="flex cursor-pointer list-none items-start justify-between gap-3 [&::-webkit-details-marker]:hidden">
                       <div>
                         <h2 className="text-base font-bold tracking-tight text-slate-950">Needs attention</h2>
-                        <p className="mt-0.5 text-xs text-slate-500">Items that may need a quick follow-up.</p>
+                        <p className="mt-0.5 text-xs text-slate-500">Quick follow-ups.</p>
                       </div>
-                      <span className="rounded-full bg-slate-100 px-2.5 py-1 text-[11px] font-semibold text-slate-600">{attentionItems.filter((item) => item.count > 0).length} open</span>
-                    </div>
-                    <div className="space-y-2">
+                      <span className="flex items-center gap-2">
+                        <span className="rounded-full bg-slate-100 px-2.5 py-1 text-[11px] font-semibold text-slate-600">{attentionItems.filter((item) => item.count > 0).length} open</span>
+                        <ChevronDown size={16} className="mt-0.5 text-slate-400 transition-transform group-open:rotate-180" />
+                      </span>
+                    </summary>
+                    <div className="mt-4 space-y-2">
                       {attentionItems.map((item) => (
                         <button key={item.key} type="button" onClick={item.onClick} disabled={item.count === 0} className="flex w-full items-center justify-between gap-3 rounded-xl border border-slate-200 px-4 py-3 text-left transition enabled:hover:border-teal-300 enabled:hover:bg-teal-50/30 disabled:cursor-default disabled:border-slate-100 disabled:bg-slate-50/50">
                           <span className="flex min-w-0 items-center gap-3">
@@ -1559,9 +1582,9 @@ export function PlatformDashboard() {
                           <ArrowRight size={15} className={`shrink-0 ${item.count > 0 ? 'text-slate-400' : 'text-slate-200'}`} />
                         </button>
                       ))}
-                      {attentionItems.every((item) => item.count === 0) && <p className="rounded-xl border border-dashed border-slate-200 p-4 text-center text-sm text-slate-500">Everything looks clear. No suspended pharmacies, pending owner invitations or open client orders.</p>}
+                      {attentionItems.every((item) => item.count === 0) && <p className="rounded-xl border border-dashed border-slate-200 p-4 text-center text-sm text-slate-500">All clear.</p>}
                     </div>
-                  </section>
+                  </details>
 
                   <section className="rounded-2xl border border-slate-200/80 bg-white p-4 shadow-sm sm:p-5">
                     <div className="mb-3 flex items-start justify-between gap-3">
@@ -1586,67 +1609,77 @@ export function PlatformDashboard() {
 
                 <div className="space-y-4">
                   <section className="rounded-2xl border border-slate-200/80 bg-white p-4 shadow-sm sm:p-5">
-                    <div className="mb-4 flex items-start justify-between gap-3">
+                    <button type="button" onClick={() => setShowStatus((v) => !v)} className="flex w-full items-start justify-between gap-3 text-left">
                       <div>
                         <h2 className="text-base font-bold tracking-tight text-slate-950">Platform status</h2>
-                        <p className="mt-0.5 text-xs text-slate-500">Core services and deployment readiness.</p>
+                        <p className="mt-0.5 text-xs text-slate-500">Services and deployment.</p>
                       </div>
-                      <span className={`inline-flex items-center gap-1.5 rounded-full px-2.5 py-1 text-[11px] font-semibold ring-1 ring-inset ${overview ? 'bg-emerald-50 text-emerald-700 ring-emerald-200' : 'bg-slate-100 text-slate-600 ring-slate-200'}`}><span className={`h-1.5 w-1.5 rounded-full ${overview ? 'bg-emerald-500' : 'bg-slate-400'}`} />{overview ? 'Operational' : 'Checking'}</span>
-                    </div>
-                    <dl className="divide-y divide-slate-100 text-sm">
-                      <div className="flex items-center justify-between gap-3 py-3">
-                        <dt className="flex items-center gap-2 text-slate-600"><Database size={15} className="text-slate-400" />Control-plane database</dt>
-                        <dd className={`font-semibold ${overview ? 'text-emerald-700' : 'text-slate-500'}`}>{overview ? 'Connected' : 'Checking…'}</dd>
-                      </div>
-                      <div className="flex items-center justify-between gap-3 py-3">
-                        <dt className="flex items-center gap-2 text-slate-600"><Mail size={15} className="text-slate-400" />Email delivery</dt>
-                        <dd className={`font-semibold ${overview?.emailNotifications === false ? 'text-amber-700' : overview ? 'text-emerald-700' : 'text-slate-500'}`}>{overview ? (overview.emailNotifications === false ? 'Not configured' : 'Configured') : 'Checking…'}</dd>
-                      </div>
-                      <div className="flex items-center justify-between gap-3 py-3">
-                        <dt className="flex items-center gap-2 text-slate-600"><Rocket size={15} className="text-slate-400" />Current release</dt>
-                        <dd className="text-right font-mono text-xs font-semibold text-slate-800">{release?.baseVersion || release?.version || 'Checking…'}</dd>
-                      </div>
-                      <div className="flex items-center justify-between gap-3 py-3">
-                        <dt className="flex items-center gap-2 text-slate-600"><Link2 size={15} className="text-slate-400" />Deploy hook</dt>
-                        <dd className={`font-semibold ${release?.deployHookConfigured ? 'text-emerald-700' : 'text-amber-700'}`}>{release ? (release.deployHookConfigured ? 'Connected' : 'Not connected') : 'Checking…'}</dd>
-                      </div>
-                      <div className="flex items-center justify-between gap-3 py-3">
-                        <dt className="flex items-center gap-2 text-slate-600"><Activity size={15} className="text-slate-400" />Usage tracking</dt>
-                        <dd className={`font-semibold ${overview?.usage.tracked ? 'text-emerald-700' : 'text-slate-500'}`}>{overview?.usage.tracked ? 'Tracked' : 'Not tracked yet'}</dd>
-                      </div>
-                    </dl>
-                    <div className="mt-3 flex flex-wrap gap-2">
-                      <button type="button" onClick={() => navigate('releases')} className={secondaryButtonClass}><Rocket size={14} />Manage releases</button>
-                      <button type="button" onClick={() => navigate('activity')} className={secondaryButtonClass}><Activity size={14} />Service health</button>
-                    </div>
+                      <span className="flex items-center gap-2">
+                        <span className={`inline-flex items-center gap-1.5 rounded-full px-2.5 py-1 text-[11px] font-semibold ring-1 ring-inset ${overview ? 'bg-emerald-50 text-emerald-700 ring-emerald-200' : 'bg-slate-100 text-slate-600 ring-slate-200'}`}><span className={`h-1.5 w-1.5 rounded-full ${overview ? 'bg-emerald-500' : 'bg-slate-400'}`} />{overview ? 'Operational' : 'Checking'}</span>
+                        <ChevronDown size={16} className={`text-slate-400 transition-transform ${showStatus ? 'rotate-180' : ''}`} />
+                      </span>
+                    </button>
+                    {showStatus && (
+                      <>
+                        <dl className="mt-4 divide-y divide-slate-100 text-sm">
+                          <div className="flex items-center justify-between gap-3 py-3">
+                            <dt className="flex items-center gap-2 text-slate-600"><Database size={15} className="text-slate-400" />Database</dt>
+                            <dd className={`font-semibold ${overview ? 'text-emerald-700' : 'text-slate-500'}`}>{overview ? 'Connected' : 'Checking…'}</dd>
+                          </div>
+                          <div className="flex items-center justify-between gap-3 py-3">
+                            <dt className="flex items-center gap-2 text-slate-600"><Mail size={15} className="text-slate-400" />Email</dt>
+                            <dd className={`font-semibold ${overview?.emailNotifications === false ? 'text-amber-700' : overview ? 'text-emerald-700' : 'text-slate-500'}`}>{overview ? (overview.emailNotifications === false ? 'Not configured' : 'Configured') : 'Checking…'}</dd>
+                          </div>
+                          <div className="flex items-center justify-between gap-3 py-3">
+                            <dt className="flex items-center gap-2 text-slate-600"><Rocket size={15} className="text-slate-400" />Release</dt>
+                            <dd className="text-right font-mono text-xs font-semibold text-slate-800">{release?.baseVersion || release?.version || 'Checking…'}</dd>
+                          </div>
+                          <div className="flex items-center justify-between gap-3 py-3">
+                            <dt className="flex items-center gap-2 text-slate-600"><Link2 size={15} className="text-slate-400" />Deploy hook</dt>
+                            <dd className={`font-semibold ${release?.deployHookConfigured ? 'text-emerald-700' : 'text-amber-700'}`}>{release ? (release.deployHookConfigured ? 'Connected' : 'Not connected') : 'Checking…'}</dd>
+                          </div>
+                        </dl>
+                        <div className="mt-3 flex flex-wrap gap-2">
+                          <button type="button" onClick={() => navigate('releases')} className={secondaryButtonClass}><Rocket size={14} />Releases</button>
+                          <button type="button" onClick={() => navigate('performance')} className={secondaryButtonClass}><Server size={14} />Performance</button>
+                        </div>
+                      </>
+                    )}
                   </section>
 
                   <section className="rounded-2xl border border-slate-200/80 bg-white p-4 shadow-sm sm:p-5">
-                    <div className="flex items-start justify-between gap-3">
+                    <button type="button" onClick={() => setShowReminders((v) => !v)} className="flex w-full items-start justify-between gap-3 text-left">
                       <div>
                         <h2 className="flex items-center gap-2 text-base font-bold tracking-tight text-slate-950"><CalendarDays size={17} className="text-teal-700" />Subscription reminders</h2>
-                        <p className="mt-0.5 text-xs text-slate-500">Owners are emailed 7, 3 and 1 day before expiry. You are emailed on expiry day.</p>
+                        <p className="mt-0.5 text-xs text-slate-500">Email owners before expiry (7/3/1 days).</p>
                       </div>
-                      <span className={`shrink-0 rounded-full px-2.5 py-1 text-[11px] font-semibold ring-1 ring-inset ${autoSuspend ? 'bg-teal-50 text-teal-700 ring-teal-200' : 'bg-slate-100 text-slate-600 ring-slate-200'}`}>{autoSuspend ? 'Auto-suspend on' : 'Manual review'}</span>
-                    </div>
-                    <div className="mt-4 flex items-center justify-between gap-3 rounded-xl border border-slate-200 bg-slate-50/60 p-3">
-                      <div className="min-w-0">
-                        <div className="text-sm font-semibold text-slate-900">Suspend pharmacies when their subscription expires</div>
-                        <p className="mt-0.5 text-xs leading-5 text-slate-500">Signs out the owner and blocks the workspace at expiry. Leave it off to review each expiry yourself.</p>
+                      <span className="flex items-center gap-2">
+                        <span className={`shrink-0 rounded-full px-2.5 py-1 text-[11px] font-semibold ring-1 ring-inset ${autoSuspend ? 'bg-teal-50 text-teal-700 ring-teal-200' : 'bg-slate-100 text-slate-600 ring-slate-200'}`}>{autoSuspend ? 'Auto-suspend on' : 'Manual'}</span>
+                        <ChevronDown size={16} className={`text-slate-400 transition-transform ${showReminders ? 'rotate-180' : ''}`} />
+                      </span>
+                    </button>
+                    {showReminders && (
+                      <div className="mt-4">
+                        <div className="flex items-center justify-between gap-3 rounded-xl border border-slate-200 bg-slate-50/60 p-3">
+                          <div className="min-w-0">
+                            <div className="text-sm font-semibold text-slate-900">Auto-suspend on expiry</div>
+                            <p className="mt-0.5 text-xs leading-5 text-slate-500">When on, expired tenants are signed out and blocked.</p>
+                          </div>
+                          <button
+                            type="button"
+                            role="switch"
+                            aria-checked={autoSuspend}
+                            aria-label="Suspend pharmacies automatically when their subscription expires"
+                            disabled={savingAutoSuspend}
+                            onClick={() => void updateAutoSuspend(!autoSuspend)}
+                            className={`relative inline-flex h-6 w-11 shrink-0 items-center rounded-full transition focus:outline-none focus:ring-2 focus:ring-teal-300 focus:ring-offset-2 disabled:opacity-60 ${autoSuspend ? 'bg-teal-600' : 'bg-slate-300'}`}
+                          >
+                            <span className={`inline-block h-5 w-5 transform rounded-full bg-white shadow transition ${autoSuspend ? 'translate-x-5' : 'translate-x-0.5'}`} />
+                          </button>
+                        </div>
+                        <p className="mt-2 text-[11px] leading-5 text-slate-500">Sent once per expiry date while the server is running.</p>
                       </div>
-                      <button
-                        type="button"
-                        role="switch"
-                        aria-checked={autoSuspend}
-                        aria-label="Suspend pharmacies automatically when their subscription expires"
-                        disabled={savingAutoSuspend}
-                        onClick={() => void updateAutoSuspend(!autoSuspend)}
-                        className={`relative inline-flex h-6 w-11 shrink-0 items-center rounded-full transition focus:outline-none focus:ring-2 focus:ring-teal-300 focus:ring-offset-2 disabled:opacity-60 ${autoSuspend ? 'bg-teal-600' : 'bg-slate-300'}`}
-                      >
-                        <span className={`inline-block h-5 w-5 transform rounded-full bg-white shadow transition ${autoSuspend ? 'translate-x-5' : 'translate-x-0.5'}`} />
-                      </button>
-                    </div>
-                    <p className="mt-2 text-[11px] leading-5 text-slate-500">Reminders are checked while the hosted server is running. Each reminder and the expiry notice are sent once per expiry date; renewing the date starts a new set.</p>
+                    )}
                   </section>
 
                   <section className="rounded-2xl border border-slate-200/80 bg-white p-4 shadow-sm sm:p-5">
@@ -1849,6 +1882,16 @@ export function PlatformDashboard() {
                                 {tenant.status === 'active' ? <Ban size={14} /> : <PlayCircle size={14} />}
                                 {tenant.status === 'active' ? 'Suspend' : 'Activate'}
                               </button>
+                              {tenant.status === 'suspended' && (
+                                <button
+                                  className={`${secondaryButtonClass} border-red-200 text-red-700 hover:border-red-300 hover:bg-red-50`}
+                                  onClick={() => void deleteTenant(tenant)}
+                                  disabled={deletingTenantId === tenant.id}
+                                >
+                                  <Trash2 size={14} />
+                                  {deletingTenantId === tenant.id ? 'Deleting...' : 'Delete'}
+                                </button>
+                              )}
                             </div>
                           </div>
                           <div className="grid gap-3 border-t border-slate-100 bg-slate-50/50 p-4 sm:p-5 lg:grid-cols-2">
@@ -2370,7 +2413,7 @@ export function PlatformDashboard() {
                       <ChevronDown size={16} className={`mt-1 shrink-0 text-slate-400 transition-transform ${accessSections.links ? 'rotate-180' : ''}`} />
                       <span>
                         <h2 className="text-base font-bold tracking-tight text-slate-950">Account links</h2>
-                        <p className="mt-0.5 text-sm text-slate-500">Copy and share the right portal link for each audience.</p>
+                        <p className="mt-0.5 text-sm text-slate-500">Copy the right link.</p>
                       </span>
                     </button>
                   </div>
@@ -2380,7 +2423,7 @@ export function PlatformDashboard() {
                       <div className="flex flex-wrap items-start justify-between gap-2">
                         <div className="flex items-start gap-2.5">
                           <span className="flex h-8 w-8 shrink-0 items-center justify-center rounded-lg bg-white text-teal-700 ring-1 ring-slate-200"><ShieldCheck size={15} /></span>
-                          <div><h3 className="text-sm font-semibold text-slate-900">Platform administrator</h3><p className="mt-0.5 text-xs text-slate-500">Sign in here to manage pharmacies and owners.</p></div>
+                          <div><h3 className="text-sm font-semibold text-slate-900">Admin portal</h3><p className="mt-0.5 text-xs text-slate-500">For platform admins.</p></div>
                         </div>
                         <button type="button" className={secondaryButtonClass} onClick={() => void copyValue(platformDashboardUrl, 'link-admin', 'Admin link copied to clipboard.')}>{copiedKey === 'link-admin' ? <Check size={14} className="text-teal-600" /> : <Copy size={14} />}{copiedKey === 'link-admin' ? 'Copied' : 'Copy link'}</button>
                       </div>
@@ -2390,14 +2433,14 @@ export function PlatformDashboard() {
                       <div className="flex flex-wrap items-start justify-between gap-2">
                         <div className="flex items-start gap-2.5">
                           <span className="flex h-8 w-8 shrink-0 items-center justify-center rounded-lg bg-white text-teal-700 ring-1 ring-slate-200"><Building2 size={15} /></span>
-                          <div><h3 className="text-sm font-semibold text-slate-900">Pharmacy owner portal</h3><p className="mt-0.5 text-xs text-slate-500">Owners activate their invitation and sign in here.</p></div>
+                          <div><h3 className="text-sm font-semibold text-slate-900">Owner portal</h3><p className="mt-0.5 text-xs text-slate-500">For pharmacy owner activation/sign-in.</p></div>
                         </div>
                         <button type="button" className={secondaryButtonClass} onClick={() => void copyValue(ownerActivationUrl, 'link-owner', 'Owner activation link copied to clipboard.')}>{copiedKey === 'link-owner' ? <Check size={14} className="text-teal-600" /> : <Copy size={14} />}{copiedKey === 'link-owner' ? 'Copied' : 'Copy link'}</button>
                       </div>
                       <a className="mt-3 block break-all text-xs font-medium text-teal-800 underline underline-offset-2" href={ownerActivationUrl} target="_blank" rel="noreferrer">{ownerActivationUrl}</a>
                     </article>
                   </div>
-                  <p className="mt-3 rounded-xl bg-slate-50 p-3 text-xs leading-5 text-slate-600"><strong>Workflow:</strong> Register the pharmacy, review its package coverage, then use <strong>Email owner invite</strong> or <strong>Reinvite owner</strong>. The owner receives their pharmacy ID and a one-time activation link by email.</p>
+                  <p className="mt-3 rounded-xl bg-slate-50 p-3 text-xs leading-5 text-slate-600"><strong>Flow:</strong> Register pharmacy → invite owner → owner activates by email link.</p>
                   </>)}
                 </section>
               </div>

@@ -941,6 +941,27 @@ export function createPlatformControl({ pool, bootstrapSecret, ownerInviteMailer
           if (!updated) return apiError(404, 'Tenant not found.');
           return { status: 200, body: { tenant: updated } };
         }
+        if (method === 'DELETE' && !action) {
+          const deleted = await transaction(async (client) => {
+            const row = await client.query(`SELECT id, name, status FROM pharmacy_tenants WHERE id = $1 FOR UPDATE`, [tenantId]);
+            if (!row.rowCount) return { notFound: true };
+            const tenant = row.rows[0];
+            if (tenant.status !== 'suspended') return { blocked: true };
+            await client.query(`DELETE FROM tenant_owner_sessions WHERE membership_id IN (SELECT id FROM tenant_memberships WHERE tenant_id = $1)`, [tenantId]);
+            await client.query(`DELETE FROM tenant_owner_password_resets WHERE membership_id IN (SELECT id FROM tenant_memberships WHERE tenant_id = $1)`, [tenantId]);
+            await client.query(`DELETE FROM tenant_owner_credentials WHERE membership_id IN (SELECT id FROM tenant_memberships WHERE tenant_id = $1)`, [tenantId]);
+            await client.query(`DELETE FROM tenant_memberships WHERE tenant_id = $1`, [tenantId]);
+            await client.query(`DELETE FROM platform_subscription_tokens WHERE tenant_id = $1`, [tenantId]);
+            await client.query(`DELETE FROM tenant_business_records WHERE tenant_id = $1`, [tenantId]);
+            await client.query(`UPDATE platform_activity SET tenant_id = NULL, details = COALESCE(details, '{}'::jsonb) || $2::jsonb WHERE tenant_id = $1`, [tenantId, JSON.stringify({ deletedTenantName: tenant.name, deletedTenantId: tenantId })]);
+            await client.query(`DELETE FROM pharmacy_tenants WHERE id = $1`, [tenantId]);
+            await audit(client, admin.id, 'tenant_deleted', null, { tenantId, name: tenant.name });
+            return { tenant };
+          });
+          if (deleted.notFound) return apiError(404, 'Tenant not found.');
+          if (deleted.blocked) return apiError(409, 'Suspend the tenant before deleting it.');
+          return { status: 200, body: { deleted: true, tenantId } };
+        }
         if (method === 'PATCH' && !action) {
           const requestedPlanCode = String(body.planCode || '').trim().slice(0, 40);
           const subscriptionStatus = String(body.subscriptionStatus || '').trim().slice(0, 40);
