@@ -91,7 +91,8 @@ export function createOwnerInviteMailer(env = process.env, fetchImpl = globalThi
     return unconfigured('PUBLIC_APP_URL must use HTTPS, except for localhost development.');
   }
 
-  const send = async ({ email, subject, text, html }) => {
+  const send = async ({ email, subject, text, html, replyToEmail }) => {
+    const replyTo = validEmail(normalizeEmail(replyToEmail)) ? normalizeEmail(replyToEmail) : REPLY_TO_EMAIL;
     const request = provider === 'brevo'
       ? {
           url: BREVO_EMAILS_URL,
@@ -106,7 +107,7 @@ export function createOwnerInviteMailer(env = process.env, fetchImpl = globalThi
             body: JSON.stringify({
               sender: brevoSender,
               to: [{ email }],
-              replyTo: { email: REPLY_TO_EMAIL },
+              replyTo: { email: replyTo },
               subject,
               textContent: `${text}${signatureText()}`,
               ...(html ? { htmlContent: `${html}${signatureHtml()}` } : {}),
@@ -125,7 +126,7 @@ export function createOwnerInviteMailer(env = process.env, fetchImpl = globalThi
             body: JSON.stringify({
               from: String(env.RESEND_FROM).trim(),
               to: email,
-              reply_to: REPLY_TO_EMAIL,
+              reply_to: replyTo,
               subject,
               text: `${text}${signatureText()}`,
               ...(html ? { html: `${html}${signatureHtml()}` } : {}),
@@ -295,20 +296,26 @@ export function createOwnerInviteMailer(env = process.env, fetchImpl = globalThi
         ['Needed by', order.neededBy],
         ['Notes', order.notes],
       ].filter(([, value]) => String(value || '').trim());
+      const clientLabel = String(order.clientName || order.organization || 'Client').trim();
+      const requestLabel = String(order.service || 'Request').trim().slice(0, 80);
       await send({
         email,
-        subject: `New client order: ${String(order.service || 'URS request').slice(0, 100)}`,
+        replyToEmail: order.email,
+        subject: `New request from ${clientLabel}: ${requestLabel}`,
         text: [
-          'A new client order was submitted through the URS form.',
+          `Hello,`,
+          '',
+          `A new client request was submitted through the Nayotec Solutions form.`,
           '',
           ...rows.map(([label, value]) => `${label}: ${value}`),
           '',
           `Review it in the platform dashboard: ${dashboardUrl}`,
         ].join('\n'),
         html: [
-          '<p>A new client order was submitted through the URS form.</p>',
+          '<p>Hello,</p>',
+          '<p>A new client request was submitted through the Nayotec Solutions form.</p>',
           `<table cellpadding="6" style="border-collapse:collapse">${rows.map(([label, value]) => `<tr><td style="vertical-align:top;color:#64748b"><strong>${escapeHtml(label)}</strong></td><td>${escapeHtml(value)}</td></tr>`).join('')}</table>`,
-          `<p><a href="${escapeHtml(dashboardUrl)}">Review it in the platform dashboard</a></p>`,
+          `<p><a href="${escapeHtml(dashboardUrl)}">Review in platform dashboard</a></p>`,
         ].join('\n'),
       });
     },
