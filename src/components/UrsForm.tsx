@@ -6,7 +6,8 @@ import {
 import { tenantRequest } from '@/lib/tenant-api';
 import { URS_PRIORITIES, ursNeededByDate } from '@/lib/urs';
 
-const TOKEN_PATTERN = /^\/urs\/([A-Za-z0-9_-]{43})\/?$/;
+// Accept older 43-char links and shorter new links.
+const TOKEN_PATTERN = /^\/urs\/([A-Za-z0-9_-]{22,64})\/?$/;
 const fieldClass = 'w-full rounded-lg border border-slate-200 bg-slate-50/70 px-3 py-2.5 text-sm text-slate-900 outline-none transition placeholder:text-slate-400 hover:border-slate-300 focus:border-[#f28a1f] focus:bg-white focus:ring-4 focus:ring-[#f28a1f]/10 disabled:cursor-not-allowed disabled:bg-slate-100 disabled:text-slate-500';
 const labelClass = 'mb-1 block text-[13px] font-medium text-slate-700';
 const hintClass = 'mt-1 text-[11px] leading-4 text-slate-500';

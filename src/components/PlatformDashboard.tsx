@@ -1322,7 +1322,7 @@ export function PlatformDashboard() {
   // Keep copied portal links on the public custom domain even when an admin is
   // working from the underlying onrender.com address.
   const publicAppOrigin = (import.meta.env.VITE_PUBLIC_APP_URL as string | undefined)?.replace(/\/$/, '')
-    || (window.location.hostname.endsWith('.onrender.com') ? 'https://pharmacy-manager.nayotecsolutions.com' : window.location.origin);
+    || (window.location.hostname.endsWith('.onrender.com') ? 'https://app.nayotecsolutions.com' : window.location.origin);
   const platformDashboardUrl = new URL('/platform', publicAppOrigin).toString();
   const ownerActivationUrl = new URL('/tenant-activate', publicAppOrigin).toString();
   const planCounts = tenants.reduce<Record<string, number>>((counts, tenant) => {

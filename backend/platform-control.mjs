@@ -38,7 +38,8 @@ const CLIENT_ORDER_EVENTS = ['client_order_recorded', 'client_order_updated'];
 const PRIORITY_DAYS = { normal: 14, high: 7, urgent: 2 };
 const URS_LINK_TTL_MS = 14 * 24 * 60 * 60 * 1000;
 const URS_LINK_EVENTS = ['urs_link_issued', 'urs_link_used'];
-const URS_TOKEN = /^[A-Za-z0-9_-]{43}$/;
+// Accept older 43-char links and shorter new links.
+const URS_TOKEN = /^[A-Za-z0-9_-]{22,64}$/;
 const isDay = (value) => /^\d{4}-\d{2}-\d{2}$/.test(String(value || ''))
   && !Number.isNaN(new Date(`${value}T00:00:00`).getTime());
 function suggestedNeededBy(priority, from = new Date()) {
@@ -1195,7 +1196,8 @@ export function createPlatformControl({ pool, bootstrapSecret, ownerInviteMailer
         }
         const fixedPriority = requestedPriority || null;
         const fixedNeededBy = fixedPriority ? suggestedNeededBy(fixedPriority) : null;
-        const token = crypto.randomBytes(32).toString('base64url');
+        // 18 bytes -> 24 URL-safe chars (shorter link, still cryptographically strong).
+        const token = crypto.randomBytes(18).toString('base64url');
         const expiresAt = new Date(Date.now() + URS_LINK_TTL_MS).toISOString();
         const path = `/urs/${token}`;
         await transaction(async (client) => {
