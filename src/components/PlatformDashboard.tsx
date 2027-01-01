@@ -1413,7 +1413,7 @@ export function PlatformDashboard() {
     const submitDisabled = loading || (((!setupComplete && authMode === 'sign-in') || createAdminMode) && !bootstrapConfigured);
     const title = confirmReset ? 'Reset administrator password' : requestReset ? 'Request a password reset' : createAdminMode ? 'Create administrator account' : setupComplete ? 'Platform administrator sign-in' : 'One-time administrator setup';
     return (
-      <main className="relative flex min-h-screen items-center justify-center overflow-hidden bg-[radial-gradient(ellipse_at_top_left,_rgba(56,189,248,0.22),_transparent_42%),radial-gradient(ellipse_at_bottom_right,_rgba(37,99,235,0.18),_transparent_45%),linear-gradient(135deg,#0b1220,#111c34_52%,#172554)] p-4 sm:p-6 lg:p-8">
+      <main style={{ fontFamily: '"DM Sans", Inter, system-ui, sans-serif' }} className="relative flex min-h-screen items-center justify-center overflow-hidden bg-[radial-gradient(ellipse_at_top_left,_rgba(56,189,248,0.22),_transparent_42%),radial-gradient(ellipse_at_bottom_right,_rgba(37,99,235,0.18),_transparent_45%),linear-gradient(135deg,#0b1220,#111c34_52%,#172554)] p-4 sm:p-6 lg:p-8">
         <div className="pointer-events-none absolute -left-24 top-16 h-72 w-72 rounded-full bg-sky-500/20 blur-3xl" />
         <div className="pointer-events-none absolute -right-16 bottom-10 h-80 w-80 rounded-full bg-blue-600/25 blur-3xl" />
         <div className="relative grid w-full max-w-5xl overflow-hidden rounded-[2rem] border border-white/20 bg-white shadow-2xl shadow-black/50 lg:grid-cols-[1.02fr_0.98fr]">
@@ -1559,7 +1559,7 @@ export function PlatformDashboard() {
   ];
 
   return (
-    <div className="min-h-screen bg-[radial-gradient(1100px_420px_at_100%_-5%,rgba(56,189,248,0.12),transparent_55%),radial-gradient(900px_420px_at_0%_0%,rgba(37,99,235,0.08),transparent_55%),#f5f7fb] text-slate-900">
+    <div style={{ fontFamily: '"DM Sans", Inter, system-ui, sans-serif' }} className="min-h-screen bg-[radial-gradient(1100px_420px_at_100%_-5%,rgba(56,189,248,0.12),transparent_55%),radial-gradient(900px_420px_at_0%_0%,rgba(37,99,235,0.08),transparent_55%),#f5f7fb] text-slate-900">
       <aside className="fixed inset-y-0 left-0 z-40 hidden w-64 flex-col overflow-hidden bg-[linear-gradient(180deg,#0f172a_0%,#111c34_55%,#16243f_100%)] text-slate-200 shadow-[18px_0_50px_-30px_rgba(15,23,42,0.85)] lg:flex">
         <div className="relative flex h-16 shrink-0 items-center gap-3 border-b border-white/10 px-5">
           <span className="flex h-9 w-9 items-center justify-center rounded-xl bg-gradient-to-br from-sky-400 to-blue-600 text-white shadow-sm"><ShieldCheck size={18} /></span>
