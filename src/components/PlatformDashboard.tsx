@@ -183,9 +183,9 @@ const tenantSlugFromName = (name: string) => name
   .replace(/-+$/g, '');
 const formatDate = (value?: string | null) => value ? new Date(value).toLocaleDateString() : '—';
 const formatDay = (value?: string | null) => value ? new Date(`${value}T00:00:00`).toLocaleDateString() : '—';
-const fieldClass = 'w-full rounded-xl border border-indigo-100 bg-white/95 px-3 py-2 text-sm text-slate-900 shadow-[inset_0_1px_2px_rgba(30,27,75,0.04)] outline-none transition focus:border-violet-500 focus:ring-2 focus:ring-violet-100 disabled:bg-slate-50 disabled:text-slate-500';
-const buttonClass = 'inline-flex items-center justify-center gap-2 rounded-xl bg-gradient-to-r from-indigo-600 via-violet-600 to-fuchsia-600 px-4 py-2 text-sm font-semibold text-white shadow-[0_12px_28px_-14px_rgba(109,40,217,0.9)] transition hover:from-indigo-500 hover:via-violet-500 hover:to-fuchsia-500 hover:shadow-[0_16px_34px_-14px_rgba(109,40,217,0.95)] disabled:cursor-not-allowed disabled:opacity-50';
-const secondaryButtonClass = 'inline-flex items-center justify-center gap-1.5 rounded-xl border border-indigo-100 bg-white/90 px-3 py-2 text-xs font-semibold text-indigo-950 shadow-[0_6px_18px_-12px_rgba(49,46,129,0.45)] transition hover:border-indigo-300 hover:bg-indigo-50 disabled:cursor-not-allowed disabled:opacity-50';
+const fieldClass = 'w-full rounded-xl border border-slate-300 bg-white/95 px-3 py-2 text-sm text-slate-900 shadow-[inset_0_1px_2px_rgba(30,27,75,0.04)] outline-none transition focus:border-blue-500 focus:ring-2 focus:ring-blue-100 disabled:bg-slate-50 disabled:text-slate-500';
+const buttonClass = 'inline-flex items-center justify-center gap-2 rounded-xl bg-blue-700 px-4 py-2 text-sm font-semibold text-white shadow-sm transition hover:bg-blue-800 disabled:cursor-not-allowed disabled:opacity-50';
+const secondaryButtonClass = 'inline-flex items-center justify-center gap-1.5 rounded-xl border border-slate-300 bg-white px-3 py-2 text-xs font-semibold text-slate-700 shadow-sm transition hover:border-slate-400 hover:bg-slate-50 disabled:cursor-not-allowed disabled:opacity-50';
 const planCoverageClass = 'flex items-start gap-2';
 
 const ModalShell = ({ children, maxWidth = 'max-w-md' }: { children: ReactNode; maxWidth?: string }) => (
@@ -252,13 +252,13 @@ const PlatformNavButton = ({ item, active, count, onSelect }: { item: NavItem; a
       type="button"
       aria-current={active ? 'page' : undefined}
       onClick={onSelect}
-      className={`group flex w-full items-center justify-between gap-2 rounded-xl px-3 py-2 text-left text-sm font-medium transition ${active ? 'bg-gradient-to-r from-indigo-500/45 via-fuchsia-500/20 to-transparent text-white shadow-[0_10px_28px_-18px_rgba(165,180,252,0.9)] ring-1 ring-inset ring-indigo-300/25' : 'text-indigo-100/70 hover:bg-white/[0.07] hover:text-white'}`}
+      className={`group flex w-full items-center justify-between gap-2 rounded-xl px-3 py-2 text-left text-sm font-medium transition ${active ? 'bg-blue-500/15 text-white ring-1 ring-inset ring-blue-400/25' : 'text-slate-400 hover:bg-white/5 hover:text-white'}`}
     >
       <span className="flex min-w-0 items-center gap-2.5">
-        <Icon size={16} className={active ? 'text-amber-300' : 'text-indigo-200/50 group-hover:text-indigo-100'} />
+        <Icon size={16} className={active ? 'text-sky-300' : 'text-slate-500 group-hover:text-indigo-100'} />
         <span className="truncate">{item.label}</span>
       </span>
-      {count !== undefined && <span className={`rounded-full px-2 py-0.5 text-[11px] font-semibold tabular-nums ${active ? 'bg-amber-300/20 text-amber-100' : 'bg-white/[0.06] text-indigo-200/60'}`}>{count}</span>}
+      {count !== undefined && <span className={`rounded-full px-2 py-0.5 text-[11px] font-semibold tabular-nums ${active ? 'bg-blue-400/20 text-blue-100' : 'bg-white/5 text-slate-400'}`}>{count}</span>}
     </button>
   );
 };
@@ -266,7 +266,7 @@ const PlatformNavButton = ({ item, active, count, onSelect }: { item: NavItem; a
 const ModalFeedback = ({ feedback }: { feedback: InviteFeedback | null }) => {
   if (!feedback) return null;
   return feedback.kind === 'success' ? (
-    <div role="status" className="mb-4 rounded-xl border border-indigo-200 bg-indigo-50 p-3.5 text-sm text-indigo-950">
+    <div role="status" className="mb-4 rounded-xl border border-indigo-200 bg-indigo-50 p-3.5 text-sm text-slate-900">
       <div className="flex items-start gap-2.5">
         <CheckCircle2 size={18} className="mt-0.5 shrink-0 text-indigo-700" />
         <div>
@@ -1413,25 +1413,25 @@ export function PlatformDashboard() {
     const submitDisabled = loading || (((!setupComplete && authMode === 'sign-in') || createAdminMode) && !bootstrapConfigured);
     const title = confirmReset ? 'Reset administrator password' : requestReset ? 'Request a password reset' : createAdminMode ? 'Create administrator account' : setupComplete ? 'Platform administrator sign-in' : 'One-time administrator setup';
     return (
-      <main className="relative flex min-h-screen items-center justify-center overflow-hidden bg-[radial-gradient(ellipse_at_top_left,_rgba(129,140,248,0.30),_transparent_46%),radial-gradient(ellipse_at_bottom_right,_rgba(217,70,239,0.24),_transparent_48%),linear-gradient(135deg,#08071a,#151032_52%,#241044)] p-4 sm:p-6 lg:p-8">
-        <div className="pointer-events-none absolute -left-24 top-16 h-72 w-72 rounded-full bg-fuchsia-500/25 blur-3xl" />
-        <div className="pointer-events-none absolute -right-16 bottom-10 h-80 w-80 rounded-full bg-indigo-500/30 blur-3xl" />
+      <main className="relative flex min-h-screen items-center justify-center overflow-hidden bg-[radial-gradient(ellipse_at_top_left,_rgba(56,189,248,0.22),_transparent_42%),radial-gradient(ellipse_at_bottom_right,_rgba(37,99,235,0.18),_transparent_45%),linear-gradient(135deg,#0b1220,#111c34_52%,#172554)] p-4 sm:p-6 lg:p-8">
+        <div className="pointer-events-none absolute -left-24 top-16 h-72 w-72 rounded-full bg-sky-500/20 blur-3xl" />
+        <div className="pointer-events-none absolute -right-16 bottom-10 h-80 w-80 rounded-full bg-blue-600/25 blur-3xl" />
         <div className="relative grid w-full max-w-5xl overflow-hidden rounded-[2rem] border border-white/20 bg-white shadow-2xl shadow-black/50 lg:grid-cols-[1.02fr_0.98fr]">
-          <aside className="relative hidden flex-col justify-between overflow-hidden bg-gradient-to-br from-indigo-600 via-violet-700 to-fuchsia-700 p-10 text-white lg:flex xl:p-12">
+          <aside className="relative hidden flex-col justify-between overflow-hidden bg-gradient-to-br from-slate-900 via-blue-950 to-blue-900 p-10 text-white lg:flex xl:p-12">
             <div className="pointer-events-none absolute -right-20 -top-24 h-72 w-72 rounded-full border border-white/10 bg-white/5" />
             <div className="pointer-events-none absolute -bottom-28 -left-20 h-80 w-80 rounded-full border border-white/10 bg-white/5" />
             <div className="relative flex items-center gap-3">
-              <span className="flex h-12 w-12 items-center justify-center rounded-2xl bg-white/10 p-3 text-amber-200 ring-1 ring-white/15"><ShieldCheck /></span>
+              <span className="flex h-12 w-12 items-center justify-center rounded-2xl bg-white/10 p-3 text-sky-200 ring-1 ring-white/15"><ShieldCheck /></span>
               <div><div className="font-semibold tracking-tight">Pharmacy platform</div><div className="text-xs text-white/60">Control plane</div></div>
             </div>
             <div className="relative py-10">
-              <div className="mb-5 inline-flex items-center gap-2 rounded-full border border-white/15 bg-white/10 px-3 py-1.5 text-xs font-medium text-amber-100"><Sparkles size={14} /> One workspace for every pharmacy</div>
+              <div className="mb-5 inline-flex items-center gap-2 rounded-full border border-white/15 bg-white/10 px-3 py-1.5 text-xs font-medium text-sky-100"><Sparkles size={14} /> One workspace for every pharmacy</div>
               <h2 className="text-4xl font-semibold leading-[1.12] tracking-tight xl:text-[2.9rem]">Manage tenants, packages and owner access.</h2>
               <p className="mt-5 max-w-md text-base leading-7 text-white/70">Register pharmacies, assign package coverage, issue subscription tokens and invite owners from one secure dashboard.</p>
               <div className="mt-8 space-y-2.5 text-sm text-white/85">
-                <div className="flex items-center gap-3 rounded-xl border border-white/10 bg-white/5 px-4 py-3"><Building2 size={15} className="text-amber-300" /> Pharmacy tenant cards with package coverage</div>
+                <div className="flex items-center gap-3 rounded-xl border border-white/10 bg-white/5 px-4 py-3"><Building2 size={15} className="text-sky-300" /> Pharmacy tenant cards with package coverage</div>
                 <div className="flex items-center gap-3 rounded-xl border border-white/10 bg-white/5 px-4 py-3"><Mail size={15} className="text-sky-300" /> Owner invitations and one-time activation links</div>
-                <div className="flex items-center gap-3 rounded-xl border border-white/10 bg-white/5 px-4 py-3"><KeyRound size={15} className="text-amber-300" /> Subscription tokens and control activity</div>
+                <div className="flex items-center gap-3 rounded-xl border border-white/10 bg-white/5 px-4 py-3"><KeyRound size={15} className="text-sky-300" /> Subscription tokens and control activity</div>
               </div>
             </div>
             <p className="relative text-xs leading-5 text-white/50">Platform administrators are separate from pharmacy owner accounts. Never share this dashboard URL as a tenant login.</p>
@@ -1439,12 +1439,12 @@ export function PlatformDashboard() {
           <section className="flex items-center px-5 py-9 sm:px-10 lg:px-12">
             <div className="mx-auto w-full max-w-md">
               <div className="mb-7 flex items-center gap-3 lg:hidden">
-                <span className="flex h-11 w-11 items-center justify-center rounded-xl bg-gradient-to-br from-amber-300 via-fuchsia-500 to-indigo-500 text-white shadow-sm"><ShieldCheck size={20} /></span>
+                <span className="flex h-11 w-11 items-center justify-center rounded-xl bg-gradient-to-br from-sky-400 to-blue-600 text-white shadow-sm"><ShieldCheck size={20} /></span>
                 <div><div className="font-semibold text-slate-900">Pharmacy platform</div><div className="text-xs text-slate-500">Control plane</div></div>
               </div>
               <div className="mb-6">
-                <p className="text-xs font-semibold uppercase tracking-[0.2em] text-fuchsia-600">{confirmReset ? 'Password recovery' : requestReset ? 'Account help' : createAdminMode ? 'Team access' : setupComplete ? 'Welcome back' : 'Getting started'}</p>
-                <h1 className="mt-2 text-[1.7rem] font-extrabold tracking-[-0.03em] text-[#17123a] sm:text-[2rem]">{title}</h1>
+                <p className="text-xs font-semibold uppercase tracking-[0.2em] text-blue-700">{confirmReset ? 'Password recovery' : requestReset ? 'Account help' : createAdminMode ? 'Team access' : setupComplete ? 'Welcome back' : 'Getting started'}</p>
+                <h1 className="mt-2 text-[1.7rem] font-bold tracking-[-0.03em] text-slate-950 sm:text-[2rem]">{title}</h1>
               </div>
               <form onSubmit={requestReset ? requestPasswordReset : confirmReset ? confirmPasswordReset : authenticate}>
                 {error && <p role="alert" className="mb-4 rounded-xl border border-red-200 bg-red-50 p-3 text-sm text-red-800">{error}</p>}
@@ -1454,7 +1454,7 @@ export function PlatformDashboard() {
                 {createAdminMode && <><label className="mb-4 block text-sm font-medium text-slate-700">Administrator email<input className={`${fieldClass} mt-1`} name="email" type="email" autoComplete="username" required /></label><label className="mb-4 block text-sm font-medium text-slate-700">Password<input className={`${fieldClass} mt-1`} name="password" type="password" autoComplete="new-password" minLength={12} maxLength={1024} required /></label><label className="mb-4 block text-sm font-medium text-slate-700">Confirm password<input className={`${fieldClass} mt-1`} name="confirmPassword" type="password" autoComplete="new-password" minLength={12} maxLength={1024} required /></label><label className="mb-4 block text-sm font-medium text-slate-700">Admin setup key<input className={`${fieldClass} mt-1`} name="bootstrapSecret" type="password" autoComplete="off" minLength={32} required disabled={!bootstrapConfigured} /></label>{!bootstrapConfigured && <p className="mb-4 text-sm text-amber-800">The admin setup key is not configured on the server yet.</p>}</>}
                 {!requestReset && !confirmReset && !createAdminMode && <><label className="mb-4 block text-sm font-medium text-slate-700">Administrator email<input className={`${fieldClass} mt-1`} name="email" type="email" autoComplete="username" required /></label><label className="mb-4 block text-sm font-medium text-slate-700">Password<input className={`${fieldClass} mt-1`} name="password" type="password" autoComplete={setupComplete ? 'current-password' : 'new-password'} minLength={setupComplete ? 1 : 12} required /></label>{!setupComplete && <label className="mb-5 block text-sm font-medium text-slate-700">One-time bootstrap secret<input className={`${fieldClass} mt-1`} name="bootstrapSecret" type="password" autoComplete="off" minLength={32} required disabled={!bootstrapConfigured} /></label>}{!setupComplete && !bootstrapConfigured && <p className="mb-4 text-sm text-amber-800">Set a random secret of at least 32 characters in PLATFORM_ADMIN_BOOTSTRAP_SECRET, then restart the server.</p>}</>}
                 <button className={`${buttonClass} w-full py-2.5`} disabled={submitDisabled}>{loading && <Loader2 size={16} className="animate-spin" />}{loading ? 'Please wait…' : confirmReset ? 'Set new password' : requestReset ? 'Send reset link' : createAdminMode ? 'Create admin account' : setupComplete ? 'Sign in' : 'Create platform admin'}</button>
-                {setupComplete && authMode === 'sign-in' && <><button type="button" className="mt-4 w-full text-sm font-medium text-indigo-800 underline decoration-indigo-300 underline-offset-4 hover:text-indigo-950" onClick={() => { setError(''); setNotice(''); setAuthMode('request-reset'); }}>Forgot password?</button>{bootstrapConfigured && <button type="button" className="mt-3 w-full text-sm font-medium text-slate-600 underline decoration-slate-300 underline-offset-4 hover:text-slate-900" onClick={() => { setError(''); setNotice(''); setAuthMode('create-admin'); }}>Create admin account</button>}</>}
+                {setupComplete && authMode === 'sign-in' && <><button type="button" className="mt-4 w-full text-sm font-medium text-indigo-800 underline decoration-indigo-300 underline-offset-4 hover:text-slate-900" onClick={() => { setError(''); setNotice(''); setAuthMode('request-reset'); }}>Forgot password?</button>{bootstrapConfigured && <button type="button" className="mt-3 w-full text-sm font-medium text-slate-600 underline decoration-slate-300 underline-offset-4 hover:text-slate-900" onClick={() => { setError(''); setNotice(''); setAuthMode('create-admin'); }}>Create admin account</button>}</>}
                 {authMode !== 'sign-in' && <button type="button" className="mt-4 w-full text-sm font-medium text-slate-600 underline decoration-slate-300 underline-offset-4 hover:text-slate-900" onClick={() => { window.history.replaceState({}, '', '/platform'); setError(''); setNotice(''); setAuthMode('sign-in'); }}>Back to sign in</button>}
                 <p className="mt-6 border-t border-slate-100 pt-4 text-xs leading-5 text-slate-500">The platform administrator is separate from pharmacy owner accounts. Never share this dashboard URL as a tenant login.</p>
               </form>
@@ -1559,20 +1559,20 @@ export function PlatformDashboard() {
   ];
 
   return (
-    <div className="min-h-screen bg-[radial-gradient(1200px_520px_at_100%_-10%,rgba(139,92,246,0.14),transparent_60%),radial-gradient(900px_440px_at_0%_0%,rgba(99,102,241,0.10),transparent_55%),#f6f4fc] text-slate-900">
-      <aside className="fixed inset-y-0 left-0 z-40 hidden w-64 flex-col overflow-hidden bg-[linear-gradient(180deg,#08071a_0%,#171034_48%,#28124c_100%)] text-indigo-100 shadow-[18px_0_50px_-30px_rgba(30,27,75,0.85)] lg:flex">
+    <div className="min-h-screen bg-[radial-gradient(1100px_420px_at_100%_-5%,rgba(56,189,248,0.12),transparent_55%),radial-gradient(900px_420px_at_0%_0%,rgba(37,99,235,0.08),transparent_55%),#f5f7fb] text-slate-900">
+      <aside className="fixed inset-y-0 left-0 z-40 hidden w-64 flex-col overflow-hidden bg-[linear-gradient(180deg,#0f172a_0%,#111c34_55%,#16243f_100%)] text-slate-200 shadow-[18px_0_50px_-30px_rgba(15,23,42,0.85)] lg:flex">
         <div className="relative flex h-16 shrink-0 items-center gap-3 border-b border-white/10 px-5">
-          <span className="flex h-9 w-9 items-center justify-center rounded-xl bg-gradient-to-br from-amber-300 via-fuchsia-500 to-indigo-500 text-white shadow-sm"><ShieldCheck size={18} /></span>
+          <span className="flex h-9 w-9 items-center justify-center rounded-xl bg-gradient-to-br from-sky-400 to-blue-600 text-white shadow-sm"><ShieldCheck size={18} /></span>
           <div className="min-w-0">
             <div className="truncate text-sm font-semibold tracking-tight text-white">Pharmacy platform</div>
-            <div className="text-[11px] uppercase tracking-[0.2em] text-indigo-200/60">Control plane</div>
+            <div className="text-[11px] uppercase tracking-[0.2em] text-slate-400">Control plane</div>
           </div>
         </div>
         <nav aria-label="Platform sections" className="flex-1 overflow-y-auto px-3 py-5">
           <div className="space-y-6">
             {NAV_GROUPS.map((group) => (
               <div key={group.label}>
-                <div className="mb-2 px-3 text-[10px] font-bold uppercase tracking-[0.2em] text-indigo-200/45">{group.label}</div>
+                <div className="mb-2 px-3 text-[10px] font-bold uppercase tracking-[0.2em] text-slate-500">{group.label}</div>
                 <div className="space-y-1">
                   {group.items.map((item) => (
                     <PlatformNavButton key={item.id} item={item} active={view === item.id} count={navCounts[item.id]} onSelect={() => navigate(item.id)} />
@@ -1583,12 +1583,12 @@ export function PlatformDashboard() {
           </div>
         </nav>
         <div className="shrink-0 border-t border-white/10 p-4">
-          <div className="rounded-2xl border border-white/10 bg-white/[0.07] p-3 shadow-[inset_0_1px_0_rgba(255,255,255,0.06)]">
+          <div className="rounded-2xl border border-white/10 bg-white/5 p-3 shadow-[inset_0_1px_0_rgba(255,255,255,0.06)]">
             <div className="flex items-center gap-3">
-              <span className="flex h-9 w-9 shrink-0 items-center justify-center rounded-full bg-gradient-to-br from-fuchsia-500 to-amber-400 text-sm font-bold text-white">{adminEmail.slice(0, 1).toUpperCase()}</span>
+              <span className="flex h-9 w-9 shrink-0 items-center justify-center rounded-full bg-blue-500/20 text-sm font-bold text-blue-100">{adminEmail.slice(0, 1).toUpperCase()}</span>
               <div className="min-w-0">
                 <div className="truncate text-xs font-semibold text-white" title={adminEmail}>{adminEmail}</div>
-                <div className="text-[11px] text-indigo-200/60">Platform administrator</div>
+                <div className="text-[11px] text-slate-400">Platform administrator</div>
               </div>
             </div>
             <button type="button" onClick={() => void signOut()} className="mt-3 inline-flex w-full items-center justify-center gap-2 rounded-lg border border-white/10 bg-white/5 px-3 py-2 text-xs font-semibold text-slate-200 transition hover:bg-white/10 hover:text-white">
@@ -1599,10 +1599,10 @@ export function PlatformDashboard() {
       </aside>
 
       <div className="min-w-0 lg:pl-64">
-        <header className="sticky top-0 z-30 border-b border-indigo-100/70 bg-[#f6f4fc]/85 backdrop-blur-xl">
+        <header className="sticky top-0 z-30 border-b border-slate-200/80 bg-[#f5f7fb]/90 backdrop-blur-xl">
           <div className="flex h-16 items-center justify-between gap-3 px-4 sm:px-6 lg:px-8">
             <div className="flex min-w-0 items-center gap-3">
-              <span className="flex h-9 w-9 shrink-0 items-center justify-center rounded-xl bg-gradient-to-br from-amber-300 via-fuchsia-500 to-indigo-500 text-white shadow-sm lg:hidden"><ShieldCheck size={17} /></span>
+              <span className="flex h-9 w-9 shrink-0 items-center justify-center rounded-xl bg-gradient-to-br from-sky-400 to-blue-600 text-white shadow-sm lg:hidden"><ShieldCheck size={17} /></span>
               <div className="min-w-0">
                 <div className="flex min-w-0 items-center gap-2 text-sm">
                   <span className="hidden text-slate-500 sm:inline">Platform control</span>
@@ -1627,9 +1627,9 @@ export function PlatformDashboard() {
               const active = view === item.id;
               const count = navCounts[item.id];
               return (
-                <button key={item.id} type="button" aria-current={active ? 'page' : undefined} onClick={() => navigate(item.id)} className={`inline-flex shrink-0 items-center gap-1.5 rounded-lg px-2.5 py-1.5 text-xs font-semibold transition ${active ? 'bg-gradient-to-r from-indigo-600 to-fuchsia-600 text-white shadow-sm' : 'text-slate-600 hover:bg-indigo-50 hover:text-indigo-900'}`}>
+                <button key={item.id} type="button" aria-current={active ? 'page' : undefined} onClick={() => navigate(item.id)} className={`inline-flex shrink-0 items-center gap-1.5 rounded-lg px-2.5 py-1.5 text-xs font-semibold transition ${active ? 'bg-blue-700 text-white shadow-sm' : 'text-slate-600 hover:bg-slate-100 hover:text-slate-900'}`}>
                   <Icon size={14} />{item.label}
-                  {count !== undefined && <span className={`rounded-full px-1.5 py-0.5 text-[10px] tabular-nums ${active ? 'bg-white/20 text-white' : 'bg-slate-100 text-slate-500'}`}>{count}</span>}
+                  {count !== undefined && <span className={`rounded-full px-1.5 py-0.5 text-[10px] tabular-nums ${active ? 'bg-blue-100 text-blue-800' : 'bg-slate-100 text-slate-500'}`}>{count}</span>}
                 </button>
               );
             })}
@@ -1644,8 +1644,8 @@ export function PlatformDashboard() {
             <div>
               <div className="mb-4 flex flex-wrap items-end justify-between gap-3">
                 <div>
-                  <p className="text-xs font-semibold uppercase tracking-[0.2em] text-fuchsia-600">Platform overview</p>
-                  <h1 className="mt-1.5 text-[1.7rem] font-extrabold tracking-[-0.03em] text-[#17123a] sm:text-[2rem]">Overview</h1>
+                  <p className="text-xs font-semibold uppercase tracking-[0.2em] text-blue-700">Platform overview</p>
+                  <h1 className="mt-1.5 text-[1.7rem] font-bold tracking-[-0.03em] text-slate-950 sm:text-[2rem]">Overview</h1>
                   <p className="mt-2 max-w-2xl text-sm leading-6 text-slate-500">Manage pharmacies, owner access, client orders and platform releases from one place.</p>
                 </div>
                 <div className="flex flex-wrap gap-2">
@@ -1654,7 +1654,7 @@ export function PlatformDashboard() {
                 </div>
               </div>
 
-              <div className="mb-4 flex items-start gap-2.5 rounded-2xl border border-indigo-200/80 bg-indigo-50/60 p-3.5 text-xs leading-5 text-indigo-950 sm:text-sm">
+              <div className="mb-4 flex items-start gap-2.5 rounded-2xl border border-indigo-200/80 bg-indigo-50/60 p-3.5 text-xs leading-5 text-slate-900 sm:text-sm">
                 <ShieldCheck size={18} className="mt-0.5 shrink-0 text-indigo-700" />
                 <p><strong>Admin control panel.</strong> Manage pharmacies, owners, tokens, and client orders. Owners use <code className="rounded bg-indigo-100/80 px-1 py-0.5 font-mono text-[12px]">/tenant</code> for their workspace.</p>
               </div>
@@ -1833,8 +1833,8 @@ export function PlatformDashboard() {
             <div>
               <div className="mb-4 flex flex-wrap items-end justify-between gap-3">
                 <div>
-                  <p className="text-xs font-semibold uppercase tracking-[0.2em] text-fuchsia-600">Tenant management</p>
-                  <h1 className="mt-1.5 text-[1.7rem] font-extrabold tracking-[-0.03em] text-[#17123a] sm:text-[2rem]">Pharmacies</h1>
+                  <p className="text-xs font-semibold uppercase tracking-[0.2em] text-blue-700">Tenant management</p>
+                  <h1 className="mt-1.5 text-[1.7rem] font-bold tracking-[-0.03em] text-slate-950 sm:text-[2rem]">Pharmacies</h1>
                   <p className="mt-2 max-w-2xl text-sm leading-6 text-slate-500">Register pharmacies, review package coverage, invite owners and manage subscription access.</p>
                 </div>
                 <button type="button" className={buttonClass} onClick={openTenantForm}><Plus size={16} />Register pharmacy</button>
@@ -1847,7 +1847,7 @@ export function PlatformDashboard() {
                     {pharmacyStatusOptions.map((option) => (
                       <button key={option.id} type="button" aria-pressed={pharmacyFilter === option.id} onClick={() => setPharmacyFilter(option.id)} className={`inline-flex items-center gap-1.5 rounded-lg px-2.5 py-1.5 text-xs font-semibold transition ${pharmacyFilter === option.id ? 'bg-gradient-to-r from-indigo-600 to-violet-600 text-white shadow-sm' : 'bg-slate-100 text-slate-600 hover:bg-slate-200 hover:text-slate-900'}`}>
                         {option.label}
-                        <span className={`rounded-full px-1.5 py-0.5 text-[10px] tabular-nums ${pharmacyFilter === option.id ? 'bg-white/20 text-white' : 'bg-white text-slate-500'}`}>{option.count}</span>
+                        <span className={`rounded-full px-1.5 py-0.5 text-[10px] tabular-nums ${pharmacyFilter === option.id ? 'bg-blue-100 text-blue-800' : 'bg-white text-slate-500'}`}>{option.count}</span>
                       </button>
                     ))}
                   </div>
@@ -1989,7 +1989,7 @@ export function PlatformDashboard() {
                             </div>
                             <div className="flex flex-wrap items-center gap-2">
                               {ownerNeedsInvite && (
-                                <button className="inline-flex items-center justify-center gap-1.5 rounded-xl bg-gradient-to-r from-indigo-600 via-violet-600 to-fuchsia-600 px-3 py-2 text-xs font-semibold text-white shadow-[0_10px_24px_-14px_rgba(109,40,217,0.9)] transition hover:from-indigo-500 hover:via-violet-500 hover:to-fuchsia-500" onClick={() => openInvite(tenant)}>
+                                <button className="inline-flex items-center justify-center gap-1.5 rounded-xl bg-blue-700 px-3 py-2 text-xs font-semibold text-white shadow-sm transition hover:bg-blue-800" onClick={() => openInvite(tenant)}>
                                   {invited ? <RefreshCw size={14} /> : <Mail size={14} />}
                                   {invited ? 'Reinvite owner' : 'Email owner invite'}
                                 </button>
@@ -1997,7 +1997,7 @@ export function PlatformDashboard() {
                               <button className={secondaryButtonClass} onClick={() => void openTenantData(tenant)}><Database size={14} />View data</button>
                               <button className={secondaryButtonClass} onClick={() => { setTokenError(''); setIssuedToken(null); setTokenTenant(tenant); }}><KeyRound size={14} />New token</button>
                               <button
-                                className={`${secondaryButtonClass} ${tenant.status === 'active' ? 'border-red-200 text-red-700 hover:border-red-300 hover:bg-red-50' : 'border-indigo-200 text-indigo-800 hover:border-indigo-300 hover:bg-indigo-50'}`}
+                                className={`${secondaryButtonClass} ${tenant.status === 'active' ? 'border-red-200 text-red-700 hover:border-red-300 hover:bg-red-50' : 'border-indigo-200 text-indigo-800 hover:border-slate-400 hover:bg-slate-50'}`}
                                 onClick={() => void setStatus(tenant)}
                               >
                                 {tenant.status === 'active' ? <Ban size={14} /> : <PlayCircle size={14} />}
@@ -2058,7 +2058,7 @@ export function PlatformDashboard() {
                           {(inviteNotice?.tenantId === tenant.id || planNotice?.tenantId === tenant.id) && (
                             <div className="space-y-3 border-t border-slate-100 px-4 py-3 sm:px-5">
                               {inviteNotice?.tenantId === tenant.id && (
-                                <div role="status" className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-indigo-200 bg-indigo-50 p-3.5 text-sm text-indigo-950">
+                                <div role="status" className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-indigo-200 bg-indigo-50 p-3.5 text-sm text-slate-900">
                                   <span className="flex items-start gap-2">
                                     <CheckCircle2 size={17} className="mt-0.5 shrink-0 text-indigo-700" />
                                     <span><strong>{inviteNotice.reinvited ? 'New invitation sent' : 'Invitation sent'}</strong> to {inviteNotice.email}. It includes the pharmacy ID and a new one-time activation link valid for {inviteNotice.expiresInDays} days.</span>
@@ -2105,8 +2105,8 @@ export function PlatformDashboard() {
             <div>
               <div className="mb-4 flex flex-wrap items-end justify-between gap-3">
                 <div>
-                  <p className="text-xs font-semibold uppercase tracking-[0.2em] text-fuchsia-600">Nayotec Solutions · URS intake</p>
-                  <h1 className="mt-1.5 text-[1.7rem] font-extrabold tracking-[-0.03em] text-[#17123a] sm:text-[2rem]">Client orders</h1>
+                  <p className="text-xs font-semibold uppercase tracking-[0.2em] text-blue-700">Nayotec Solutions · URS intake</p>
+                  <h1 className="mt-1.5 text-[1.7rem] font-bold tracking-[-0.03em] text-slate-950 sm:text-[2rem]">Client orders</h1>
                   <p className="mt-2 max-w-2xl text-sm leading-6 text-slate-500">Orders arrive by email from the client intake form. Follow each order here from new to completed.</p>
                 </div>
                 <div className="flex flex-wrap items-center gap-2">
@@ -2160,7 +2160,7 @@ export function PlatformDashboard() {
                   <div className="mt-4 rounded-xl border border-indigo-200 bg-indigo-50/70 p-4">
                     <div className="flex flex-wrap items-start justify-between gap-3">
                       <div className="min-w-0">
-                        <div className="text-xs font-semibold text-indigo-950">Client URS form link (works once)</div>
+                        <div className="text-xs font-semibold text-slate-900">Client URS form link (works once)</div>
                         <a className="mt-1 block break-all text-xs font-medium text-indigo-800 underline underline-offset-2" href={ursLink.url} target="_blank" rel="noreferrer">{ursLink.url}</a>
                         <div className="mt-1 text-[11px] leading-5 text-indigo-700">{ursLink.emailedTo ? `Emailed to ${ursLink.emailedTo}. ` : ''}{ursLink.fixedPriority ? `Priority fixed to ${label(ursLink.fixedPriority)}${ursLink.fixedNeededBy ? ` (needed by ${formatDay(ursLink.fixedNeededBy)})` : ''}. ` : ''}Expires {new Date(ursLink.expiresAt).toLocaleString()}. Copy it now; it cannot be shown again after you leave this page.</div>
                       </div>
@@ -2190,7 +2190,7 @@ export function PlatformDashboard() {
                     {orderFilterOptions.map((option) => (
                       <button key={option.id} type="button" aria-pressed={orderFilter === option.id} onClick={() => setOrderFilter(option.id)} className={`inline-flex items-center gap-1.5 rounded-lg px-2.5 py-1.5 text-xs font-semibold transition ${orderFilter === option.id ? 'bg-gradient-to-r from-indigo-600 to-violet-600 text-white shadow-sm' : 'bg-slate-100 text-slate-600 hover:bg-slate-200 hover:text-slate-900'}`}>
                         {option.label}
-                        <span className={`rounded-full px-1.5 py-0.5 text-[10px] tabular-nums ${orderFilter === option.id ? 'bg-white/20 text-white' : 'bg-white text-slate-500'}`}>{orderCounts[option.id]}</span>
+                        <span className={`rounded-full px-1.5 py-0.5 text-[10px] tabular-nums ${orderFilter === option.id ? 'bg-blue-100 text-blue-800' : 'bg-white text-slate-500'}`}>{orderCounts[option.id]}</span>
                       </button>
                     ))}
                   </div>
@@ -2264,8 +2264,8 @@ export function PlatformDashboard() {
             <div>
               <div className="mb-4 flex flex-wrap items-end justify-between gap-3">
                 <div>
-                  <p className="text-xs font-semibold uppercase tracking-[0.2em] text-fuchsia-600">Update publishing</p>
-                  <h1 className="mt-1.5 text-[1.7rem] font-extrabold tracking-[-0.03em] text-[#17123a] sm:text-[2rem]">Releases &amp; publishing</h1>
+                  <p className="text-xs font-semibold uppercase tracking-[0.2em] text-blue-700">Update publishing</p>
+                  <h1 className="mt-1.5 text-[1.7rem] font-bold tracking-[-0.03em] text-slate-950 sm:text-[2rem]">Releases &amp; publishing</h1>
                   <p className="mt-2 max-w-3xl text-sm leading-6 text-slate-500">Send the latest hosted version to every Pharmacy Manager user. Hosted users are updated by deploying the code on GitHub <code className="rounded bg-slate-100 px-1 py-0.5 font-mono text-xs">main</code>; there is no separate zip upload for the hosted platform.</p>
                 </div>
                 <span className={`inline-flex items-center gap-1.5 rounded-full px-3 py-1.5 text-xs font-semibold ring-1 ring-inset ${release?.deployHookConfigured ? 'bg-emerald-50 text-emerald-700 ring-emerald-200' : 'bg-amber-50 text-amber-800 ring-amber-200'}`}>
@@ -2293,7 +2293,7 @@ export function PlatformDashboard() {
               <div className="grid gap-4 xl:grid-cols-[minmax(0,1.05fr)_minmax(0,0.95fr)]">
                 <section className="rounded-2xl border border-slate-200/80 bg-white p-4 shadow-sm sm:p-5">
                   <div className="flex items-start gap-3">
-                    <span className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl bg-gradient-to-br from-amber-300 via-fuchsia-500 to-indigo-500 text-white shadow-sm"><Rocket size={18} /></span>
+                    <span className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl bg-gradient-to-br from-sky-400 to-blue-600 text-white shadow-sm"><Rocket size={18} /></span>
                     <div>
                       <h2 className="text-base font-bold tracking-tight text-slate-950">Publish latest release</h2>
                       <p className="mt-0.5 text-sm leading-6 text-slate-500">Trigger a deployment of the latest code already on GitHub main, or connect the Render deploy hook used by the Publish button.</p>
@@ -2331,13 +2331,13 @@ export function PlatformDashboard() {
                       <p className="text-xs leading-5 text-slate-500">Deploy hook connected from the server environment (<code className="font-mono">RENDER_DEPLOY_HOOK_URL</code>).</p>
                     )}
                     {hookNotice && (
-                      <div role={hookNotice.kind === 'error' ? 'alert' : 'status'} className={`flex items-start gap-2.5 rounded-xl border p-3.5 text-sm leading-6 ${hookNotice.kind === 'error' ? 'border-red-200 bg-red-50 text-red-800' : 'border-indigo-200 bg-indigo-50 text-indigo-950'}`}>
+                      <div role={hookNotice.kind === 'error' ? 'alert' : 'status'} className={`flex items-start gap-2.5 rounded-xl border p-3.5 text-sm leading-6 ${hookNotice.kind === 'error' ? 'border-red-200 bg-red-50 text-red-800' : 'border-indigo-200 bg-indigo-50 text-slate-900'}`}>
                         {hookNotice.kind === 'error' ? <CircleAlert size={17} className="mt-0.5 shrink-0" /> : <CheckCircle2 size={17} className="mt-0.5 shrink-0 text-indigo-700" />}
                         <span>{hookNotice.message}</span>
                       </div>
                     )}
                     {releaseNotice && (
-                      <div role={releaseNotice.kind === 'error' ? 'alert' : 'status'} className={`flex items-start gap-2.5 rounded-xl border p-3.5 text-sm leading-6 ${releaseNotice.kind === 'error' ? 'border-red-200 bg-red-50 text-red-800' : 'border-indigo-200 bg-indigo-50 text-indigo-950'}`}>
+                      <div role={releaseNotice.kind === 'error' ? 'alert' : 'status'} className={`flex items-start gap-2.5 rounded-xl border p-3.5 text-sm leading-6 ${releaseNotice.kind === 'error' ? 'border-red-200 bg-red-50 text-red-800' : 'border-indigo-200 bg-indigo-50 text-slate-900'}`}>
                         {releaseNotice.kind === 'error' ? <CircleAlert size={17} className="mt-0.5 shrink-0" /> : <CheckCircle2 size={17} className="mt-0.5 shrink-0 text-indigo-700" />}
                         <span>{releaseNotice.message}</span>
                       </div>
@@ -2360,9 +2360,9 @@ export function PlatformDashboard() {
                 <section className="rounded-2xl border border-slate-200/80 bg-white p-4 shadow-sm sm:p-5">
                   <h2 className="text-base font-bold tracking-tight text-slate-950">How updates reach users</h2>
                   <ol className="mt-4 space-y-4 text-sm leading-6 text-slate-600">
-                    <li className="flex gap-3"><span className="flex h-6 w-6 shrink-0 items-center justify-center rounded-full bg-gradient-to-r from-indigo-600 to-fuchsia-600 text-xs font-bold text-white">1</span><span><strong className="font-semibold text-slate-900">Release the code.</strong> New code is pushed to the connected GitHub <code className="rounded bg-slate-50 px-1.5 py-0.5 font-mono text-xs ring-1 ring-slate-200">main</code> branch.</span></li>
-                    <li className="flex gap-3"><span className="flex h-6 w-6 shrink-0 items-center justify-center rounded-full bg-gradient-to-r from-indigo-600 to-fuchsia-600 text-xs font-bold text-white">2</span><span><strong className="font-semibold text-slate-900">Deploy to all users.</strong> Render builds and deploys automatically, or use <strong className="font-semibold text-slate-900">Publish latest release</strong> to redeploy the latest main commit.</span></li>
-                    <li className="flex gap-3"><span className="flex h-6 w-6 shrink-0 items-center justify-center rounded-full bg-gradient-to-r from-indigo-600 to-fuchsia-600 text-xs font-bold text-white">3</span><span><strong className="font-semibold text-slate-900">Users get the new version.</strong> Every hosted user loads the new deployment; open tabs reload automatically when a new deployment version is detected (after finishing any sale in progress).</span></li>
+                    <li className="flex gap-3"><span className="flex h-6 w-6 shrink-0 items-center justify-center rounded-full bg-blue-700 text-xs font-bold text-white">1</span><span><strong className="font-semibold text-slate-900">Release the code.</strong> New code is pushed to the connected GitHub <code className="rounded bg-slate-50 px-1.5 py-0.5 font-mono text-xs ring-1 ring-slate-200">main</code> branch.</span></li>
+                    <li className="flex gap-3"><span className="flex h-6 w-6 shrink-0 items-center justify-center rounded-full bg-blue-700 text-xs font-bold text-white">2</span><span><strong className="font-semibold text-slate-900">Deploy to all users.</strong> Render builds and deploys automatically, or use <strong className="font-semibold text-slate-900">Publish latest release</strong> to redeploy the latest main commit.</span></li>
+                    <li className="flex gap-3"><span className="flex h-6 w-6 shrink-0 items-center justify-center rounded-full bg-blue-700 text-xs font-bold text-white">3</span><span><strong className="font-semibold text-slate-900">Users get the new version.</strong> Every hosted user loads the new deployment; open tabs reload automatically when a new deployment version is detected (after finishing any sale in progress).</span></li>
                   </ol>
                   <p className="mt-5 border-t border-slate-200 pt-4 text-xs leading-5 text-slate-500"><strong className="font-semibold text-slate-700">Local pharmacy computers:</strong> the update .zip installer in Admin Controls, Updates remains separate and installs only on that main computer; hosted users do not download that zip.</p>
                 </section>
@@ -2401,8 +2401,8 @@ export function PlatformDashboard() {
               <div>
                 <div className="mb-4 flex flex-wrap items-end justify-between gap-3">
                   <div>
-                    <p className="text-xs font-semibold uppercase tracking-[0.2em] text-fuchsia-600">Hosting health</p>
-                    <h1 className="mt-1.5 text-[1.7rem] font-extrabold tracking-[-0.03em] text-[#17123a] sm:text-[2rem]">Performance</h1>
+                    <p className="text-xs font-semibold uppercase tracking-[0.2em] text-blue-700">Hosting health</p>
+                    <h1 className="mt-1.5 text-[1.7rem] font-bold tracking-[-0.03em] text-slate-950 sm:text-[2rem]">Performance</h1>
                     <p className="mt-1 text-sm text-slate-500">Track web service, disk, and database usage. Alerts trigger when usage goes above {threshold}%.</p>
                   </div>
                   <div className="flex items-center gap-2">
@@ -2485,15 +2485,15 @@ export function PlatformDashboard() {
             <div>
               <div className="mb-4 flex flex-wrap items-end justify-between gap-3">
                 <div>
-                  <p className="text-xs font-semibold uppercase tracking-[0.2em] text-fuchsia-600">Access control</p>
-                  <h1 className="mt-1.5 text-[1.7rem] font-extrabold tracking-[-0.03em] text-[#17123a] sm:text-[2rem]">Subscription tokens</h1>
+                  <p className="text-xs font-semibold uppercase tracking-[0.2em] text-blue-700">Access control</p>
+                  <h1 className="mt-1.5 text-[1.7rem] font-bold tracking-[-0.03em] text-slate-950 sm:text-[2rem]">Subscription tokens</h1>
                   <p className="mt-2 max-w-2xl text-sm leading-6 text-slate-500">Issue and revoke per-pharmacy access tokens. Only a token hash is stored; the full token is shown once after creation. Open a pharmacy card to issue a new token.</p>
                 </div>
                 <button type="button" className={secondaryButtonClass} onClick={() => navigate('pharmacies')}><Building2 size={14} />Open pharmacies</button>
               </div>
 
               {issuedToken && (
-                <div role="status" className="mb-5 rounded-2xl border border-indigo-200 bg-indigo-50 p-4 text-sm text-indigo-950 shadow-sm">
+                <div role="status" className="mb-5 rounded-2xl border border-indigo-200 bg-indigo-50 p-4 text-sm text-slate-900 shadow-sm">
                   <div className="flex flex-wrap items-center justify-between gap-2">
                     <span className="flex items-center gap-2"><CheckCircle2 size={16} className="text-indigo-700" /><strong>{issuedToken.label} — {issuedToken.tenantName}</strong></span>
                     <div className="flex items-center gap-2">
@@ -2528,8 +2528,8 @@ export function PlatformDashboard() {
           {view === 'access' && (
             <div>
               <div className="mb-4">
-                <p className="text-xs font-semibold uppercase tracking-[0.2em] text-fuchsia-600">Administration</p>
-                <h1 className="mt-1.5 text-[1.7rem] font-extrabold tracking-[-0.03em] text-[#17123a] sm:text-[2rem]">Admins &amp; links</h1>
+                <p className="text-xs font-semibold uppercase tracking-[0.2em] text-blue-700">Administration</p>
+                <h1 className="mt-1.5 text-[1.7rem] font-bold tracking-[-0.03em] text-slate-950 sm:text-[2rem]">Admins &amp; links</h1>
                 <p className="mt-2 max-w-2xl text-sm leading-6 text-slate-500">Manage who can access the control plane and keep the administrator and pharmacy-owner portal links together.</p>
               </div>
 
@@ -2601,8 +2601,8 @@ export function PlatformDashboard() {
           {view === 'activity' && (
             <div>
               <div className="mb-4">
-                <p className="text-xs font-semibold uppercase tracking-[0.2em] text-fuchsia-600">Monitoring</p>
-                <h1 className="mt-1.5 text-[1.7rem] font-extrabold tracking-[-0.03em] text-[#17123a] sm:text-[2rem]">Activity &amp; health</h1>
+                <p className="text-xs font-semibold uppercase tracking-[0.2em] text-blue-700">Monitoring</p>
+                <h1 className="mt-1.5 text-[1.7rem] font-bold tracking-[-0.03em] text-slate-950 sm:text-[2rem]">Activity &amp; health</h1>
                 <p className="mt-2 max-w-2xl text-sm leading-6 text-slate-500">Review recent control-plane changes and the status of the supporting services.</p>
               </div>
 
