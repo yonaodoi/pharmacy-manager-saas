@@ -1,6 +1,7 @@
 import crypto from 'node:crypto';
 import fs from 'node:fs';
 import os from 'node:os';
+import path from 'node:path';
 import { parseDeployHook } from './release-publisher.mjs';
 import { createUrsAssistant } from './urs-assistant.mjs';
 import { formatPharmacyId, normalizePharmacyPrefix, pharmacyPrefixFromName, PHARMACY_ID_NUMBER_LOCK } from './pharmacy-ids.mjs';
@@ -203,7 +204,7 @@ export async function withTenantTransaction(pool, context, operation) {
   }
 }
 
-export function createPlatformControl({ pool, bootstrapSecret, ownerInviteMailer, releasePublisher = null, ursAssistant = null }) {
+export function createPlatformControl({ pool, bootstrapSecret, ownerInviteMailer, releasePublisher = null, ursAssistant = null, backupDir = '' }) {
   const assistant = ursAssistant || createUrsAssistant();
   const assistantUsage = new Map();
   const ASSISTANT_LIMIT = 20;
@@ -1155,6 +1156,19 @@ export function createPlatformControl({ pool, bootstrapSecret, ownerInviteMailer
         return { status: 200, body: { profile: updated } };
       }
 
+      if (route === '/api/platform/backups' && method === 'GET') {
+        let latest = null;
+        if (backupDir) {
+          try { latest = JSON.parse(await fs.promises.readFile(path.join(backupDir, 'latest-manifest.json'), 'utf8')); } catch {}
+        }
+        return { status: 200, body: { ok: true, backupDir: backupDir || null, latest } };
+      }
+      if (route === '/api/platform/backups/run' && method === 'POST') {
+        if (!backupDir) return apiError(503, 'Backup directory is not configured.');
+        const result = await runDataBackup(backupDir);
+        return { status: 200, body: result };
+      }
+
       const tenantDataRoute = /^\/api\/platform\/tenants\/([0-9a-f-]+)\/data(?:\/([a-z_]+))?$/.exec(route);
       if (tenantDataRoute && method === 'GET') {
         const [, tenantId, recordType] = tenantDataRoute;
@@ -1405,5 +1419,36 @@ export function createPlatformControl({ pool, bootstrapSecret, ownerInviteMailer
     return { ok: true, alerts, sent: true, recipients, alertedKinds: dueKinds.map((a) => a.kind) };
   };
 
-  return { handle, handleUrs, runSystemHealthAlert };
+  const runDataBackup = async (backupDir) => {
+    if (!pool) return { ok: false, reason: 'not_configured' };
+    if (!backupDir) return { ok: false, reason: 'no_backup_dir' };
+    await fs.promises.mkdir(backupDir, { recursive: true });
+    const tenantsResult = await pool.query(`SELECT id, pharmacy_id, slug, name, status, plan_code, subscription_status, subscription_expires_at, created_at, updated_at FROM pharmacy_tenants ORDER BY created_at ASC`);
+    const tenants = tenantsResult.rows || [];
+    const exportedAt = new Date().toISOString();
+    const stamp = exportedAt.replace(/[:.]/g, '-');
+    const files = [];
+    for (const tenant of tenants) {
+      const summary = await transaction(async (client) => {
+        await client.query("SELECT set_config('app.tenant_id', $1, true)", [tenant.id]);
+        const result = await client.query(`SELECT record_type, record_id, data, updated_at FROM tenant_business_records WHERE tenant_id = $1 ORDER BY record_type, record_id`, [tenant.id]);
+        return result.rows || [];
+      });
+      const payload = { exportedAt, tenant, records: summary };
+      const name = `${tenant.pharmacy_id || tenant.id}-tenant-data.json`;
+      const full = path.join(backupDir, name);
+      await fs.promises.writeFile(full, JSON.stringify(payload));
+      files.push({ name, records: summary.length, tenantId: tenant.id, pharmacyId: tenant.pharmacy_id });
+    }
+    const manifest = { exportedAt, tenantCount: tenants.length, files };
+    await fs.promises.writeFile(path.join(backupDir, `manifest-${stamp}.json`), JSON.stringify(manifest, null, 2));
+    await fs.promises.writeFile(path.join(backupDir, 'latest-manifest.json'), JSON.stringify(manifest, null, 2));
+    // keep last 14 manifests
+    const entries = (await fs.promises.readdir(backupDir)).filter((n) => /^manifest-.*\.json$/.test(n)).sort();
+    const old = entries.slice(0, Math.max(0, entries.length - 14));
+    await Promise.all(old.map((n) => fs.promises.unlink(path.join(backupDir, n)).catch(() => {})));
+    return { ok: true, exportedAt, tenantCount: tenants.length, filesCount: files.length, backupDir };
+  };
+
+  return { handle, handleUrs, runSystemHealthAlert, runDataBackup };
 }

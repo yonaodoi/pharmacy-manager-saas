@@ -168,6 +168,7 @@ const platformControl = createPlatformControl({
   bootstrapSecret: process.env.PLATFORM_ADMIN_BOOTSTRAP_SECRET || '',
   ownerInviteMailer,
   releasePublisher,
+  backupDir: path.join(DATA_DIR, 'platform-backups'),
 });
 const tenantAuth = createTenantAuth({ pool: platformPool, ownerInviteMailer });
 // Hosted subscription reminders run on the control-plane database: owners are
@@ -186,6 +187,20 @@ if (platformPool && typeof platformControl.runSystemHealthAlert === 'function') 
   };
   setTimeout(() => { void runSystemHealthAlert(); }, 30_000).unref?.();
   setInterval(() => { void runSystemHealthAlert(); }, 15 * 60 * 1000).unref?.();
+}
+// Automatic daily tenant data export (JSON snapshots on server disk).
+if (platformPool && typeof platformControl.runDataBackup === 'function') {
+  const runDataBackup = async () => {
+    try {
+      const result = await platformControl.runDataBackup(path.join(DATA_DIR, 'platform-backups'));
+      if (result?.ok) console.log(`[backup] tenant data export saved (${result.tenantCount} tenants) at ${result.exportedAt}`);
+      else console.warn('[backup] tenant data export skipped:', result?.reason || 'unknown');
+    } catch (error) {
+      console.error('[backup] tenant data export failed:', error?.message || error);
+    }
+  };
+  setTimeout(() => { void runDataBackup(); }, 60_000).unref?.();
+  setInterval(() => { void runDataBackup(); }, 24 * 60 * 60 * 1000).unref?.();
 }
 const tenantBusinessStore = platformPool ? createTenantBusinessStore(platformPool) : null;
 const tenantBusinessApi = tenantBusinessStore ? createTenantBusinessApi(tenantBusinessStore) : null;
