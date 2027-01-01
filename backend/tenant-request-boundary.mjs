@@ -21,6 +21,11 @@ export async function resolveTenantRequestIdentity(pool, headers) {
     [tokenHash],
   );
   const identity = result.rows[0];
+  if (!identity) {
+    console.warn('[tenant-auth] owner session not found for token hash prefix', tokenHash.slice(0, 8));
+  } else if (!(identity.membership_status === 'active' && identity.tenant_status === 'active' && identity.role === 'owner' && new Date(identity.expires_at).getTime() > Date.now())) {
+    console.warn('[tenant-auth] owner session rejected', { ms: identity.membership_status, ts: identity.tenant_status, role: identity.role, exp: identity.expires_at });
+  }
   if (identity
     && identity.membership_status === 'active'
     && identity.tenant_status === 'active'
