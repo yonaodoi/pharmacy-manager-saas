@@ -32,6 +32,7 @@ type Row = Product & { stock: number; nextExpiry: string | null; value: number }
 export function Products() {
   const { hasPermission, isOwner, adminCan, profile, settings } = useAuth();
   const canManage = hasPermission('can_manage_products');
+  const canDiscontinue = hasPermission('can_discontinue_products');
   const canChangePrices = hasPermission('can_change_prices');
   const canViewCosts = hasPermission('can_view_costs');
   const canViewProfits = hasPermission('can_view_profits');
@@ -193,6 +194,7 @@ export function Products() {
   };
 
   const setStatus = async (p: Product, status: Product['status']) => {
+    if (status === 'discontinued' && !canDiscontinue) { toast('Only an administrator can discontinue a product. Ask an administrator to allow it in your restrictions.', 'error'); return; }
     if (status !== 'active' && !(await confirmDialog({ title: `Discontinue ${p.name}?`, message: 'It leaves the POS. Stock and history are kept; you can bring it back.', confirmLabel: 'Discontinue' }))) return;
     const { error } = await localDb.from('products').update({ status }).eq('id', p.id);
     if (error) { toast(error.message, 'error'); return; }
@@ -307,8 +309,10 @@ export function Products() {
                   <td>{p.status !== 'active' ? <Badge color="gray">{p.status === 'blocked' ? 'inactive' : p.status}</Badge> : p.stock <= 0 ? <Badge color="red">Out</Badge> : low ? <Badge color="amber">Low</Badge> : <Badge color="green">OK</Badge>}</td>
                   <td className="whitespace-nowrap text-right">
                     <Button size="sm" variant="ghost" onClick={() => setBatchProduct(p)} title={tracksExpiry(p) ? 'Batches & expiry' : tracksBatch(p) || tracksManufactureDate(p) ? 'Stock lots' : 'Stock'}><Layers size={14} /> {tracksExpiry(p) || tracksBatch(p) || tracksManufactureDate(p) ? 'Batches' : 'Stock'}</Button>
-                    {canManage && <Button size="sm" variant="ghost" onClick={() => setModal({ product: p })} title="Edit"><Edit2 size={14} /></Button>}
-                    {canManage && (p.status === 'active' ? <Button size="sm" variant="ghost" onClick={() => void setStatus(p, 'discontinued')} title="Discontinue"><Archive size={14} /></Button> : <Button size="sm" variant="ghost" onClick={() => void setStatus(p, 'active')} title="Reactivate"><RotateCcw size={14} /></Button>)}
+                    {canManage && <Button size="sm" variant="ghost" onClick={() => setModal({ product: p })} title="Edit product" aria-label={`Edit ${productDisplayName(p)}`}><Edit2 size={14} /></Button>}
+                    {canManage && (p.status === 'active'
+                      ? canDiscontinue && <Button size="sm" variant="ghost" onClick={() => void setStatus(p, 'discontinued')} title="Discontinue product" aria-label={`Discontinue ${productDisplayName(p)}`}><Archive size={14} /></Button>
+                      : <Button size="sm" variant="ghost" onClick={() => void setStatus(p, 'active')} title="Reactivate product" aria-label={`Reactivate ${productDisplayName(p)}`}><RotateCcw size={14} /></Button>)}
                     <ArchiveRecordAction table="products" recordId={p.id} module="products" recordName={p.name} onArchived={() => void load()} />
                   </td>
                 </tr>
@@ -335,6 +339,7 @@ export function ProductModal({ product, initialName = '', initialProduct, produc
   const { hasPermission: may, adminCan, profile } = useAuth();
   const canConfigureSaleUnits = profile?.role === 'admin' && adminCan('admin_settings');
   const priceLocked = !!product && !may('can_change_prices');
+  const canDiscontinue = may('can_discontinue_products');
   const duplicate = useMemo(() => { const n = (f.name || '').trim().toLowerCase(); const s = (f.strength || '').trim().toLowerCase(); return n ? products.find((p) => p.id !== product?.id && p.name.trim().toLowerCase() === n && (p.strength || '').trim().toLowerCase() === s) : undefined; }, [f.name, f.strength, products, product?.id]);
   const barcodeClash = useMemo(() => (f.barcode ? products.find((p) => p.id !== product?.id && p.barcode && p.barcode === (f.barcode || '').trim()) : undefined), [f.barcode, products, product?.id]);
 
@@ -463,7 +468,7 @@ export function ProductModal({ product, initialName = '', initialProduct, produc
           <Input label={med ? 'NDA registration no.' : 'NDA / UNBS no.'} value={f.nda_number || ''} onChange={(e) => set({ nda_number: e.target.value })} placeholder="e.g. NDA/MAL/HDP/1234" />
           <Select label="Usual supplier" value={f.supplier_id || ''} onChange={(e) => set({ supplier_id: e.target.value || null })}><option value="">-</option>{suppliers.map((s) => <option key={s.id} value={s.id}>{s.name}</option>)}</Select>
           <Input label="Shelf / location" value={f.location || ''} onChange={(e) => set({ location: e.target.value })} placeholder="e.g. A3" />
-          <Select label="Status" value={f.status === 'blocked' ? 'inactive' : f.status || 'active'} onChange={(e) => set({ status: e.target.value as Product['status'] })}><option value="active">Active</option><option value="inactive">Inactive</option><option value="discontinued">Discontinued</option></Select>
+          <Select label="Status" value={f.status === 'blocked' ? 'inactive' : f.status || 'active'} onChange={(e) => set({ status: e.target.value as Product['status'] })}><option value="active">Active</option><option value="inactive">Inactive</option>{(canDiscontinue || f.status === 'discontinued') && <option value="discontinued">Discontinued</option>}</Select>
         </section>
 
         <section className="rounded-xl border border-slate-200 p-4">

@@ -1335,7 +1335,7 @@ function assertEfrisSubmit(auth, action = 'manual') {
 }
 /* Dispenser restrictions are stored as `true` = BLOCKED. A few sensitive abilities are
  * blocked unless an administrator explicitly allows them (stored as `false`). */
-const DEFAULT_BLOCKED = ['can_change_prices', 'can_edit_purchases', 'can_edit_sales', 'can_void_sales', 'can_backdate', 'can_use_wholesale', 'can_view_profits', 'can_view_net_profit', 'can_submit_efris', 'can_process_glovo_orders', 'can_view_stocktake_variances', 'can_adjust_stock_from_stocktake'];
+const DEFAULT_BLOCKED = ['can_change_prices', 'can_edit_purchases', 'can_edit_sales', 'can_void_sales', 'can_backdate', 'can_use_wholesale', 'can_view_profits', 'can_view_net_profit', 'can_submit_efris', 'can_process_glovo_orders', 'can_view_stocktake_variances', 'can_adjust_stock_from_stocktake', 'can_discontinue_products'];
 function isBlocked(perms, key) { return DEFAULT_BLOCKED.includes(key) ? perms?.[key] !== false : perms?.[key] === true; }
 function can(auth, perm) {
   if (!auth) return false;
@@ -1534,6 +1534,7 @@ function authorizeWrite(auth, table, oldRow, newRow, action) {
     return null;
   }
   if (oldRow && !can(auth, 'can_edit_records') && table !== 'stocktake_items' && table !== 'stocktakes') return 'Your account is not permitted to edit existing records.';
+  if (table === 'products' && newRow && newRow.status === 'discontinued' && oldRow?.status !== 'discontinued' && !can(auth, 'can_discontinue_products')) return 'Only an administrator may discontinue a product. An administrator can allow this in your staff restrictions.';
   if (table === 'products' && oldRow && newRow && !can(auth, 'can_change_prices') && ['sell_price', 'wholesale_price', 'pack_price', 'ws_sell_price', 'ws_pack_price'].some((f) => Number(newRow[f] || 0) !== Number(oldRow[f] || 0))) return 'Your account is not permitted to change selling prices. Ask an administrator.';
   if (['products', 'categories', 'batches'].includes(table)) return can(auth, 'can_manage_products') ? null : 'Your account is not permitted to manage products and stock.';
   if (table === 'customers') return can(auth, 'can_edit_customers') ? null : 'Your account is not permitted to add or edit customers.';

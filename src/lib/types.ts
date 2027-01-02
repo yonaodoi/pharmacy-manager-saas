@@ -18,6 +18,7 @@ export type DispenserPermission =
   | 'can_edit_suppliers'
   | 'can_record_expenses'
   | 'can_manage_products'
+  | 'can_discontinue_products'
   | 'can_view_pos_costs'
   | 'can_view_stocktake_variances'
   | 'can_adjust_stock_from_stocktake'
@@ -50,7 +51,7 @@ export type DispenserPermission =
 export type DispenserPermissions = Partial<Record<DispenserPermission, boolean>>;
 /** Restrictions are stored as `true` = blocked. Profit and POS buying-cost permissions remain blocked
  *  fields for old profiles; dispensers can never be granted profit visibility. */
-export const DEFAULT_BLOCKED: DispenserPermission[] = ['can_change_prices', 'can_edit_purchases', 'can_edit_sales', 'can_void_sales', 'can_backdate', 'can_use_wholesale', 'can_view_profits', 'can_view_net_profit', 'can_submit_efris', 'can_process_glovo_orders', 'can_view_stocktake_variances', 'can_adjust_stock_from_stocktake', 'can_view_pos_costs'];
+export const DEFAULT_BLOCKED: DispenserPermission[] = ['can_change_prices', 'can_edit_purchases', 'can_edit_sales', 'can_void_sales', 'can_backdate', 'can_use_wholesale', 'can_view_profits', 'can_view_net_profit', 'can_submit_efris', 'can_process_glovo_orders', 'can_view_stocktake_variances', 'can_adjust_stock_from_stocktake', 'can_view_pos_costs', 'can_discontinue_products'];
 export function isBlocked(perms: DispenserPermissions | null | undefined, key: DispenserPermission): boolean {
   return DEFAULT_BLOCKED.includes(key) ? perms?.[key] !== false : perms?.[key] === true;
 }
@@ -64,6 +65,7 @@ export const ALL_DISPENSER_PERMISSIONS: { key: DispenserPermission; label: strin
   { key: 'can_edit_suppliers', label: 'Add & edit suppliers', description: 'Add and edit suppliers' },
   { key: 'can_record_expenses', label: 'Record expenses', description: 'Add expenses' },
   { key: 'can_manage_products', label: 'Manage products & stock', description: 'Products, batches, import' },
+  { key: 'can_discontinue_products', label: 'Discontinue products', description: 'Allowed by administrators only unless they explicitly allow this staff member' },
   { key: 'can_view_pos_costs', label: 'View buying costs at POS', description: 'See the product buying cost in POS selection only; does not grant other cost or profit access' },
   { key: 'can_view_costs', label: 'View purchase and stock costs', description: 'See item purchase costs and stock value; profit figures stay hidden' },
   { key: 'can_view_reports', label: 'View full reports', description: 'Stock and purchase reports' },
@@ -603,7 +605,7 @@ export interface StocktakeItemRow {
 const B = (...keys: DispenserPermission[]): DispenserPermissions => Object.fromEntries(keys.map((k) => [k, true]));
 /** The full restriction set for a job title: listed keys blocked, everything else allowed. */
 /* Rights that stay blocked in every job-title preset unless the preset lists them as allowed. */
-const PRESET_KEEP_BLOCKED: DispenserPermission[] = ['can_use_wholesale', 'can_view_profits', 'can_view_net_profit', 'can_submit_efris', 'can_process_glovo_orders', 'can_view_stocktake_variances', 'can_adjust_stock_from_stocktake', 'can_view_pos_costs'];
+const PRESET_KEEP_BLOCKED: DispenserPermission[] = ['can_use_wholesale', 'can_view_profits', 'can_view_net_profit', 'can_submit_efris', 'can_process_glovo_orders', 'can_view_stocktake_variances', 'can_adjust_stock_from_stocktake', 'can_view_pos_costs', 'can_discontinue_products'];
 export const presetPermissions = (blocks: DispenserPermissions, allows: DispenserPermission[] = []): DispenserPermissions => Object.fromEntries(ALL_DISPENSER_PERMISSIONS.map((x) => [x.key, PRESET_KEEP_BLOCKED.includes(x.key) ? !allows.includes(x.key) : blocks[x.key] === true]));
 export const JOB_TITLES: { title: string; description: string; blocks: DispenserPermissions; allows?: DispenserPermission[] }[] = [
   { title: 'Dispenser', description: 'Sells and manages stock', blocks: B('can_change_prices', 'can_edit_purchases', 'can_edit_sales', 'can_void_sales', 'can_backdate') },
