@@ -248,7 +248,7 @@ if (!TENANT_SAAS_MODE) {
 const SHARED_TABLES = new Set(['profiles', 'local_users', 'products', 'batches', 'categories', 'suppliers', 'stock_ledger', 'stocktakes', 'stocktake_items', 'till_devices', 'glovo_orders']);
 const INVENTORY_TABLES = ['categories', 'suppliers', 'products', 'batches', 'stock_ledger', 'stocktakes', 'stocktake_items'];
 /* Settings that belong to the whole system, not to one mode (kept in the Retail settings). */
-const SYSTEM_SETTING_KEYS = ['preferred_lan_ip', 'update_url', 'wholesale_enabled', 'app_name', 'edition', 'backup_time', 'backup_folder', 'session_timeout_minutes', 'hide_owner_account', 'hide_glovo_sales_card', 'hide_efris', 'report_watermark', 'feedback_sounds', 'pharmacy_id'];
+const SYSTEM_SETTING_KEYS = ['preferred_lan_ip', 'update_url', 'wholesale_enabled', 'app_name', 'edition', 'backup_time', 'backup_time_2', 'backup_folder', 'session_timeout_minutes', 'hide_owner_account', 'hide_glovo_sales_card', 'hide_efris', 'report_watermark', 'feedback_sounds', 'pharmacy_id'];
 function makeStore(name, dir) {
   return { name, dir, dbFile: path.join(dir, 'pharmacy-manager.json'), logFile: path.join(dir, 'pharmacy-manager.log'), backupDir: path.join(dir, 'backups'), tables: new Map(), revision: 0, logFd: null, logLines: 0, lastAutoBackup: null, ready: false };
 }
@@ -615,7 +615,18 @@ function copyRetailSetup(what, auth = null) {
  * pharmacy time zone). If the computer was off at that time, a catch-up copy is saved as
  * soon as the server starts again. */
 const BACKUP_FILE_RE = /^pharmacy-manager-\d{4}-\d{2}-\d{2}(-startup|-manual-\d{4}|-selected-\d{4})?\.json$/;
-function backupTime() { const t = String(retailSettings().backup_time || settings().backup_time || '20:00'); return /^([01]\d|2[0-3]):[0-5]\d$/.test(t) ? t : '20:00'; }
+function normalizeBackupTime(value, fallback = '20:00') {
+  const t = String(value || '').trim();
+  return /^([01]\d|2[0-3]):[0-5]\d$/.test(t) ? t : fallback;
+}
+function backupTimes() {
+  const s = retailSettings();
+  const t1 = normalizeBackupTime(s.backup_time || settings().backup_time || '20:00', '20:00');
+  const t2raw = String(s.backup_time_2 ?? settings().backup_time_2 ?? '').trim();
+  const t2 = t2raw ? normalizeBackupTime(t2raw, '') : '';
+  return Array.from(new Set([t1, t2].filter(Boolean)));
+}
+function backupTime() { return backupTimes()[0] || '20:00'; }
 function clockNow() { return new Intl.DateTimeFormat('en-GB', { timeZone: TIMEZONE, hour: '2-digit', minute: '2-digit', hourCycle: 'h23' }).format(new Date()); }
 /* Backup location chosen in Settings → Backups (a folder on the server computer, e.g. a USB
  * drive, a second disk or a OneDrive/Google Drive folder). Retail and Wholesale each get their
@@ -761,14 +772,23 @@ function setBackupFolder(auth, folder) {
 /* Runs fn with each open store as the current one (backups, timers). */
 function eachStore(fn) { const prev = S; try { for (const s of STORES) if (s.ready) { S = s; fn(s); } } finally { S = prev; } }
 function scheduledBackupTick() {
-  eachStore((s) => { if (clockNow() >= backupTime()) writeAutoBackup(`pharmacy-manager-${today()}.json`, `daily ${backupTime()}`, s, true); });
+  const times = backupTimes();
+  eachStore((s) => {
+    for (const time of times) {
+      if (clockNow() >= time) writeAutoBackup(`pharmacy-manager-${today()}-${time.replace(':', '')}.json`, `daily ${time}`, s, true);
+    }
+  });
 }
 function startupBackup() {
+  const times = backupTimes();
   eachStore((s) => {
     const files = autoBackups(s); const dir = chosenBackupDir(s) || s.backupDir;
     let newest = 0; try { newest = files.length ? fs.statSync(path.join(dir, files[files.length - 1])).mtimeMs : 0; } catch { /* folder not reachable */ }
-    if (clockNow() >= backupTime()) { writeAutoBackup(`pharmacy-manager-${today()}.json`, `daily ${backupTime()}`, s); return; }
-    if (Date.now() - newest > 24 * 60 * 60 * 1000) writeAutoBackup(`pharmacy-manager-${today()}-startup.json`, 'catch-up after start', s);
+    let wrote = false;
+    for (const time of times) {
+      if (clockNow() >= time) { writeAutoBackup(`pharmacy-manager-${today()}-${time.replace(':', '')}.json`, `daily ${time}`, s); wrote = true; }
+    }
+    if (!wrote && Date.now() - newest > 24 * 60 * 60 * 1000) writeAutoBackup(`pharmacy-manager-${today()}-startup.json`, 'catch-up after start', s);
   });
 }
 function safetyCopy(label, store = S) {
@@ -4523,6 +4543,18 @@ async function handleRequest(req, res) {
         assertOwner(auth, 'view security events');
         return json(req, res, 200, { events: securityMonitor.readQueue().slice(-100) });
       }
+      if (route === '/api/audit/clear' && req.method === 'POST') {
+        assertAdminCan(auth, 'admin_audit');
+        const body = await readBody(req).catch(() => ({}));
+        const confirm = String(body?.confirm || '').trim().toUpperCase();
+        if (confirm !== 'CLEAR AUDIT TRAIL') fail('Type CLEAR AUDIT TRAIL to confirm.');
+        tx(() => {
+          const rows = list('audit_log');
+          for (const row of rows) del('audit_log', row.id);
+          put('audit_log', { id: uuid(), user_id: auth.id, action: 'delete_audit_trail', entity: 'audit_log', entity_id: null, details: { cleared: rows.length, at: now() }, created_at: now() });
+        });
+        return json(req, res, 200, { ok: true });
+      }
       if (route === '/api/backup/export' && req.method === 'GET') { assertAdminCan(auth, 'admin_backups'); return json(req, res, 200, { backup: { product: 'Pharmacy Manager Offline Backup', version: 1, exported_at: now(), records: allRecords().filter((r) => r.table !== 'till_devices') } }); }
       if (route === '/api/backup/import' && req.method === 'POST') { assertAdminCan(auth, 'admin_backups'); const body = await readBody(req, 400); return json(req, res, 200, { ok: true, ...importBackup(auth, body.backup) }); }
       if (route === '/api/backup/list' && req.method === 'GET') {
@@ -4537,19 +4569,24 @@ async function handleRequest(req, res) {
       }
       if (route === '/api/backup/settings' && req.method === 'GET') {
         assertAdminCan(auth, 'admin_backups');
-        return json(req, res, 200, { time: backupTime(), folder: backupFolderSetting() || null, effectiveFolder: chosenBackupDir(S) || S.backupDir, defaultFolder: S.backupDir, last: S.lastAutoBackup, now: clockNow(), lastEvent: backupEventSeq });
+        const times = backupTimes();
+        return json(req, res, 200, { time: times[0] || '20:00', time2: times[1] || '', folder: backupFolderSetting() || null, effectiveFolder: chosenBackupDir(S) || S.backupDir, defaultFolder: S.backupDir, last: S.lastAutoBackup, now: clockNow(), lastEvent: backupEventSeq });
       }
       if (route === '/api/backup/settings' && req.method === 'POST') {
         const body = await readBody(req);
-        if ('time' in body) {
+        if ('time' in body || 'time2' in body) {
           assertAdminCan(auth, 'admin_backups');
-          const t = String(body.time || '');
-          if (!/^([01]\d|2[0-3]):[0-5]\d$/.test(t)) fail('Choose a time such as 20:00.');
+          const t = normalizeBackupTime(body.time, backupTime());
+          const t2raw = String(body.time2 ?? '').trim();
+          const t2 = t2raw ? normalizeBackupTime(t2raw, '') : '';
+          if ('time' in body && !/^([01]\d|2[0-3]):[0-5]\d$/.test(String(body.time || ''))) fail('Choose a time such as 20:00.');
+          if (t2raw && !/^([01]\d|2[0-3]):[0-5]\d$/.test(t2raw)) fail('Choose a valid second backup time.');
           const prev = S; S = RETAIL;
-          try { tx(() => { put('settings', { ...byId('settings', 1), backup_time: t }); audit(auth, 'backup_time', 'system', null, { time: t }); }); } finally { S = prev; }
+          try { tx(() => { put('settings', { ...byId('settings', 1), backup_time: t, backup_time_2: t2 || null }); audit(auth, 'backup_time', 'system', null, { time: t, time2: t2 || null }); }); } finally { S = prev; }
         }
         const out = 'folder' in body ? setBackupFolder(auth, body.folder) : { folder: backupFolderSetting() || null };
-        return json(req, res, 200, { ok: true, time: backupTime(), ...out, effectiveFolder: chosenBackupDir(S) || S.backupDir });
+        const times = backupTimes();
+        return json(req, res, 200, { ok: true, time: times[0] || '20:00', time2: times[1] || '', ...out, effectiveFolder: chosenBackupDir(S) || S.backupDir });
       }
       if (route === '/api/backup/browse' && req.method === 'GET') { assertAdminCan(auth, 'admin_backups'); return json(req, res, 200, browseFolders(url.searchParams.get('path'))); }
       if (route === '/api/backup/run' && req.method === 'POST') {

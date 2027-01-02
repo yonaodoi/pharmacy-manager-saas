@@ -1,7 +1,7 @@
 import { useEffect, useMemo, useState } from 'react';
-import { localDb, formatDate, formatDateTime } from '@/lib/local-db';
+import { localDb, formatDate, formatDateTime, apiRequest } from '@/lib/local-db';
 import { useAuth } from '@/lib/auth';
-import { Card, PageHeader, EmptyState, Badge, Select, ExportMenu, StatPill, Modal, Button, CollapsibleSection } from '@/components/ui';
+import { Card, PageHeader, EmptyState, Badge, Select, ExportMenu, StatPill, Modal, Button, CollapsibleSection, promptDialog, toast } from '@/components/ui';
 import { ExportColumn } from '@/lib/exports';
 import { Search } from 'lucide-react';
 import { describeAudit, auditText, ACTION_LABEL, ENTITY_LABEL } from '@/lib/auditText';
@@ -116,12 +116,22 @@ export function AuditTrail({ onNavigate }: { onNavigate: (page: Page) => void })
     );
   }
 
+  const clearAudit = async () => {
+    const typed = await promptDialog({ title: 'Clear audit trail?', danger: true, confirmLabel: 'Clear audit trail', message: <div className="space-y-2 text-sm"><p>This will delete audit trail entries. This is an admin-only action.</p><p>Type <strong>CLEAR AUDIT TRAIL</strong> to confirm.</p></div>, input: { label: 'Confirmation', required: true, mustEqual: 'CLEAR AUDIT TRAIL' } });
+    if (!typed) return;
+    try {
+      await apiRequest('/api/audit/clear', { confirm: 'CLEAR AUDIT TRAIL' }, 'POST');
+      toast('Audit trail cleared.', 'success');
+      await load();
+    } catch (e) { toast(e instanceof Error ? e.message : String(e), 'error'); }
+  };
+
   return (
     <div>
       <PageHeader
         title="Audit Trail"
         subtitle="Who did what"
-        action={<ExportMenu baseName="audit-trail" columns={exportCols} rows={filtered} options={{ title: 'Audit Trail', sheetName: 'Audit' }} />}
+        action={<div className="flex flex-wrap gap-2"><Button variant="danger" onClick={() => void clearAudit()}>Clear audit trail</Button><ExportMenu baseName="audit-trail" columns={exportCols} rows={filtered} options={{ title: 'Audit Trail', sheetName: 'Audit' }} /></div>}
       />
 
       <div className="grid grid-cols-2 md:grid-cols-4 gap-3 mb-5">

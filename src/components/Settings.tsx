@@ -12,7 +12,8 @@ import { InstallAppCard } from '@/components/Updates';
 import { TailscalePanel, ConnectDevicesCard, DeviceAccessCard } from '@/components/Network';
 import { ThemePicker } from '@/components/ThemePicker';
 import { AboutCard } from '@/components/Vendor';
-import { DEFAULT_FONT_SIZE, FONT_FAMILIES, FONT_SIZE_MAX, FONT_SIZE_MIN, normalizeFontFamily, normalizeFontSize } from '@/lib/appearance';
+import { DEFAULT_FONT_SIZE, FONT_FAMILIES, FONT_SIZES, normalizeFontFamily, normalizeFontSize } from '@/lib/appearance';
+import { getAppIcon, setAppIcon } from '@/lib/appIcon';
 import { getMode, switchMode } from '@/lib/mode';
 import { editionOf, type Edition } from '@/lib/types';
 import { ReportTemplate, readTemplateFile, readLogoFile, loadReportTemplates, templateList, TEMPLATES_EVENT, letterheadHtml, templateById, setLetterheadAlign, setLetterheadOffset, setBranding } from '@/lib/letterhead';
@@ -23,12 +24,12 @@ import { Bell, FolderOpen, Folder, ArrowUp, Clock } from 'lucide-react';
 import { takeAuditTarget } from '@/lib/auditTarget';
 import { DEFAULT_PRINT_ITEMS_PER_PAGE, isValidPrintItemsPerPage, normalizePrintItemsPerPage } from '@/lib/invoiceLayout';
 
-type Tab = 'business' | 'reports' | 'staff' | 'backup' | 'network' | 'appearance' | 'about';
+type Tab = 'business' | 'reports' | 'staff' | 'backup' | 'appearance' | 'about';
 export function Settings({ initialTab }: { initialTab?: Tab } = {}) {
   const { adminCan, isOwner, profile } = useAuth();
   const localMainComputer = typeof window !== 'undefined' && ['localhost', '127.0.0.1', '::1'].includes(window.location.hostname.toLowerCase());
   const localTailscaleAccess = profile?.role === 'admin' && localMainComputer;
-  const allowed = useMemo<Record<Tab, boolean>>(() => ({ business: adminCan('admin_settings'), reports: adminCan('admin_letterhead'), staff: profile?.role === 'admin', backup: adminCan('admin_backups'), network: adminCan('admin_network') || adminCan('admin_device_access') || localTailscaleAccess, appearance: true, about: true }), [adminCan, localTailscaleAccess, profile?.role]);
+  const allowed = useMemo<Record<Tab, boolean>>(() => ({ business: adminCan('admin_settings'), reports: adminCan('admin_letterhead'), staff: profile?.role === 'admin', backup: adminCan('admin_backups'), appearance: true, about: true }), [adminCan, profile?.role]);
   const firstTab = useMemo(() => (Object.keys(allowed) as Tab[]).find((t) => allowed[t]) || 'appearance', [allowed]);
   // Opens on the tab asked for (Update ready), else the one last used, also after switching Retail / Wholesale.
   const [tab, setTabState] = useState<Tab>(() => {
@@ -57,7 +58,7 @@ export function Settings({ initialTab }: { initialTab?: Tab } = {}) {
   return (
     <div>
       <PageHeader title={getMode() === 'wholesale' ? 'Admin Controls - Wholesale' : 'Admin Controls'} subtitle="One place for authorized business, staff, security, integrations, backup, network, and system controls." />
-      <Tabs tabs={[{ id: 'business', label: 'Business', hidden: !allowed.business }, { id: 'reports', label: 'Reports & letterhead', hidden: !allowed.reports }, { id: 'staff', label: 'Staff & access', hidden: !allowed.staff }, { id: 'backup', label: 'Backups', hidden: !allowed.backup }, { id: 'network', label: 'Network & VPN', hidden: !allowed.network }, { id: 'appearance', label: 'Appearance' }, { id: 'about', label: 'About & support' }]} value={show} onChange={setTab} />
+      <Tabs tabs={[{ id: 'business', label: 'Business', hidden: !allowed.business }, { id: 'reports', label: 'Reports & letterhead', hidden: !allowed.reports }, { id: 'staff', label: 'Staff & access', hidden: !allowed.staff }, { id: 'backup', label: 'Backups', hidden: !allowed.backup }, { id: 'appearance', label: 'Appearance' }, { id: 'about', label: 'About & support' }]} value={show} onChange={setTab} />
       {show === 'business' && <BusinessSettings />}
       {show === 'security' && <SecuritySettings />}
       {show === 'reports' && <ReportSettings />}
@@ -68,7 +69,7 @@ export function Settings({ initialTab }: { initialTab?: Tab } = {}) {
         {(adminCan('admin_network') || localTailscaleAccess) && <CollapsibleSection id="settings-network-tailscale" title="Tailscale VPN" subtitle="Secure access from outside the pharmacy network"><TailscalePanel /></CollapsibleSection>}
         {adminCan('admin_device_access') && <CollapsibleSection id="settings-network-device-access" title="Device access" subtitle="Review and manage browsers that can use this pharmacy"><DeviceAccessCard /></CollapsibleSection>}
       </div>}
-      {show === 'appearance' && <div className="grid grid-cols-1 xl:grid-cols-2 gap-4 items-start"><ThemePicker /><div className="space-y-4"><GlobalFeedbackSoundCard /><NotificationsCard /><AppearanceSettings /><CollapsibleSection id="settings-appearance-install-app" title="Install app" subtitle="Add Pharmacy Manager to this device" defaultOpen={false}><InstallAppCard /></CollapsibleSection></div></div>}
+      {show === 'appearance' && <div className="grid grid-cols-1 xl:grid-cols-2 gap-4 items-start"><ThemePicker /><div className="space-y-4"><AppIconCard /><GlobalFeedbackSoundCard /><NotificationsCard /><AppearanceSettings /><CollapsibleSection id="settings-appearance-install-app" title="Install app" subtitle="Add Pharmacy Manager to this device" defaultOpen={false}><InstallAppCard /></CollapsibleSection></div></div>}
       {show === 'about' && <div className="w-full max-w-5xl"><AboutCard version={version} /></div>}
     </div>
   );
@@ -430,7 +431,7 @@ function BusinessSettings() {
     if (!isValidPrintItemsPerPage(itemsPerPage)) { toast('Enter a whole number from 1 to 50 for items per A4 page.', 'error'); return; }
     const normalizedItemsPerPage = Number(itemsPerPage);
     setBusy(true);
-    const payload = { id: 1, pharmacy_name: s.pharmacy_name.trim(), address: s.address || null, phone: formatPhone(s.phone) || null, email: s.email || null, tin: s.tin || null, currency: 'UGX', tax_rate: Number(s.tax_rate) || 0, tax_inclusive: !!s.tax_inclusive, receipt_footer: s.receipt_footer || null, receipt_notice: s.receipt_notice === undefined ? DEFAULT_RECEIPT_NOTICE : s.receipt_notice?.trim() || null, receipt_width: s.receipt_width === 58 ? 58 : 80, receipt_font_size: ['small', 'large'].includes(s.receipt_font_size || '') ? s.receipt_font_size : 'medium', receipt_margin_mm: Math.max(0, Math.min(8, Number(s.receipt_margin_mm ?? 3))), a4_receipt_items_per_page: normalizedItemsPerPage, low_stock_threshold: Number(s.low_stock_threshold) || 0, expiry_alert_days: Number(s.expiry_alert_days) || 90, require_prescription_ref: s.require_prescription_ref !== false, prevent_below_cost_price: s.prevent_below_cost_price === true, stock_adjustments_enabled: s.stock_adjustments_enabled !== false, hide_settings_from_dispenser: s.hide_settings_from_dispenser !== false, expiry_popup_enabled: s.expiry_popup_enabled !== false, expiry_popup_days: Math.max(1, Math.min(365, Number(s.expiry_popup_days) || 60)), financial_year_start_month: Math.min(12, Math.max(1, Number(s.financial_year_start_month) || 7)), date_format: s.date_format || 'dd MMM yyyy', use_abbreviations: s.use_abbreviations !== false, block_future_dates: s.block_future_dates !== false, block_past_dates: s.block_past_dates !== false, allow_backdate_days: Math.max(0, Math.min(3650, Math.floor(Number(s.allow_backdate_days) || 0))), lock_before: /^\d{4}-\d{2}-\d{2}$/.test(String(s.lock_before || '')) ? s.lock_before : null };
+    const payload = { id: 1, pharmacy_name: s.pharmacy_name.trim(), address: s.address || null, phone: formatPhone(s.phone) || null, email: s.email || null, tin: null, currency: 'UGX', tax_rate: Number(s.tax_rate) || 0, tax_inclusive: !!s.tax_inclusive, receipt_footer: s.receipt_footer || null, receipt_notice: null, receipt_width: s.receipt_width === 58 ? 58 : 80, receipt_font_size: ['small', 'large'].includes(s.receipt_font_size || '') ? s.receipt_font_size : 'medium', receipt_margin_mm: Math.max(0, Math.min(8, Number(s.receipt_margin_mm ?? 3))), a4_receipt_items_per_page: normalizedItemsPerPage, low_stock_threshold: Number(s.low_stock_threshold) || 0, expiry_alert_days: Number(s.expiry_alert_days) || 90, require_prescription_ref: s.require_prescription_ref !== false, prevent_below_cost_price: s.prevent_below_cost_price === true, stock_adjustments_enabled: s.stock_adjustments_enabled !== false, hide_settings_from_dispenser: s.hide_settings_from_dispenser !== false, expiry_popup_enabled: s.expiry_popup_enabled !== false, expiry_popup_days: Math.max(1, Math.min(365, Number(s.expiry_popup_days) || 60)), financial_year_start_month: Math.min(12, Math.max(1, Number(s.financial_year_start_month) || 7)), date_format: s.date_format || 'dd MMM yyyy', use_abbreviations: s.use_abbreviations !== false, block_future_dates: s.block_future_dates !== false, block_past_dates: s.block_past_dates !== false, allow_backdate_days: Math.max(0, Math.min(3650, Math.floor(Number(s.allow_backdate_days) || 0))), lock_before: /^\d{4}-\d{2}-\d{2}$/.test(String(s.lock_before || '')) ? s.lock_before : null };
     const { error } = await localDb.from('settings').upsert(payload).eq('id', 1);
     setBusy(false);
     if (error) { toast(error.message, 'error'); return; }
@@ -448,9 +449,7 @@ function BusinessSettings() {
           <Input label="Address / location" className="col-span-2" value={s.address || ''} onChange={(e) => set({ address: e.target.value })} placeholder="e.g. Plot 4, Kampala Road, Kampala" />
           <PhoneInput label="Phone" value={s.phone || ''} onChange={(v) => set({ phone: v })} hint="Two numbers: use /" />
           <Input label="Email" value={s.email || ''} onChange={(e) => set({ email: e.target.value })} />
-          <Input label="URA TIN" value={s.tin || ''} onChange={(e) => set({ tin: e.target.value })} hint="Printed on receipts" />
           <Input label="Receipt footer" value={s.receipt_footer || ''} onChange={(e) => set({ receipt_footer: e.target.value })} />
-          <Input label="Receipt safety message" className="col-span-2" maxLength={200} value={s.receipt_notice === undefined ? DEFAULT_RECEIPT_NOTICE : s.receipt_notice || ''} onChange={(e) => set({ receipt_notice: e.target.value })} hint="Shown on thermal receipts. Clear this field to omit the message." />
         </div>
       </CollapsibleSection>
       <CollapsibleSection id="settings-business-rules" title="Rules" subtitle="Tax, alerts, dispensing">
@@ -1163,14 +1162,15 @@ function BackupSettings() {
 function AutoBackupCard({ onChanged }: { onChanged: () => void }) {
   const [info, setInfo] = useState<BackupSettingsInfo | null>(null);
   const [time, setTime] = useState('20:00');
+  const [time2, setTime2] = useState('');
   const [busy, setBusy] = useState<string | null>(null);
   const [picker, setPicker] = useState(false);
   const [perm, setPerm] = useState(() => (notificationsSupported() ? Notification.permission : 'unsupported'));
-  const load = useCallback(async () => { try { const r = await backupSettings(); setInfo(r); setTime(r.time); } catch (e) { toast(e instanceof Error ? e.message : String(e), 'error'); } }, []);
+  const load = useCallback(async () => { try { const r = await backupSettings(); setInfo(r); setTime(r.time); setTime2(r.time2 || ''); } catch (e) { toast(e instanceof Error ? e.message : String(e), 'error'); } }, []);
   useEffect(() => { void load(); }, [load]);
   useEffect(() => { const h = () => void load(); window.addEventListener('pharmacy-backup-event', h); return () => window.removeEventListener('pharmacy-backup-event', h); }, [load]);
-  const save = async (body: { time?: string; folder?: string | null }, msg: string) => {
-    setBusy(body.time !== undefined ? 'time' : 'folder');
+  const save = async (body: { time?: string; time2?: string; folder?: string | null }, msg: string) => {
+    setBusy(body.time !== undefined || body.time2 !== undefined ? 'time' : 'folder');
     try { await saveBackupSettings(body); toast(msg, 'success'); await load(); onChanged(); } catch (e) { toast(e instanceof Error ? e.message : String(e), 'error'); } finally { setBusy(null); }
   };
   const now = async () => {
@@ -1181,9 +1181,13 @@ function AutoBackupCard({ onChanged }: { onChanged: () => void }) {
   return (
     <>
       <div className="p-4 space-y-4 text-sm" data-testid="auto-backup">
-        <div className="flex flex-wrap items-end gap-2">
-          <Input label="Backup time (every day)" type="time" value={time} onChange={(e) => setTime(e.target.value)} hint="Missed? Done at next start." />
-          <Button loading={busy === 'time'} disabled={!info || time === info.time} onClick={() => void save({ time }, `Automatic backup set for ${time} every day.`)}><Clock size={15} /> Save time</Button>
+        <div className="grid gap-3 sm:grid-cols-2">
+          <Input label="Backup time 1 (daily)" type="time" value={time} onChange={(e) => setTime(e.target.value)} />
+          <Input label="Backup time 2 (daily, optional)" type="time" value={time2} onChange={(e) => setTime2(e.target.value)} />
+        </div>
+        <div className="flex flex-wrap items-center gap-2">
+          <Button loading={busy === 'time'} disabled={!info || (time === info.time && (time2 || '') === (info.time2 || ''))} onClick={() => void save({ time, time2 }, `Automatic backup times saved.`)}><Clock size={15} /> Save backup times</Button>
+          <span className="text-xs text-slate-500">Missed backups run at next start.</span>
         </div>
         <div>
           <div className="text-[0.8rem] font-medium text-slate-700 mb-1">Backup location</div>
@@ -1280,6 +1284,42 @@ function NotificationsCard() {
   );
 }
 
+
+function AppIconCard() {
+  const [icon, setIcon] = useState<string | null>(() => getAppIcon());
+  const pick = async (file: File | null) => {
+    if (!file) return;
+    if (!file.type.startsWith('image/')) { toast('Choose an image file.', 'error'); return; }
+    const reader = new FileReader();
+    reader.onload = () => {
+      const value = typeof reader.result === 'string' ? reader.result : null;
+      if (!value) { toast('Could not read that image.', 'error'); return; }
+      setIcon(value);
+      setAppIcon(value);
+      toast('App icon updated on this device.', 'success');
+    };
+    reader.readAsDataURL(file);
+  };
+  return (
+    <CollapsibleSection id="settings-appearance-app-icon" title="App icon" subtitle="Change the app icon on this device" defaultOpen={false}>
+      <div className="p-4 space-y-3">
+        <div className="flex items-center gap-3">
+          <div className="h-14 w-14 rounded-xl border border-slate-200 bg-white flex items-center justify-center overflow-hidden">
+            {icon ? <img src={icon} alt="App icon" className="h-full w-full object-cover" /> : <img src="/icon-192.png" alt="Default app icon" className="h-full w-full object-cover" />}
+          </div>
+          <div className="flex flex-wrap gap-2">
+            <label className="inline-flex items-center gap-2 px-3 py-2 rounded-lg border border-slate-300 text-sm font-medium text-slate-700 hover:bg-slate-50 cursor-pointer">
+              <ImageIcon size={15} /> Change icon
+              <input type="file" accept="image/*" className="hidden" onChange={(e) => { void pick(e.target.files?.[0] || null); e.currentTarget.value = ''; }} />
+            </label>
+            {icon && <Button variant="secondary" onClick={() => { setIcon(null); setAppIcon(null); toast('App icon reset to default.', 'success'); }}>Reset</Button>}
+          </div>
+        </div>
+        <p className="text-xs text-slate-500">Use a square image (PNG/JPG). Saved on this device.</p>
+      </div>
+    </CollapsibleSection>
+  );
+}
 function AppearanceSettings() {
   const read = (k: string, d: string) => { try { return localStorage.getItem(k) || d; } catch { return d; } };
   const [font, setFont] = useState(() => normalizeFontFamily(read('pm-font-family', FONT_FAMILIES[0].value)));
@@ -1297,9 +1337,11 @@ function AppearanceSettings() {
           <Select label="Typeface" value={font} onChange={(e) => { const family = normalizeFontFamily(e.target.value); setFont(family); apply(family, size); }}>
             {FONT_FAMILIES.map((family) => <option key={family.value} value={family.value}>{family.label}</option>)}
           </Select>
-          <div><label className="block text-[0.8rem] font-medium text-slate-700 mb-1">Text size: {size}px</label><input type="range" min={FONT_SIZE_MIN} max={FONT_SIZE_MAX} value={size} onChange={(e) => { const v = normalizeFontSize(e.target.value); setSize(v); apply(font, v); }} className="w-full accent-brand-600" /><div className="flex justify-between text-xs text-slate-400"><span>Compact ({FONT_SIZE_MIN}px)</span><span>Large ({FONT_SIZE_MAX}px)</span></div></div>
+          <Select label="Text size" value={String(size)} onChange={(e) => { const v = normalizeFontSize(e.target.value); setSize(v); apply(font, v); }}>
+            {FONT_SIZES.map((n) => <option key={n} value={String(n)}>{n}px{n === DEFAULT_FONT_SIZE ? ' (default)' : ''}</option>)}
+          </Select>
         </div>
-        <p className="text-xs text-slate-500">The business logo is set once for all devices in Admin Controls → Reports & letterhead.</p>
+        <p className="text-xs text-slate-500">Business logo is set in Admin Controls -&gt; Reports &amp; letterhead.</p>
       </div>
     </CollapsibleSection>
   );

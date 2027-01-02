@@ -7,11 +7,11 @@ import { getAlertPreferences } from '@/lib/alertPreferences';
  * finished or failed; everyone who can see stock is told when a product falls to or below its
  * minimum stock level. */
 export type BackupEvent = { id: number; at: string; audience?: 'backups' | 'stock'; kind: 'started' | 'finished' | 'warning' | 'failed' | 'low_stock' | 'out_of_stock'; product_id?: string; mode: string; message: string; file?: string; folder?: string; size?: number };
-export type BackupSettingsInfo = { time: string; folder: string | null; effectiveFolder: string; defaultFolder: string; last: { file?: string; at: string; error?: string; folder?: string } | null; now: string; lastEvent: number };
+export type BackupSettingsInfo = { time: string; time2?: string; folder: string | null; effectiveFolder: string; defaultFolder: string; last: { file?: string; at: string; error?: string; folder?: string } | null; now: string; lastEvent: number };
 export type FolderListing = { path: string | null; parent: string | null; dirs: { name: string; path: string }[]; places: { name: string; path: string }[]; drives: { name: string; path: string }[]; sep: string };
 
 export const backupSettings = () => apiRequest<BackupSettingsInfo>('/api/backup/settings');
-export const saveBackupSettings = (body: { time?: string; folder?: string | null }) => apiRequest<{ ok: boolean; time: string; folder: string | null; effectiveFolder: string }>('/api/backup/settings', body, 'POST');
+export const saveBackupSettings = (body: { time?: string; time2?: string; folder?: string | null }) => apiRequest<{ ok: boolean; time: string; time2?: string; folder: string | null; effectiveFolder: string }>('/api/backup/settings', body, 'POST');
 export const browseFolders = (p?: string | null) => apiRequest<FolderListing>(`/api/backup/browse${p ? `?path=${encodeURIComponent(p)}` : ''}`);
 export const backupNow = () => apiRequest<{ ok: boolean; file: string }>('/api/backup/run', {}, 'POST');
 

@@ -14,8 +14,8 @@ export function ThemePicker() {
   const [busy, setBusy] = useState(false);
   const canShare = adminCan('admin_settings');
 
-  const choose = (id: string) => { setDeviceTheme(id); setLocal(id); applyTheme(id); window.dispatchEvent(new Event('pharmacy-theme-changed')); };
-  const followPharmacy = () => { setDeviceTheme(null); setLocal(null); window.dispatchEvent(new Event('pharmacy-theme-changed')); toast('This device now follows the pharmacy colour.', 'success'); };
+  const choose = (id: string) => { const y = window.scrollY; setDeviceTheme(id); setLocal(id); applyTheme(id); window.dispatchEvent(new Event('pharmacy-theme-changed')); requestAnimationFrame(() => window.scrollTo({ top: y, left: 0, behavior: 'auto' })); };
+  const followPharmacy = () => { const y = window.scrollY; setDeviceTheme(null); setLocal(null); window.dispatchEvent(new Event('pharmacy-theme-changed')); requestAnimationFrame(() => window.scrollTo({ top: y, left: 0, behavior: 'auto' })); toast('This device now follows the pharmacy colour.', 'success'); };
   const shareAll = async () => {
     setBusy(true);
     const { error } = await localDb.from('settings').update({ theme: current }).eq('id', 1);
@@ -31,24 +31,23 @@ export function ThemePicker() {
     const t = resolveTheme(id);
     const on = current === id;
     return (
-      <button type="button" onClick={() => choose(id)} aria-pressed={on} className={`group rounded-xl border-2 p-1.5 text-left transition ${on ? 'border-brand-600 ring-2 ring-brand-200' : 'border-slate-200 hover:border-slate-300'}`}>
-        <div className="flex h-12 overflow-hidden rounded-lg">
+      <button type="button" onClick={() => choose(id)} aria-pressed={on} title={t.name} className={`group rounded-lg border p-1 text-left transition ${on ? 'border-brand-600 ring-2 ring-brand-200 bg-brand-50/40' : 'border-slate-200 hover:border-slate-300 bg-white'}`}>
+        <div className="flex h-8 overflow-hidden rounded-md">
           <div className="w-1/3" style={{ background: t.sidebar }} />
-          <div className="flex-1 flex flex-col justify-center gap-1 px-2" style={{ background: t.bg }}>
-            <div className="h-2.5 w-3/4 rounded" style={{ background: t.brand[6] }} />
-            <div className="h-1.5 w-1/2 rounded" style={{ background: t.brand[2] }} />
+          <div className="flex-1 flex items-center px-1.5" style={{ background: t.bg }}>
+            <div className="h-2 w-full rounded" style={{ background: t.brand[6] }} />
           </div>
         </div>
-        <div className="mt-1.5 flex items-center justify-between px-0.5 text-xs font-medium text-slate-700">{t.name}{on && <Check size={13} className="text-brand-700" />}</div>
+        <div className="mt-1 flex items-center justify-between gap-1 px-0.5 text-[11px] font-medium text-slate-700 leading-tight"><span className="truncate">{t.name}</span>{on && <Check size={12} className="text-brand-700 shrink-0" />}</div>
       </button>
     );
   };
 
   return (
-    <CollapsibleSection id="settings-appearance-theme" title="Colour theme" subtitle="Colours of the app">
-      <div className="px-4 pb-4 space-y-4">
-        <div className="max-h-[55vh] overflow-y-auto overscroll-contain touch-pan-y pr-1">
-          <div className="grid grid-cols-2 sm:grid-cols-4 gap-2">{THEMES.map((t) => <Swatch key={t.id} id={t.id} />)}</div>
+    <CollapsibleSection id="settings-appearance-theme" title="Colour theme" subtitle="Pick a colour theme (saved on this device unless shared)">
+      <div className="px-4 pb-4 space-y-3">
+        <div className="max-h-[46vh] overflow-y-auto overscroll-contain touch-pan-y pr-1">
+          <div className="grid grid-cols-3 sm:grid-cols-4 lg:grid-cols-5 gap-1.5">{THEMES.map((t) => <Swatch key={t.id} id={t.id} />)}</div>
         </div>
         <div className="flex flex-wrap items-center gap-3 rounded-lg bg-slate-50 px-3 py-2">
           <label className="flex items-center gap-2 text-sm text-slate-700">Your own colour
