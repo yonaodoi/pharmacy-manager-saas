@@ -1189,13 +1189,19 @@ function AutoBackupCard({ onChanged }: { onChanged: () => void }) {
           <div className="text-[0.8rem] font-medium text-slate-700 mb-1">Backup location</div>
           <div className="rounded-lg bg-slate-50 border border-slate-200 p-3 flex items-start gap-2">
             <FolderOpen size={16} className="text-brand-600 shrink-0 mt-0.5" />
-            <div className="min-w-0 flex-1"><div className="font-medium text-slate-800 break-all" data-testid="backup-folder">{info ? info.effectiveFolder : '…'}</div><div className="text-xs text-slate-500">{info?.folder ? 'Your folder' : 'Default folder'}</div></div>
+            <div className="min-w-0 flex-1"><div className="font-medium text-slate-800 break-all" data-testid="backup-folder">{info ? info.effectiveFolder : '…'}</div><div className="text-xs text-slate-500">{info?.hosted ? 'Secure hosted storage managed by Nayotec' : info?.folder ? 'Your folder' : 'Default folder'}</div></div>
           </div>
-          <div className="flex flex-wrap gap-2 mt-2">
-            <Button variant="outline" onClick={() => setPicker(true)}><Folder size={15} /> Choose folder…</Button>
-            {info?.folder && <Button variant="ghost" loading={busy === 'folder'} onClick={() => void save({ folder: null }, 'Backups go to the default folder again.')}>Use default folder</Button>}
-          </div>
-          <p className="text-xs text-slate-500 mt-1">For an online copy, choose a OneDrive, Google Drive or Dropbox folder that is synced on this main computer. The provider app uploads the backup when it is online; if it is paused or offline, the file waits in the folder. Keep a separate backup as well.</p>
+          {info?.hosted ? (
+            <p className="text-xs text-slate-500 mt-1">Automatic and manual backups are kept in secure hosted storage. Use Download backups above to keep an offline copy on your computer or a synced folder.</p>
+          ) : (
+            <>
+              <div className="flex flex-wrap gap-2 mt-2">
+                <Button variant="outline" onClick={() => setPicker(true)}><Folder size={15} /> Choose folder...</Button>
+                {info?.folder && <Button variant="ghost" loading={busy === 'folder'} onClick={() => void save({ folder: null }, 'Backups go to the default folder again.')}>Use default folder</Button>}
+              </div>
+              <p className="text-xs text-slate-500 mt-1">For an online copy, choose a OneDrive, Google Drive or Dropbox folder that is synced on this main computer. The provider app uploads the backup when it is online; if it is paused or offline, the file waits in the folder. Keep a separate backup as well.</p>
+            </>
+          )}
         </div>
         <div className="flex flex-wrap items-center gap-2">
           <Button loading={busy === 'now'} onClick={() => void now()}><HardDrive size={15} /> Back up now</Button>

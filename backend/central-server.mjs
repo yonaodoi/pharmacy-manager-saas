@@ -799,6 +799,126 @@ function safetyCopy(label, store = S) {
   return target;
 }
 
+/* Hosted tenant backups: each pharmacy gets its own folder on the persistent disk.
+ * Snapshot files use the same record format as the local automatic backups, so they
+ * can also be restored from a downloaded JSON backup. Credentials are never included. */
+const TENANT_BACKUP_ROOT = path.join(DATA_DIR, 'tenant-backups');
+const TENANT_BACKUP_SKIP_TABLES = new Set(['local_users', 'profiles', 'till_devices']);
+function tenantBackupDir(tenantId) {
+  const safe = String(tenantId || '').replace(/[^a-zA-Z0-9._-]+/g, '_');
+  return safe ? path.join(TENANT_BACKUP_ROOT, safe) : null;
+}
+function tenantSnapshotPayload(records) {
+  return {
+    product: 'Pharmacy Manager Offline Backup',
+    version: 1,
+    exported_at: now(),
+    records: records.filter((r) => !TENANT_BACKUP_SKIP_TABLES.has(r.table)),
+  };
+}
+function tenantBackupFiles(identity = tenantContext?.identity) {
+  const dir = identity ? tenantBackupDir(identity.tenantId) : null;
+  if (!dir) return [];
+  const files = [];
+  let names = [];
+  try { names = fs.existsSync(dir) ? fs.readdirSync(dir).filter((f) => f.endsWith('.json')) : []; } catch { names = []; }
+  for (const name of names) {
+    try {
+      const st = fs.statSync(path.join(dir, name));
+      files.push({ name, size: st.size, modified: st.mtime.toISOString(), kind: name.startsWith('pharmacy-manager-') ? 'daily' : 'safety' });
+    } catch { /* skip unreadable file */ }
+  }
+  files.sort((a, b) => b.modified.localeCompare(a.modified));
+  return files;
+}
+function pruneTenantBackups(dir) {
+  try {
+    const names = fs.readdirSync(dir).filter((f) => /^pharmacy-manager-.*\.json$/.test(f)).sort();
+    for (const name of names.slice(0, Math.max(0, names.length - BACKUP_KEEP))) {
+      try { fs.unlinkSync(path.join(dir, name)); } catch { /* ignore cleanup error */ }
+    }
+  } catch { /* folder may not exist yet */ }
+}
+function writeTenantBackupFile(identity, name, records) {
+  const dir = tenantBackupDir(identity?.tenantId);
+  if (!dir) return null;
+  try {
+    fs.mkdirSync(dir, { recursive: true });
+    const target = path.join(dir, path.basename(name));
+    if (fs.existsSync(target)) return null;
+    const payload = tenantSnapshotPayload(records);
+    if (!payload.records.length) return null;
+    fs.writeFileSync(target, JSON.stringify(payload), { mode: 0o600 });
+    pruneTenantBackups(dir);
+    return target;
+  } catch (error) {
+    console.error('Hosted tenant backup write failed:', error?.message || error);
+    return null;
+  }
+}
+function writeTenantBackup(name) {
+  if (!tenantContext) return null;
+  return writeTenantBackupFile(tenantContext.identity, name, allRecords());
+}
+function tenantSafetyCopy(label) {
+  if (!tenantContext) return null;
+  const name = `${label}-${new Date().toISOString().replace(/[:.]/g, '-')}.json`;
+  return writeTenantBackupFile(tenantContext.identity, name, allRecords());
+}
+async function readTenantRecordsForBackup(tenantId) {
+  const client = await platformPool.connect();
+  try {
+    await client.query('BEGIN');
+    await client.query("SELECT set_config('app.tenant_id', $1, true)", [tenantId]);
+    const result = await client.query(
+      'SELECT record_type, record_id, data FROM tenant_business_records WHERE tenant_id = $1 ORDER BY record_type, record_id',
+      [tenantId],
+    );
+    await client.query('COMMIT');
+    return result.rows || [];
+  } catch (error) {
+    try { await client.query('ROLLBACK'); } catch { /* ignore rollback failure */ }
+    throw error;
+  } finally {
+    client.release();
+  }
+}
+let tenantBackupTickRunning = false;
+async function tenantBackupTick() {
+  if (!TENANT_SAAS_MODE || !platformPool || tenantBackupTickRunning) return;
+  tenantBackupTickRunning = true;
+  try {
+    const tenants = await platformPool.query('SELECT id FROM pharmacy_tenants ORDER BY created_at ASC');
+    const clock = clockNow();
+    for (const tenant of tenants.rows || []) {
+      try {
+        const rows = await readTenantRecordsForBackup(tenant.id);
+        const settingsRow = rows.find((r) => r.record_type === 'settings' && String(r.record_id) === '1');
+        const cfg = settingsRow?.data && typeof settingsRow.data === 'object' ? settingsRow.data : {};
+        const t1 = normalizeBackupTime(cfg.backup_time || '20:00', '20:00');
+        const t2raw = String(cfg.backup_time_2 ?? '').trim();
+        const t2 = t2raw ? normalizeBackupTime(t2raw, '') : '';
+        const times = Array.from(new Set([t1, t2].filter(Boolean)));
+        const due = times.filter((time) => clock >= time);
+        if (!due.length) continue;
+        const dir = tenantBackupDir(tenant.id);
+        if (!dir) continue;
+        const records = rows.map((r) => ({ key: `${r.record_type}:${r.record_id}`, table: r.record_type, data: r.data }));
+        for (const time of due) {
+          const name = `pharmacy-manager-${today()}-${time.replace(':', '')}.json`;
+          if (!fs.existsSync(path.join(dir, name))) writeTenantBackupFile({ tenantId: tenant.id }, name, records);
+        }
+      } catch (error) {
+        console.error(`Hosted tenant backup failed for ${tenant.id}:`, error?.message || error);
+      }
+    }
+  } catch (error) {
+    console.error('Hosted tenant backup schedule failed:', error?.message || error);
+  } finally {
+    tenantBackupTickRunning = false;
+  }
+}
+
 /* ------------------------------------------------------------------ dates */
 
 function businessDate(value) {
@@ -3838,15 +3958,15 @@ function importBackup(auth, backup) {
   // In Wholesale a restore brings back Wholesale sales, purchases and books; the shared stock
   // list is restored from Retail.
   if (S !== RETAIL) imported = imported.filter((r) => !SHARED_TABLES.has(r.table));
-  const copy = safetyCopy('pre-restore');
+  const copy = tenantContext ? tenantSafetyCopy('pre-restore') : safetyCopy('pre-restore');
   tx(() => {
     remove(allRecords().filter((r) => !['local_users', 'profiles'].includes(r.table)).map((r) => r.key));
     for (const rec of imported) putRecord(rec);
-    audit(auth, 'restore', 'backup', null, { records: imported.length, safety_copy: path.basename(copy) });
+    audit(auth, 'restore', 'backup', null, { records: imported.length, safety_copy: copy ? path.basename(copy) : null });
   });
-  compact();
+  if (!tenantContext) compact();
   ensureSeed();
-  return { imported: imported.length, safetyCopy: copy };
+  return { imported: imported.length, safetyCopy: copy }; 
 }
 
 function tableCounts() { const out = {}; for (const [t, m] of S.tables) out[t] = m.size; return out; }
@@ -4146,9 +4266,55 @@ async function handleRequest(req, res) {
           assertAdminCan(auth, 'admin_backups');
           return json(req, res, 200, { backup: { product: 'Pharmacy Manager Offline Backup', version: 1, exported_at: now(), records: allRecords().filter((r) => !['till_devices', 'local_users', 'profiles'].includes(r.table)) } });
         }
-        if (route === '/api/backup/list' && req.method === 'GET') return json(req, res, 200, { files: [], folder: 'Hosted tenant storage' });
-        if (route === '/api/backup/settings' && req.method === 'GET') return json(req, res, 200, { time: backupTime(), folder: null, effectiveFolder: 'Hosted tenant storage', defaultFolder: 'Hosted tenant storage', last: null, now: clockNow(), lastEvent: 0 });
-        if (route.startsWith('/api/backup/')) return json(req, res, 403, { error: 'File backups and restores run on the pharmacy host computer and are not available in the hosted app.', code: 'host_only_feature' });
+        if (route === '/api/backup/import' && req.method === 'POST') {
+          assertAdminCan(auth, 'admin_backups');
+          const body = await readBody(req, 400);
+          return json(req, res, 200, { ok: true, ...importBackup(auth, body.backup) });
+        }
+        if (route === '/api/backup/list' && req.method === 'GET') {
+          assertAdminCan(auth, 'admin_backups');
+          return json(req, res, 200, { files: tenantBackupFiles(), folder: 'Hosted tenant storage' });
+        }
+        if (route === '/api/backup/settings' && req.method === 'GET') {
+          assertAdminCan(auth, 'admin_backups');
+          const times = backupTimes();
+          const latest = tenantBackupFiles().find((f) => f.kind === 'daily');
+          return json(req, res, 200, { time: times[0] || '20:00', time2: times[1] || '', folder: null, effectiveFolder: 'Hosted tenant storage', defaultFolder: 'Hosted tenant storage', last: latest ? { file: latest.name, at: latest.modified } : null, now: clockNow(), lastEvent: 0, hosted: true });
+        }
+        if (route === '/api/backup/settings' && req.method === 'POST') {
+          const body = await readBody(req);
+          if ('time' in body || 'time2' in body) {
+            assertAdminCan(auth, 'admin_backups');
+            const t = normalizeBackupTime(body.time, backupTime());
+            const t2raw = String(body.time2 ?? '').trim();
+            const t2 = t2raw ? normalizeBackupTime(t2raw, '') : '';
+            if ('time' in body && !/^([01]\d|2[0-3]):[0-5]\d$/.test(String(body.time || ''))) fail('Choose a time such as 20:00.');
+            if (t2raw && !/^([01]\d|2[0-3]):[0-5]\d$/.test(t2raw)) fail('Choose a valid second backup time.');
+            const prev = S; S = RETAIL;
+            try { tx(() => { put('settings', { ...byId('settings', 1), backup_time: t, backup_time_2: t2 || null }); audit(auth, 'backup_time', 'system', null, { time: t, time2: t2 || null }); }); } finally { S = prev; }
+          }
+          const times = backupTimes();
+          return json(req, res, 200, { ok: true, time: times[0] || '20:00', time2: times[1] || '', folder: null, effectiveFolder: 'Hosted tenant storage', defaultFolder: 'Hosted tenant storage', hosted: true });
+        }
+        if (route === '/api/backup/run' && req.method === 'POST') {
+          assertAdminCan(auth, 'admin_backups');
+          const hhmm = clockNow().replace(':', '');
+          const target = writeTenantBackup(`pharmacy-manager-${today()}-manual-${hhmm}.json`);
+          if (!target) fail('A backup was already saved this minute, or the backup could not be saved. Try again in a minute.');
+          return json(req, res, 200, { ok: true, file: path.basename(target) });
+        }
+        if (route === '/api/backup/restore-file' && req.method === 'POST') {
+          assertAdminCan(auth, 'admin_backups');
+          const body = await readBody(req);
+          const name = path.basename(String(body.name || ''));
+          const dir = tenantBackupDir(tenantContext.identity.tenantId);
+          const file = dir ? path.join(dir, name) : '';
+          if (!name.endsWith('.json') || !file || !fs.existsSync(file)) fail('That backup file was not found.');
+          let parsed; try { parsed = JSON.parse(fs.readFileSync(file, 'utf8')); } catch { fail('That backup file is damaged and cannot be read.'); }
+          return json(req, res, 200, { ok: true, ...importBackup(auth, parsed), from: name });
+        }
+        if (route === '/api/backup/browse' && req.method === 'GET') return json(req, res, 403, { error: 'Hosted backups are stored in secure hosted storage. Download a copy from Download backups.', code: 'host_only_feature' });
+        if (route.startsWith('/api/backup/')) return json(req, res, 403, { error: 'That backup action is not available in the hosted app.', code: 'host_only_feature' });
         if (route === '/api/update/progress' && req.method === 'GET') return json(req, res, 200, { active: false, restarting: false, step: '' });
         if (route.startsWith('/api/update/')) return json(req, res, 403, { error: 'Program updates are not available in the hosted app. The platform publishes releases.', code: 'host_only_feature' });
         if (route === '/api/network/devices' && req.method === 'GET') return json(req, res, 200, { devices: [] });
@@ -4853,6 +5019,10 @@ if (!TENANT_SAAS_MODE) {
   }, 60 * 1000).unref();
   setInterval(() => { if (sessionsDirty) saveSessions(); }, 5 * 60 * 1000).unref();
   setInterval(compactAll, 15 * 60 * 1000).unref();
+} else if (platformPool) {
+  // Hosted tenants: run each pharmacy's own twice-daily automatic backups.
+  setTimeout(() => { void tenantBackupTick(); }, 15_000).unref?.();
+  setInterval(() => { void tenantBackupTick(); }, 60 * 1000).unref?.();
 }
 const ARCHIVE_RETENTION_MS = 48 * 60 * 60 * 1000;
 async function purgeExpiredArchives() {
