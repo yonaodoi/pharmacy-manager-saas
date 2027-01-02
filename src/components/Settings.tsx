@@ -20,7 +20,7 @@ import { ReportTemplate, readTemplateFile, readLogoFile, loadReportTemplates, te
 import { exportPDF } from '@/lib/exports';
 import { getAlertPreferences, saveAlertPreferences, type AlertPreferences } from '@/lib/alertPreferences';
 import { backupSettings, saveBackupSettings, browseFolders, backupNow, askNotificationPermission, notificationsSupported, notificationsAllowed, type BackupSettingsInfo, type FolderListing } from '@/lib/backupNotices';
-import { Bell, FolderOpen, Folder, ArrowUp, Clock } from 'lucide-react';
+import { Bell, FolderOpen, Folder, ArrowUp, Clock, ImageIcon } from 'lucide-react';
 import { takeAuditTarget } from '@/lib/auditTarget';
 import { DEFAULT_PRINT_ITEMS_PER_PAGE, isValidPrintItemsPerPage, normalizePrintItemsPerPage } from '@/lib/invoiceLayout';
 
