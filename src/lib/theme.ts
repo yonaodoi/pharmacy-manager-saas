@@ -1,4 +1,4 @@
-/*
+﻿/*
  * Colour themes. The interface's brand colour, sidebar and page background come from CSS
  * variables (see tailwind.config.js and index.css), so a theme is applied instantly by
  * changing those variables. Each device can pick its own theme; an administrator can also
@@ -22,7 +22,7 @@ export const THEMES: ThemeDef[] = [
   { id: 'cyan', name: 'Cyan', brand: ['#ecfeff', '#cffafe', '#a5f3fc', '#67e8f9', '#22d3ee', '#06b6d4', '#0891b2', '#0e7490', '#155e75', '#164e63', '#083344'], sidebar: '#0b2932', bg: '#f2f8f9', accent: '#67e8f9' },
   { id: 'mint', name: 'Mint', brand: ['#ecfdf5', '#d1fae5', '#a7f3d0', '#6ee7b7', '#34d399', '#10b981', '#059669', '#047857', '#065f46', '#064e3b', '#022c22'], sidebar: '#102d24', bg: '#f3f8f5', accent: '#6ee7b7' },
   { id: 'copper', name: 'Copper', brand: ['#fff7ed', '#ffedd5', '#fed7aa', '#fdba74', '#fb923c', '#f97316', '#c2410c', '#9a3412', '#7c2d12', '#65240f', '#431407'], sidebar: '#2c1b15', bg: '#faf6f2', accent: '#fdba74' },
-  { id: 'sky', name: 'Sky', brand: ['#f0f9ff', '#e0f2fe', '#bae6fd', '#7dd3fc', '#38bdf8', '#0ea5e9', '#0284c7', '#0369a1', '#075985', '#0c4a6e', '#082f49'], sidebar: '#10283b', bg: '#f3f8fb', accent: '#7dd3fc' },,
+  { id: 'sky', name: 'Sky', brand: ['#f0f9ff', '#e0f2fe', '#bae6fd', '#7dd3fc', '#38bdf8', '#0ea5e9', '#0284c7', '#0369a1', '#075985', '#0c4a6e', '#082f49'], sidebar: '#10283b', bg: '#f3f8fb', accent: '#7dd3fc' },
   { id: 'emerald', name: 'Emerald', brand: ['#ecfdf5','#d1fae5','#a7f3d0','#6ee7b7','#34d399','#10b981','#059669','#047857','#065f46','#064e3b','#022c22'], sidebar: '#0f2f24', bg: '#f3f8f5', accent: '#6ee7b7' },
   { id: 'lime', name: 'Lime', brand: ['#f7fee7','#ecfccb','#d9f99d','#bef264','#a3e635','#84cc16','#65a30d','#4d7c0f','#3f6212','#365314','#1a2e05'], sidebar: '#1e2b0b', bg: '#f7faf1', accent: '#bef264' },
   { id: 'olive', name: 'Olive', brand: ['#f6f7f1','#e8ead9','#d2d6b5','#b4bc86','#979f5e','#7d8546','#626938','#4e542f','#404529','#363a24','#1c1f10'], sidebar: '#232714', bg: '#f7f8f3', accent: '#b4bc86' },
