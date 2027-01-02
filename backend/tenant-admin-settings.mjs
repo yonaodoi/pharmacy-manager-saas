@@ -96,7 +96,7 @@ export async function updateTenantAdminSettings(pool, tenantId, input) {
   return withTenant(pool, tenantId, async (client) => {
     const settings = await readSettingsRow(client);
     if (!settings) {
-      const data = { id: '1', ...patch };
+      const data = { id: 1, ...patch };
       await client.query(
         `INSERT INTO tenant_business_records (tenant_id, record_type, record_id, data)
          VALUES (current_setting('app.tenant_id', true)::uuid, 'settings', '1', $1::jsonb)`,
@@ -104,7 +104,7 @@ export async function updateTenantAdminSettings(pool, tenantId, input) {
       );
       return pickSettings(data);
     }
-    const data = { ...settings.data, ...patch };
+    const data = { ...settings.data, ...patch, id: 1 };
     await client.query(
       `UPDATE tenant_business_records
        SET data = $2::jsonb, updated_at = now()

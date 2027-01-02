@@ -383,7 +383,8 @@ function track(key, store = storeOf(tableOfKey(key))) { if (!current) throw new 
 function putRecord(rec, store = storeOf(rec.table)) { track(rec.key, store); setRecord(rec, store); const k = tkey(store, rec.key); current.puts.set(k, { store, rec }); current.dels.delete(k); }
 
 function makeRecord(table, data) {
-  const id = data.id ?? (table === 'settings' ? 1 : uuid());
+  const rawId = data.id ?? (table === 'settings' ? 1 : uuid());
+  const id = table === 'settings' && /^\d+$/.test(String(rawId)) ? Number(rawId) : rawId;
   const row = { ...data, id };
   if (!row.created_at && table !== 'settings') row.created_at = now();
   if (table === 'products' || table === 'settings') row.updated_at = now();
@@ -990,7 +991,7 @@ function ensureSeed() {
   tx(() => {
     if (!byId('settings', 1)) {
       put('settings', { id: 1, pharmacy_id: createPharmacyId(), pharmacy_name: 'My Pharmacy', address: null, phone: null, email: null, tin: null, currency: 'UGX', tax_rate: 0, tax_inclusive: false, receipt_footer: 'Thank you for shopping with us. Medicines sold are not returnable.', receipt_width: 80, receipt_font_size: 'medium', receipt_margin_mm: 3, low_stock_threshold: 10, expiry_alert_days: 90, session_timeout_minutes: 15, hide_audit_from_dispenser: true, hide_settings_from_dispenser: true, require_prescription_ref: true, prevent_below_cost_price: false, stock_adjustments_enabled: true, security_notifications_enabled: true, feedback_sounds: false });
-    } else if (!/^PH-[0-9A-F]{16}$/i.test(String(byId('settings', 1).pharmacy_id || ''))) {
+    } else if (!tenantContext && !/^PH-[0-9A-F]{16}$/i.test(String(byId('settings', 1).pharmacy_id || ''))) {
       put('settings', { ...byId('settings', 1), pharmacy_id: createPharmacyId() });
     }
     const existing = new Set(rows('accounts').map((a) => a.code));
@@ -4896,7 +4897,7 @@ function hydrateTenantRecords(rowList) {
     const data = row.data && typeof row.data === 'object' && !Array.isArray(row.data) ? { ...row.data } : null;
     if (!data) { skipped++; continue; }
     const id = table === 'settings' && /^\d+$/.test(recordId) ? Number(recordId) : recordId;
-    if (String(data.id ?? '') !== String(id)) data.id = id;
+    if (data.id !== id) data.id = id;
     setRecord({ key: keyOf(table, id), table, id, data }, store);
     if (store === WHOLESALE && table === 'settings' && id === 1) hasWholesaleSettings = true;
   }
