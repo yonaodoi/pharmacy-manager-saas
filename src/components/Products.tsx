@@ -31,6 +31,7 @@ type Row = Product & { stock: number; nextExpiry: string | null; value: number }
 
 export function Products() {
   const { hasPermission, isOwner, adminCan, profile, settings } = useAuth();
+  const wholesale = isWholesaleMode();
   const canManage = hasPermission('can_manage_products');
   const canDiscontinue = hasPermission('can_discontinue_products');
   const canChangePrices = hasPermission('can_change_prices');
@@ -124,12 +125,12 @@ export function Products() {
     return { active: active.length, low: active.filter((p) => p.stock > 0 && p.stock <= Number(p.min_stock || 0)).length, out: active.filter((p) => p.stock <= 0).length, value: active.reduce((s, p) => s + p.value, 0) };
   }, [rows]);
 
-  const priceMultiplierGroups = useMemo(() => groupPriceMultiplierAssignments(products), [products]);
-  const unassignedPriceCount = products.filter((product) => assignedPriceMultiplier(product) === null).length;
+  const priceMultiplierGroups = useMemo(() => groupPriceMultiplierAssignments(products, wholesale), [products, wholesale]);
+  const unassignedPriceCount = products.filter((product) => assignedPriceMultiplier(product, wholesale) === null).length;
   const pricingFiltered = filtered.filter((product) => {
     if (bulkPriceGroup === 'all') return true;
-    if (bulkPriceGroup === 'unassigned') return assignedPriceMultiplier(product) === null;
-    return assignedPriceMultiplier(product) === Number(bulkPriceGroup.slice('multiplier:'.length));
+    if (bulkPriceGroup === 'unassigned') return assignedPriceMultiplier(product, wholesale) === null;
+    return assignedPriceMultiplier(product, wholesale) === Number(bulkPriceGroup.slice('multiplier:'.length));
   });
   const visiblePriceProductIds = pricingFiltered
     .filter((product) => Number(product.purchase_price) > 0 && Number(product.sell_to_base) > 0)
@@ -137,14 +138,18 @@ export function Products() {
   const selectedPriceProducts = products.filter((product) => selectedPriceProductIds.has(product.id));
   const bulkPriceValue = Number(bulkPriceFactor);
 
+  const priceUpdatePayload = (sell_price: number, multiplier: number | null) => (wholesale
+    ? { sell_price, ws_sell_price_multiplier: multiplier }
+    : { sell_price, sell_price_multiplier: multiplier });
+
   const applyPriceUpdates = async (updates: Array<{ product: Product; sell_price: number; sell_price_multiplier: number }>, successLabel: string) => {
     if (!updates.length) return;
-    setLastPriceChange(updates.map((u) => ({ id: u.product.id, sell_price: Number(u.product.sell_price || 0), sell_price_multiplier: u.product.sell_price_multiplier == null ? null : Number(u.product.sell_price_multiplier) })));
+    setLastPriceChange(updates.map((u) => ({ id: u.product.id, sell_price: Number(u.product.sell_price || 0), sell_price_multiplier: assignedPriceMultiplier(u.product, wholesale) })));
     setBulkPriceSaving(true);
     const failed: Array<{ product: Product; message: string }> = [];
     const updated: string[] = [];
     for (const item of updates) {
-      const { error } = await localDb.from('products').update({ sell_price: item.sell_price, sell_price_multiplier: item.sell_price_multiplier }).eq('id', item.product.id);
+      const { error } = await localDb.from('products').update(priceUpdatePayload(item.sell_price, item.sell_price_multiplier)).eq('id', item.product.id);
       if (error) failed.push({ product: item.product, message: error.message });
       else updated.push(item.product.id);
     }
@@ -172,7 +177,7 @@ export function Products() {
   };
 
   const applyRowMultiplier = async (product: Product) => {
-    const raw = rowMultipliers[product.id] ?? (assignedPriceMultiplier(product) != null ? String(assignedPriceMultiplier(product)) : bulkPriceFactor);
+    const raw = rowMultipliers[product.id] ?? (assignedPriceMultiplier(product, wholesale) != null ? String(assignedPriceMultiplier(product, wholesale)) : bulkPriceFactor);
     const value = Number(raw);
     if (!Number.isFinite(value) || value <= 0) { toast('Enter a multiplier greater than zero.', 'error'); return; }
     const sell_price = calculateSellingPriceFromCost(product.purchase_price, product.sell_to_base, value);
@@ -185,7 +190,7 @@ export function Products() {
     setBulkPriceSaving(true);
     const failed: string[] = [];
     for (const item of lastPriceChange) {
-      const { error } = await localDb.from('products').update({ sell_price: item.sell_price, sell_price_multiplier: item.sell_price_multiplier }).eq('id', item.id);
+      const { error } = await localDb.from('products').update(priceUpdatePayload(item.sell_price, item.sell_price_multiplier)).eq('id', item.id);
       if (error) failed.push(error.message);
     }
     setBulkPriceSaving(false);
@@ -255,7 +260,7 @@ export function Products() {
             <Button size="sm" variant="outline" className="min-h-11" loading={bulkPriceSaving} disabled={bulkPriceSaving || visiblePriceProductIds.length === 0 || !Number.isFinite(bulkPriceValue) || bulkPriceValue <= 0} onClick={() => void applyBulkPrice('all')}>Apply to all visible</Button>
             <Button size="sm" variant="ghost" className="min-h-11" disabled={bulkPriceSaving || lastPriceChange.length === 0} onClick={() => void undoLastPriceChange()}>Undo last price change</Button>
           </div>
-          <p className="text-xs text-slate-600">Select products and apply a multiplier, or set a different multiplier per product in the table. &quot;Undo last price change&quot; restores the previous selling prices from the last apply action.</p>
+          <p className="text-xs text-slate-600">These are the <strong>{wholesale ? 'Wholesale' : 'Retail'}</strong> selling prices. Select products and apply a multiplier, or set a different multiplier per product in the table. &quot;Undo last price change&quot; restores the previous {wholesale ? 'Wholesale' : 'Retail'} selling prices from the last apply action.</p>
         </div>
       </Card>}
 
@@ -295,9 +300,9 @@ export function Products() {
                       return next;
                     })}
                   /></td><td><div className="flex items-center gap-1.5 min-w-[180px]">
-                    <input type="number" min="0.01" step="any" className="w-20 rounded border border-slate-300 px-2 py-1 text-xs" value={rowMultipliers[p.id] ?? (assignedPriceMultiplier(p) != null ? String(assignedPriceMultiplier(p)) : '')} placeholder="x" aria-label={`Multiplier for ${productDisplayName(p)}`} onChange={(e) => setRowMultipliers((m) => ({ ...m, [p.id]: e.target.value }))} />
+                    <input type="number" min="0.01" step="any" className="w-20 rounded border border-slate-300 px-2 py-1 text-xs" value={rowMultipliers[p.id] ?? (assignedPriceMultiplier(p, wholesale) != null ? String(assignedPriceMultiplier(p, wholesale)) : '')} placeholder="x" aria-label={`Multiplier for ${productDisplayName(p)}`} onChange={(e) => setRowMultipliers((m) => ({ ...m, [p.id]: e.target.value }))} />
                     <Button size="sm" variant="outline" className="!px-2 !py-1 text-xs" disabled={bulkPriceSaving || !(Number(p.purchase_price) > 0 && Number(p.sell_to_base) > 0)} onClick={() => void applyRowMultiplier(p)}>Apply</Button>
-                    {assignedPriceMultiplier(p) === null ? <span className="text-[11px] text-slate-500">Manual</span> : <span className="text-[11px] text-blue-700">{formatNumber(assignedPriceMultiplier(p)!)}x</span>}
+                    {assignedPriceMultiplier(p, wholesale) === null ? <span className="text-[11px] text-slate-500">Manual</span> : <span className="text-[11px] text-blue-700">{formatNumber(assignedPriceMultiplier(p, wholesale)!)}x</span>}
                   </div></td></>}
                   <td><div className="font-medium text-slate-900">{productDisplayName(p)}</div>
                     <div className="text-xs text-slate-500 flex flex-wrap gap-x-2">{p.generic_name && <span>{p.generic_name}</span>}{p.barcode && <span>#{p.barcode}</span>}{p.location && <span>Shelf {p.location}</span>}{itemTypeOf(p) !== 'medicine' ? <span className="text-sky-700 font-medium">{ITEM_TYPES.find((t) => t.id === itemTypeOf(p))?.short}</span> : p.prescription ? <span className="text-violet-700 font-medium">{displayLabel('Prescription', 'Rx')}</span> : <span className="text-brand-700 font-medium">{displayLabel('Over the counter', 'OTC')}</span>}{p.controlled && <span className="text-red-700 font-medium">Controlled</span>}</div></td>

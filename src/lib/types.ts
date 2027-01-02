@@ -340,8 +340,10 @@ export interface Product {
   max_stock?: number | null;
   purchase_price: number;
   sell_price: number;
-  /** Persisted factor used for the last bulk selling-price assignment; null means manual/unassigned. */
+  /** Persisted factor used for the last bulk Retail selling-price assignment; null means manual/unassigned. */
   sell_price_multiplier?: number | null;
+  /** Persisted factor used for the last bulk Wholesale selling-price assignment; null means manual/unassigned. */
+  ws_sell_price_multiplier?: number | null;
   wholesale_price: number;
   /** Price for a whole purchase pack (box, carton) - bulk / wholesale selling. 0 = worked out from the selling price. */
   pack_price?: number | null;

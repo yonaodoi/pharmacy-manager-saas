@@ -1,4 +1,7 @@
-export type PriceMultiplierAssignment = { sell_price_multiplier?: number | null };
+export type PriceMultiplierAssignment = {
+  sell_price_multiplier?: number | null;
+  ws_sell_price_multiplier?: number | null;
+};
 
 export function calculateSellingPriceFromCost(
   buyingCostPerStockUnit: number,
@@ -12,15 +15,15 @@ export function calculateSellingPriceFromCost(
   return price > 0 ? price : null;
 }
 
-export function assignedPriceMultiplier(product: PriceMultiplierAssignment): number | null {
-  const multiplier = Number(product.sell_price_multiplier);
+export function assignedPriceMultiplier(product: PriceMultiplierAssignment, wholesale = false): number | null {
+  const multiplier = Number(wholesale ? product.ws_sell_price_multiplier : product.sell_price_multiplier);
   return Number.isFinite(multiplier) && multiplier > 0 ? multiplier : null;
 }
 
-export function groupPriceMultiplierAssignments(products: readonly PriceMultiplierAssignment[]) {
+export function groupPriceMultiplierAssignments(products: readonly PriceMultiplierAssignment[], wholesale = false) {
   const counts = new Map<number, number>();
   for (const product of products) {
-    const multiplier = assignedPriceMultiplier(product);
+    const multiplier = assignedPriceMultiplier(product, wholesale);
     if (multiplier !== null) counts.set(multiplier, (counts.get(multiplier) || 0) + 1);
   }
   return [...counts.entries()]

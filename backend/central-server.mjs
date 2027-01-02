@@ -433,6 +433,14 @@ function put(table, values) {
       d.ws_pack_price = d.pack_price === undefined || (cur && num(d.pack_price) === num(cur.pack_price)) ? (raw ? raw.ws_pack_price ?? null : num(d.pack_price)) : num(d.pack_price);
       d.sell_price = raw ? raw.sell_price : d.ws_sell_price;
       d.pack_price = raw ? (raw.pack_price ?? null) : d.ws_pack_price;
+      // Selling-price multipliers are per side too. Older clients sent the Retail field while
+      // on Wholesale; treat that change as the Wholesale multiplier and never overwrite Retail.
+      const retailMultiplier = raw ? raw.sell_price_multiplier ?? null : null;
+      if (d.ws_sell_price_multiplier === undefined) d.ws_sell_price_multiplier = raw ? raw.ws_sell_price_multiplier ?? null : null;
+      if (raw && JSON.stringify(d.sell_price_multiplier ?? null) !== JSON.stringify(retailMultiplier)) {
+        d.ws_sell_price_multiplier = d.sell_price_multiplier ?? null;
+      }
+      d.sell_price_multiplier = retailMultiplier;
       delete d.retail_sell_price; delete d.retail_pack_price;
     }
     if (table === 'stock_ledger' && !rec.data.side) rec.data.side = S.name;
@@ -456,10 +464,16 @@ function openStore(store) {
   if (tenantContext) {
     const prev = S; S = store;
     try {
-      if (store === WHOLESALE && !byId('settings', 1)) {
-        ensureSeed();
-        copyRetailSetup({ settings: true, accounts: true });
-        migrate();
+      if (store === WHOLESALE) {
+        const cfg = byId('settings', 1);
+        const needsSetup = !cfg || !cfg.migrations;
+        tx(() => {
+          ensureSeed();
+          if (needsSetup) copyRetailSetup({ settings: true, accounts: true });
+          migrate();
+        });
+      } else {
+        tx(() => { ensureSeed(); migrate(); });
       }
       store.ready = true;
     } finally { S = prev; }
@@ -1561,7 +1575,7 @@ function authorizeWrite(auth, table, oldRow, newRow, action) {
   }
   if (oldRow && !can(auth, 'can_edit_records') && table !== 'stocktake_items' && table !== 'stocktakes') return 'Your account is not permitted to edit existing records.';
   if (table === 'products' && newRow && newRow.status === 'discontinued' && oldRow?.status !== 'discontinued' && !can(auth, 'can_discontinue_products')) return 'Only an administrator may discontinue a product. An administrator can allow this in your staff restrictions.';
-  if (table === 'products' && oldRow && newRow && !can(auth, 'can_change_prices') && ['sell_price', 'wholesale_price', 'pack_price', 'ws_sell_price', 'ws_pack_price'].some((f) => Number(newRow[f] || 0) !== Number(oldRow[f] || 0))) return 'Your account is not permitted to change selling prices. Ask an administrator.';
+  if (table === 'products' && oldRow && newRow && !can(auth, 'can_change_prices') && ['sell_price', 'wholesale_price', 'pack_price', 'ws_sell_price', 'ws_pack_price', 'sell_price_multiplier', 'ws_sell_price_multiplier'].some((f) => Number(newRow[f] || 0) !== Number(oldRow[f] || 0))) return 'Your account is not permitted to change selling prices. Ask an administrator.';
   if (['products', 'categories', 'batches'].includes(table)) return can(auth, 'can_manage_products') ? null : 'Your account is not permitted to manage products and stock.';
   if (table === 'customers') return can(auth, 'can_edit_customers') ? null : 'Your account is not permitted to add or edit customers.';
   if (table === 'suppliers') return can(auth, 'can_edit_suppliers') ? null : 'Your account is not permitted to add or edit suppliers.';
