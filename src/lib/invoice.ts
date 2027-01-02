@@ -9,7 +9,6 @@ import { letterheadHtml, pageTemplateCss, footerHtml, templateById, getBranding,
 import { reportColourHex } from '@/lib/theme';
 import { getMode } from '@/lib/mode';
 import { normalizePrintItemsPerPage, splitPrintItems } from '@/lib/invoiceLayout';
-import { DEFAULT_RECEIPT_NOTICE } from '@/lib/types';
 
 const esc = (v: unknown) => String(v ?? '').replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;');
 function addDays(iso: string, n: number) { const d = new Date(iso); d.setDate(d.getDate() + n); return d.toISOString(); }
@@ -22,10 +21,10 @@ export function invoiceHtml(d: ReceiptData, s: any, kind: DocKind = 'invoice', l
   const cust = d.customerInfo || {};
   const terms = Number(cust.credit_days ?? s?.invoice_terms_days ?? 30) || 0;
   const taxed = Number(d.tax) > 0;
-  const receiptNotice = s?.receipt_notice === undefined ? DEFAULT_RECEIPT_NOTICE : s.receipt_notice || '';
+  const receiptNotice = '';
   const itemsPerPage = normalizePrintItemsPerPage(s?.a4_receipt_items_per_page);
   const isProforma = kind === 'invoice' && d.status === 'proforma';
-  const title = kind === 'delivery' ? 'DELIVERY NOTE' : kind === 'receipt' ? 'CASH RECEIPT' : isProforma ? 'PROFORMA INVOICE' : taxed || b.tin ? 'TAX INVOICE' : 'INVOICE';
+  const title = kind === 'delivery' ? 'DELIVERY NOTE' : kind === 'receipt' ? 'CASH RECEIPT' : isProforma ? 'PROFORMA INVOICE' : taxed ? 'TAX INVOICE' : 'INVOICE';
   const titleAlign = documentTitleAlign(tpl);
   const watermark = s?.report_watermark !== false && typeof b.logo === 'string' && /^data:image\/(?:png|jpeg);base64,/i.test(b.logo);
   const paid = d.payments.reduce((t, p) => t + Number(p.amount || 0), 0) - Number(d.change || 0);
@@ -34,7 +33,7 @@ export function invoiceHtml(d: ReceiptData, s: any, kind: DocKind = 'invoice', l
   if (kind === 'invoice' && !isProforma && Number(d.balance) > 0) meta.push(['Due date', formatDate(addDays(d.date, terms)) || '-']);
   if (kind === 'invoice' && !isProforma && Number(d.balance) > 0) meta.push(['Terms', terms ? `${terms} days` : 'On receipt']);
   if (d.servedBy) meta.push([kind === 'delivery' ? 'Issued by' : 'Sales person', d.servedBy]);
-  if (b.tin && kind === 'invoice') meta.push(['Our TIN', b.tin]);
+  // seller TIN removed from standard printed output
   const renderRows = (items: ReceiptData['items'], startIndex = 0) => items.map((it, i) => kind === 'delivery'
     ? `<tr><td>${startIndex + i + 1}</td><td>${esc(it.name)}</td><td>${esc(it.batches || '-')}</td><td class="n">${formatNumber(it.qty)}</td><td>${esc(it.unit)}</td><td></td></tr>`
     : `<tr><td>${startIndex + i + 1}</td><td>${esc(it.name)}${it.batches ? `<div class="s">Batch ${esc(it.batches)}</div>` : ''}</td><td class="n">${formatNumber(it.qty)}</td><td>${esc(it.unit)}</td><td class="n">${formatMoney(it.unit_price)}</td><td class="n">${formatMoney(it.line_total)}</td></tr>`).join('');

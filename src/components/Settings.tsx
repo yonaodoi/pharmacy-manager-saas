@@ -2,7 +2,7 @@
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import { apiRequest, localDb, serverVersion, localStorageStatus, listServerBackups, restoreServerBackup, ServerBackupFile, todayKey, formatDate, formatDateTime } from '@/lib/local-db';
 import { downloadCsvBackup, downloadJsonBackup, readBackupFile, restoreBackup } from '@/lib/backup';
-import { Settings as SettingsType, Profile, Role, DispenserPermissions, DispenserPermission, ALL_DISPENSER_PERMISSIONS, AdminPermissions, AdminPermission, ALL_ADMIN_PERMISSIONS, JOB_TITLES, isBlocked, presetPermissions, GLOBAL_STAFF_KEYS, GLOBAL_ADMIN_KEYS, DEFAULT_RECEIPT_NOTICE, RECORD_ARCHIVE_MODULES, RecordArchivePermissions } from '@/lib/types';
+import { Settings as SettingsType, Profile, Role, DispenserPermissions, DispenserPermission, ALL_DISPENSER_PERMISSIONS, AdminPermissions, AdminPermission, ALL_ADMIN_PERMISSIONS, JOB_TITLES, isBlocked, presetPermissions, GLOBAL_STAFF_KEYS, GLOBAL_ADMIN_KEYS, RECORD_ARCHIVE_MODULES, RecordArchivePermissions } from '@/lib/types';
 import { Button, Card, CardHeader, Input, PhoneInput, Select, PageHeader, Badge, Modal, Tabs, Checkbox, Loading, SearchInput, toast, confirmDialog, promptDialog, CollapsibleSection } from '@/components/ui';
 import { Save, Trash2, Plus, ShieldCheck, Download, Upload, RefreshCw, KeyRound, HardDrive, Crown, RotateCcw, Eraser, Pencil, Archive } from 'lucide-react';
 import { useAuth } from '@/lib/auth';
@@ -611,29 +611,25 @@ function ReportSettings() {
           </div>
           <div className="flex items-end gap-2"><Input label="Website (optional)" value={website} onChange={(e) => setWebsite(e.target.value)} placeholder="www.example.ug" className="flex-1" /><Button variant="outline" loading={busy} onClick={() => void saveSetting({ website: website.trim() || null })}>Save</Button></div>
           <p className="text-xs text-slate-500">Name, address, phone, email and TIN come from Admin Controls → Business.</p>
-          <div>
-            <div className="text-[0.8rem] font-medium text-slate-700 mb-1">Letterhead position</div>
-            <div className="inline-flex rounded-lg border border-slate-300 overflow-hidden" role="radiogroup" aria-label="Letterhead position" data-testid="letterhead-align">
-              {(['left', 'center', 'right'] as const).map((a, i) => <button key={a} type="button" role="radio" aria-checked={(settings.letterhead_align || 'left') === a} onClick={() => { setLetterheadAlign(a); void saveSetting({ letterhead_align: a }, `Letterhead set to the ${a === 'center' ? 'centre' : a}.`); }} className={`px-4 py-1.5 text-sm font-medium ${i ? 'border-l border-slate-300' : ''} ${(settings.letterhead_align || 'left') === a ? 'bg-brand-600 text-white' : 'bg-white text-slate-700 hover:bg-slate-50'}`}>{a === 'left' ? 'Left' : a === 'center' ? 'Centre' : 'Right'}</button>)}
+          <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
+            <div className="rounded-lg border border-slate-200 p-3">
+              <div className="text-[0.8rem] font-medium text-slate-700 mb-2">Letterhead position</div>
+              <div className="inline-flex rounded-lg border border-slate-300 overflow-hidden" role="radiogroup" aria-label="Letterhead position" data-testid="letterhead-align">
+                {(['left', 'center', 'right'] as const).map((a, i) => <button key={a} type="button" role="radio" aria-checked={(settings.letterhead_align || 'left') === a} onClick={() => { setLetterheadAlign(a); void saveSetting({ letterhead_align: a }, `Letterhead set to the ${a === 'center' ? 'centre' : a}.`); }} className={`px-3 py-1.5 text-sm font-medium ${i ? 'border-l border-slate-300' : ''} ${(settings.letterhead_align || 'left') === a ? 'bg-brand-600 text-white' : 'bg-white text-slate-700 hover:bg-slate-50'}`}>{a === 'left' ? 'Left' : a === 'center' ? 'Centre' : 'Right'}</button>)}
+              </div>
+              <div className="mt-3"><Checkbox label="Show faint logo watermark on A4 reports" description="Thermal receipts stay clear." checked={settings.report_watermark !== false} disabled={busy} onChange={(v) => void saveSetting({ report_watermark: v }, v ? 'Document watermark enabled.' : 'Document watermark disabled.')} /></div>
             </div>
-            <p className="text-xs text-slate-500 mt-1">Used on reports, invoices and delivery notes. Fine offsets update the preview live.</p>
+            {finePositionSupported ? <div className="rounded-lg border border-slate-200 p-3 space-y-2">
+              <div className="flex items-center justify-between gap-2"><div className="text-[0.8rem] font-medium text-slate-700">Fine position</div><Button size="sm" variant="outline" loading={busy} onClick={() => void saveSetting({ letterhead_offset_x_mm: offsetX, letterhead_offset_y_mm: offsetY }, 'Letterhead position saved.')}>Save</Button></div>
+              <label className="block text-xs text-slate-600">Horizontal: {offsetX.toFixed(1)} mm<input aria-label="Letterhead horizontal position" type="range" min="-50" max="50" step="0.5" value={offsetX} onChange={(event) => { const value = Number(event.target.value); setOffsetX(value); setLetterheadOffset(value, offsetY); }} className="mt-1 w-full accent-brand-600" /></label>
+              <label className="block text-xs text-slate-600">Vertical: {offsetY.toFixed(1)} mm<input aria-label="Letterhead vertical position" type="range" min="-20" max="40" step="0.5" value={offsetY} onChange={(event) => { const value = Number(event.target.value); setOffsetY(value); setLetterheadOffset(offsetX, value); }} className="mt-1 w-full accent-brand-600" /></label>
+            </div> : <div className="rounded-lg border border-slate-200 p-3 text-xs text-slate-500 flex items-center">Fine position is available for header-style templates.</div>}
           </div>
-          {finePositionSupported ? <div className="rounded-lg border border-slate-200 p-3 space-y-3">
-            <div className="flex items-center justify-between gap-2"><div className="text-sm font-medium text-slate-700">Fine position</div><Button size="sm" variant="outline" loading={busy} onClick={() => void saveSetting({ letterhead_offset_x_mm: offsetX, letterhead_offset_y_mm: offsetY }, 'Letterhead position saved.')}>Save position</Button></div>
-            <label className="block text-xs text-slate-600">Horizontal: {offsetX.toFixed(1)} mm
-              <input aria-label="Letterhead horizontal position" type="range" min="-50" max="50" step="0.5" value={offsetX} onChange={(event) => { const value = Number(event.target.value); setOffsetX(value); setLetterheadOffset(value, offsetY); }} className="mt-1 w-full accent-brand-600" />
-            </label>
-            <label className="block text-xs text-slate-600">Vertical: {offsetY.toFixed(1)} mm
-              <input aria-label="Letterhead vertical position" type="range" min="-20" max="40" step="0.5" value={offsetY} onChange={(event) => { const value = Number(event.target.value); setOffsetY(value); setLetterheadOffset(offsetX, value); }} className="mt-1 w-full accent-brand-600" />
-            </label>
-            <p className="text-xs text-slate-500">Move the letterhead in half-millimetre steps. Full-page artwork is fixed in place; its content margins are controlled by the uploaded template.</p>
-          </div> : null}
-          <Checkbox label="Show faint logo watermark on reports and A4 documents" description="Thermal receipts stay clear and do not use a watermark." checked={settings.report_watermark !== false} disabled={busy} onChange={(v) => void saveSetting({ report_watermark: v }, v ? 'Document watermark enabled.' : 'Document watermark disabled.')} />
         </div>
       </Card>
       <Card className="min-w-0">
         <CardHeader title="Preview" subtitle="How the top of your reports looks" />
-        <div className="p-3 sm:p-4"><div className="min-h-24 min-w-0 overflow-x-auto rounded-lg border border-slate-200 bg-white p-3 sm:p-4 text-slate-900" style={{ fontFamily: 'Arial, sans-serif' }} data-testid="letterhead-preview" dangerouslySetInnerHTML={{ __html: previewHtml() }} /></div>
+        <div className="p-3 sm:p-4"><div className="min-h-32 min-w-0 overflow-auto rounded-lg border border-slate-200 bg-white p-4 text-slate-900 relative" style={{ fontFamily: 'Arial, sans-serif' }} data-testid="letterhead-preview" dangerouslySetInnerHTML={{ __html: previewHtml() }} /></div>
       </Card>
       <Card className="xl:col-span-2">
         <CardHeader title="Report templates" subtitle="Choose the default, or upload your own" action={<Button size="sm" onClick={() => setAdding(true)}><Plus size={14} /> Upload template</Button>} />

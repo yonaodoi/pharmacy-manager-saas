@@ -2,7 +2,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { apiRequest, localDb, formatUGX, formatNumber, formatMoney, daysUntil, formatDate, formatDateTime, PAYMENT_LABELS, todayKey, dayStartIso } from '@/lib/local-db';
 import { displayLabel } from '@/lib/displayPreferences';
-import { Product, Batch, Customer, PaymentInput, Category, StocktakePOSAdjustment, itemTypeOf, tracksExpiry, tracksBatch, DEFAULT_RECEIPT_NOTICE } from '@/lib/types';
+import { Product, Batch, Customer, PaymentInput, Category, StocktakePOSAdjustment, itemTypeOf, tracksExpiry, tracksBatch } from '@/lib/types';
 import { ArchiveRecordAction } from '@/components/ArchiveRecords';
 import { activeRecords } from '@/lib/recordArchive';
 import { Button, Card, Input, Select, Textarea, Modal, Badge, PageHeader, SearchInput, Tabs, EmptyState, Loading, PhoneInput, toast, promptDialog, confirmDialog, CollapsibleSection } from '@/components/ui';
@@ -1669,14 +1669,14 @@ function customerLines(d: ReceiptData): [string, string][] {
 function receiptBody(d: ReceiptData, s: any): string {
   const row = (a: string, b: string, cls = '') => `<div class="r ${cls}"><span>${a}</span><span>${b}</span></div>`;
   const footer = d.footer ?? s?.receipt_footer;
-  const notice = s?.receipt_notice === undefined ? DEFAULT_RECEIPT_NOTICE : s.receipt_notice || '';
+  const notice = '';
   const fontSize = s?.receipt_font_size === 'small' ? 10 : s?.receipt_font_size === 'large' ? 14 : 12;
   const logo = typeof s?.logo_data_url === 'string' && /^data:image\/(?:png|jpeg);base64,/i.test(s.logo_data_url) ? `<div class="c"><img class="logo" src="${esc(s.logo_data_url)}" alt=""></div>` : '';
   const documentLabel = d.status === 'proforma' ? 'Proforma' : 'Receipt';
   return `<div class="rc" style="font-family:'Courier New',monospace;font-size:${fontSize}px;color:#111;line-height:1.35;max-width:100%">
   <style>.rc .c{text-align:center}.rc .logo{display:block;max-width:42mm;max-height:18mm;object-fit:contain;margin:0 auto 4px}.rc .r{display:flex;justify-content:space-between;gap:.45em}.rc .r span:last-child{text-align:right;word-break:break-word}.rc .b{font-weight:bold}.rc hr{border:0;border-top:1px dashed #888;margin:.5em 0}.rc .s{font-size:.83em;color:#444;overflow-wrap:anywhere}.rc .big{font-size:1.17em;font-weight:bold}</style>
   ${logo}<div class="c b" style="font-size:1.25em">${esc(s?.pharmacy_name || 'Pharmacy')}</div>
-  ${s?.address ? `<div class="c s">${esc(s.address)}</div>` : ''}${s?.phone ? `<div class="c s">Tel: ${esc(s.phone)}</div>` : ''}${s?.email ? `<div class="c s">${esc(s.email)}</div>` : ''}${s?.tin ? `<div class="c s">TIN: ${esc(s.tin)}</div>` : ''}
+  ${s?.address ? `<div class="c s">${esc(s.address)}</div>` : ''}${s?.phone ? `<div class="c s">Tel: ${esc(s.phone)}</div>` : ''}${s?.email ? `<div class="c s">${esc(s.email)}</div>` : ''}
   <hr>${row(documentLabel, esc(d.ref))}${row('Date', esc(formatDateTime(d.date)))}${d.servedBy ? row('Served by', esc(d.servedBy)) : ''}${d.rx ? row('Rx', esc(d.rx)) : ''}
   <hr>${customerLines(d).map(([a, b]) => row(a, esc(b))).join('')}
   ${d.status === 'voided' ? '<div class="c b" style="margin-top:4px">*** VOIDED ***</div>' : ''}${d.offlineId ? '<div class="c s" style="margin-top:4px">Recorded offline</div>' : ''}<hr>
@@ -1687,7 +1687,7 @@ function receiptBody(d: ReceiptData, s: any): string {
   ${d.tendered ? row('Cash given', formatMoney(d.tendered)) : ''}${d.change ? row('Change', formatMoney(d.change), 'b') : ''}${Number(d.balance) > 0 ? row(d.status === 'proforma' ? 'AMOUNT DUE' : 'ON CREDIT / BALANCE DUE', formatMoney(d.balance), 'b') : ''}
   ${d.status === 'proforma' ? '<hr><div class="c b">PROFORMA ONLY - NOT A CONFIRMED SALE. STOCK IS NOT RESERVED.</div>' : ''}
   ${d.notes ? `<hr><div class="s">${esc(d.notes)}</div>` : ''}
-  ${footer ? `<hr><div class="c s">${esc(footer)}</div>` : ''}${notice ? `<div class="c s" style="margin-top:6px">${esc(notice)}</div>` : ''}</div>`;
+  ${footer ? `<hr><div class="c s">${esc(footer)}</div>` : ''}</div>`;
 }
 function printReceipt(d: ReceiptData, s: any) {
   printHtml(`<!DOCTYPE html><html><head><meta charset="utf-8"><title>Receipt ${esc(d.ref)}</title><style>${centeredReceiptPageCss(s?.receipt_width === 58 ? 58 : 80, Number(s?.receipt_margin_mm ?? 3))}</style></head><body>${receiptBody(d, s)}</body></html>`);
@@ -1703,13 +1703,13 @@ function downloadReceiptPDF(d: ReceiptData, s: any) {
   const custRows = customerLines(d);
   const wraps = (text: string, width = contentW) => Math.max(1, probe.splitTextToSize(text || ' ', Math.max(14, width)).length);
   const rowLines = (left: string, right: string) => Math.max(wraps(left, contentW - 22), wraps(right, contentW - 25));
-  const headerLines = [s?.pharmacy_name || 'Pharmacy', s?.address, s?.phone && `Tel: ${s.phone}`, s?.email, s?.tin && `TIN: ${s.tin}`].filter(Boolean).reduce((n, text) => n + wraps(String(text)), 0);
+  const headerLines = [s?.pharmacy_name || 'Pharmacy', s?.address, s?.phone && `Tel: ${s.phone}`, s?.email].filter(Boolean).reduce((n, text) => n + wraps(String(text)), 0);
   const itemLines = d.items.reduce((n, item) => n + wraps(item.name) + rowLines(`${formatNumber(item.qty)} ${item.unit} x ${formatMoney(item.unit_price)}`, formatMoney(item.line_total)) + (item.directions ? wraps(`Directions: ${item.directions}`) : 0) + (item.batches ? wraps(`Batch ${item.batches}`) : 0), 0);
   const paymentLines = d.payments.reduce((n, payment) => n + rowLines(PAYMENT_LABELS[payment.method] || payment.method, formatMoney(payment.amount)), 0);
   const customerLinesCount = custRows.reduce((n, [label, value]) => n + rowLines(label, value), 0);
   const footer = d.footer ?? s?.receipt_footer;
-  const notice = s?.receipt_notice === undefined ? DEFAULT_RECEIPT_NOTICE : s.receipt_notice || '';
-  const lines = 12 + headerLines + customerLinesCount + itemLines + paymentLines + (d.servedBy ? rowLines('Served by', d.servedBy) : 0) + (d.rx ? rowLines('Rx', d.rx) : 0) + (d.notes ? wraps(d.notes) : 0) + (footer ? wraps(footer) : 0) + (notice ? wraps(notice) : 0);
+  const notice = '';
+  const lines = 12 + headerLines + customerLinesCount + itemLines + paymentLines + (d.servedBy ? rowLines('Served by', d.servedBy) : 0) + (d.rx ? rowLines('Rx', d.rx) : 0) + (d.notes ? wraps(d.notes) : 0) + (footer ? wraps(footer) : 0);
   const hasLogo = typeof s?.logo_data_url === 'string' && /^data:image\/(?:png|jpeg);base64,/i.test(s.logo_data_url);
   const doc = new jsPDF({ unit: 'mm', format: [W, Math.max(120, margin * 2 + 12 + (hasLogo ? 14 : 0) + lines * 4.2 + 8)] });
   let y = Math.max(3, margin);
@@ -1723,7 +1723,7 @@ function downloadReceiptPDF(d: ReceiptData, s: any) {
     y += 14;
   }
   center(s?.pharmacy_name || 'Pharmacy', fontSize + 4, true); y += 1;
-  if (s?.address) center(s.address); if (s?.phone) center(`Tel: ${s.phone}`); if (s?.email) center(s.email); if (s?.tin) center(`TIN: ${s.tin}`);
+  if (s?.address) center(s.address); if (s?.phone) center(`Tel: ${s.phone}`); if (s?.email) center(s.email);
   y += 2; rule();
   row('Receipt', d.ref); row('Date', formatDateTime(d.date)); if (d.servedBy) row('Served by', d.servedBy); if (d.rx) row('Rx', d.rx.slice(0, 60));
   rule();

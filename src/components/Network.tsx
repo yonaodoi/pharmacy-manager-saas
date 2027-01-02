@@ -282,9 +282,11 @@ function KeepServingPanel({ net, canManage, onChanged }: { net: NetworkInfo | nu
       </ul>
       <div className="mt-2 flex flex-wrap gap-2 text-xs text-slate-600">
         {windows && sleepOff && canManage && <Button size="sm" loading={busy === 'sleep'} onClick={() => void act('sleep')}><Power size={13} /> Restore Sleep button</Button>}
-        {auto?.supported && !auto.installed && (canManage && onHost
-          ? <Button size="sm" variant="outline" loading={busy === 'setup'} onClick={() => void act('setup')}><Power size={13} /> Start by itself</Button>
-          : <span>On the main computer, run <code>SETUP_AUTO_START.cmd</code>.</span>)}
+        {auto?.supported && (auto.installed
+          ? <span className="inline-flex items-center gap-1.5 rounded-lg bg-emerald-50 px-2.5 py-1.5 text-xs font-medium text-emerald-800 border border-emerald-200"><CheckCircle2 size={13} /> Auto-start is set up</span>
+          : (canManage && onHost
+            ? <Button size="sm" variant="outline" loading={busy === 'setup'} onClick={() => void act('setup')}><Power size={13} /> {busy === 'setup' ? 'Setting up…' : 'Set up auto-start'}</Button>
+            : <span>On the main computer, run <code>SETUP_AUTO_START.cmd</code>.</span>))}
         {windows && sleepOff && !canManage && <span>On the main computer, run <code>RESTORE_SLEEP_BUTTON.cmd</code>.</span>}
       </div>
     </div>
