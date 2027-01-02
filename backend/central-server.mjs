@@ -265,6 +265,13 @@ function setRecord(rec, store = storeOf(rec.table)) { tableMap(rec.table, store)
 function deleteKey(key, store = storeOf(tableOfKey(key))) { store.tables.get(tableOfKey(key))?.delete(key); }
 function getRecord(key, store = storeOf(tableOfKey(key))) { return store.tables.get(tableOfKey(key))?.get(key) || null; }
 function allRecords(store = S) { const out = []; for (const m of store.tables.values()) for (const r of m.values()) out.push(r); return out; }
+/* Full hosted tenant snapshot: Retail tables under their own names, Wholesale-only tables
+ * prefixed with `wholesale_` (the same layout used in tenant_business_records). */
+function allTenantRecords() {
+  const out = allRecords(RETAIL);
+  for (const rec of allRecords(WHOLESALE)) out.push({ ...rec, key: `${WHOLESALE_RECORD_PREFIX}${rec.key}`, table: `${WHOLESALE_RECORD_PREFIX}${rec.table}` });
+  return out;
+}
 
 function loadDatabase(store = S) {
   if (fs.existsSync(store.dbFile)) {
@@ -328,15 +335,22 @@ function appendChange(store, change) {
 let current = null;
 /* Set only while a hosted tenant request is being handled (serialized by the tenant mutex). */
 let tenantContext = null;
+/* Hosted tenants keep Retail rows under their normal table name and Wholesale-only rows
+ * under a `wholesale_` prefix in tenant_business_records, so both businesses persist. */
+const WHOLESALE_RECORD_PREFIX = 'wholesale_';
 const tkey = (store, key) => `${store.name}|${key}`;
 function queueTenantChanges(transaction) {
   if (!tenantContext) return;
   for (const put of transaction.puts.values()) {
     const rec = put.rec;
-    tenantContext.changes.set(rec.key, { type: 'put', rec });
+    const stored = put.store === WHOLESALE
+      ? { ...rec, table: `${WHOLESALE_RECORD_PREFIX}${rec.table}`, key: `${WHOLESALE_RECORD_PREFIX}${rec.key}` }
+      : rec;
+    tenantContext.changes.set(tkey(put.store, rec.key), { type: 'put', rec: stored });
   }
   for (const del of transaction.dels.values()) {
-    tenantContext.changes.set(del.key, { type: 'del', key: del.key });
+    const key = del.store === WHOLESALE ? `${WHOLESALE_RECORD_PREFIX}${del.key}` : del.key;
+    tenantContext.changes.set(tkey(del.store, del.key), { type: 'del', key });
   }
 }
 function tx(fn) {
@@ -395,10 +409,8 @@ function put(table, values) {
   const list = (Array.isArray(values) ? values : [values]).map((v) => makeRecord(table, table === 'settings' ? { ...(v || {}), app_name: DEFAULT_APP_NAME } : v || {}));
   for (const rec of list) {
     if (tenantContext && table === 'settings') {
-      // Hosted tenants stay on Retail and keep the platform-issued pharmacy ID.
+      // Hosted tenants keep the platform-issued pharmacy ID and fixed product name.
       rec.data.pharmacy_id = tenantContext.identity.tenantPharmacyId;
-      rec.data.edition = 'retail';
-      rec.data.wholesale_enabled = false;
       rec.data.app_name = DEFAULT_APP_NAME;
     }
     if (table === 'settings' && S !== RETAIL) {
@@ -433,13 +445,25 @@ function put(table, values) {
   }
   return list.map((r) => overlay(table, r.data));
 }
-function remove(keys) {
-  for (const key of keys) { const store = storeOf(tableOfKey(key)); if (!getRecord(key, store)) continue; track(key, store); deleteKey(key, store); const k = tkey(store, key); current.puts.delete(k); current.dels.set(k, { store, key }); }
+function remove(keys, targetStore = null) {
+  for (const key of keys) { const store = targetStore || storeOf(tableOfKey(key)); if (!getRecord(key, store)) continue; track(key, store); deleteKey(key, store); const k = tkey(store, key); current.puts.delete(k); current.dels.set(k, { store, key }); }
 }
 
 /* Opens the Wholesale data set the first time it is used (creates it if new). */
 function openStore(store) {
   if (store.ready) return store;
+  if (tenantContext) {
+    const prev = S; S = store;
+    try {
+      if (store === WHOLESALE && !byId('settings', 1)) {
+        ensureSeed();
+        copyRetailSetup({ settings: true, accounts: true });
+        migrate();
+      }
+      store.ready = true;
+    } finally { S = prev; }
+    return store;
+  }
   const prev = S; S = store;
   const fresh = store !== RETAIL && !fs.existsSync(store.dbFile);
   try {
@@ -858,12 +882,12 @@ function writeTenantBackupFile(identity, name, records) {
 }
 function writeTenantBackup(name) {
   if (!tenantContext) return null;
-  return writeTenantBackupFile(tenantContext.identity, name, allRecords());
+  return writeTenantBackupFile(tenantContext.identity, name, allTenantRecords());
 }
 function tenantSafetyCopy(label) {
   if (!tenantContext) return null;
   const name = `${label}-${new Date().toISOString().replace(/[:.]/g, '-')}.json`;
-  return writeTenantBackupFile(tenantContext.identity, name, allRecords());
+  return writeTenantBackupFile(tenantContext.identity, name, allTenantRecords());
 }
 async function readTenantRecordsForBackup(tenantId) {
   const client = await platformPool.connect();
@@ -1521,6 +1545,7 @@ function authorizeWrite(auth, table, oldRow, newRow, action) {
       if (changed.some((k) => !LETTERHEAD_KEYS.has(k)) && !adminCan(auth, 'admin_settings')) return 'Your administrator account is not permitted to change business settings.';
     }
     if (table === 'settings' && newRow && 'backup_folder' in newRow && (newRow.backup_folder ?? null) !== (oldRow?.backup_folder ?? null)) return 'Choose the backup folder in Settings → Backups.';
+    if (tenantContext && table === 'settings' && newRow && ((newRow.edition ?? null) !== (oldRow?.edition ?? null) || (newRow.wholesale_enabled ?? null) !== (oldRow?.wholesale_enabled ?? null))) return 'Retail, Wholesale and Retail + Wholesale are controlled by the platform administrator in the control panel.';
     if (table === 'settings' && newRow && (('edition' in newRow && (newRow.edition ?? null) !== (oldRow?.edition ?? null)) || ('wholesale_enabled' in newRow && (newRow.wholesale_enabled ?? null) !== (oldRow?.wholesale_enabled ?? null))) && !isOwner(auth)) return 'Only the main administrator can choose Retail, Wholesale or both.';
     if (table === 'settings' && newRow && 'edition' in newRow && newRow.edition !== null && !EDITIONS.includes(newRow.edition)) return 'Choose Retail, Wholesale or both.';
     if (['accounts', 'journal_entries'].includes(table) && !adminCan(auth, 'admin_accounting')) return 'Your administrator account is not permitted to change accounting records.';
@@ -3941,32 +3966,56 @@ function readRequestBody(req, limitMb = 60) {
 const MIME = { '.html': 'text/html; charset=utf-8', '.js': 'text/javascript; charset=utf-8', '.mjs': 'text/javascript; charset=utf-8', '.css': 'text/css; charset=utf-8', '.svg': 'image/svg+xml', '.png': 'image/png', '.ico': 'image/x-icon', '.json': 'application/json', '.webmanifest': 'application/manifest+json', '.woff2': 'font/woff2', '.woff': 'font/woff', '.txt': 'text/plain; charset=utf-8', '.wasm': 'application/wasm', '.map': 'application/json' };
 
 function importBackup(auth, backup) {
-  let imported = [];
+  let source = [];
+  const validTable = (table) => ALL_TABLES.has(table)
+    || (typeof table === 'string' && table.startsWith(WHOLESALE_RECORD_PREFIX) && ALL_TABLES.has(table.slice(WHOLESALE_RECORD_PREFIX.length)));
   if (backup?.product === 'Pharmacy Manager Offline Backup' && backup.version === 1 && Array.isArray(backup.records)) {
-    if (!backup.records.every((r) => r && typeof r.key === 'string' && ALL_TABLES.has(r.table) && r.data && typeof r.data === 'object')) fail('The backup file contains invalid records.');
-    imported = backup.records.filter((r) => !['local_users', 'profiles', 'day_closures'].includes(r.table)).map((r) => makeRecord(r.table, r.data));
+    if (!backup.records.every((r) => r && typeof r.key === 'string' && validTable(r.table) && r.data && typeof r.data === 'object')) fail('The backup file contains invalid records.');
+    source = backup.records.filter((r) => !['local_users', 'profiles', 'day_closures'].includes(r.table)).map((r) => ({ table: r.table, data: r.data }));
   } else if (!backup?.product && Array.isArray(backup?.records) && backup.records.every((r) => r && typeof r.table === 'string' && r.data && typeof r.data === 'object')) {
     // A database file from the automatic daily backups folder (or a pre-update safety copy).
-    imported = backup.records.filter((r) => ALL_TABLES.has(r.table) && !['local_users', 'profiles', 'day_closures'].includes(r.table)).map((r) => makeRecord(r.table, r.data));
+    source = backup.records.filter((r) => validTable(r.table) && !['local_users', 'profiles', 'day_closures'].includes(r.table)).map((r) => ({ table: r.table, data: r.data }));
   } else if (backup?.product === 'Pharmacy Manager Cloud Export' && backup.version === 1 && backup.tables && typeof backup.tables === 'object') {
     const allowed = new Set(['settings', 'categories', 'suppliers', 'customers', 'products', 'batches', 'stock_ledger', 'sales', 'sale_items', 'sale_payments', 'purchases', 'purchase_items', 'expenses', 'accounts', 'journal_entries', 'financing_parties', 'financing_movements', 'audit_log', 'stocktakes', 'stocktake_items']);
     for (const [table, values] of Object.entries(backup.tables)) {
       if (!allowed.has(table)) continue;
       if (!Array.isArray(values)) fail(`Invalid table data in migration file: ${table}`);
-      for (const value of values) imported.push(makeRecord(table, value));
+      for (const value of values) source.push({ table, data: value });
     }
   } else fail('This is not a supported Pharmacy Manager backup file.');
-  // In Wholesale a restore brings back Wholesale sales, purchases and books; the shared stock
-  // list is restored from Retail.
-  if (S !== RETAIL) imported = imported.filter((r) => !SHARED_TABLES.has(r.table));
+  // Hosted snapshots store Retail under its own table names and Wholesale-only tables with the
+  // `wholesale_` prefix. A hosted restore brings back both sides together.
+  let imported = source.map(({ table, data }) => {
+    const wholesaleTable = table.startsWith(WHOLESALE_RECORD_PREFIX);
+    const baseTable = wholesaleTable ? table.slice(WHOLESALE_RECORD_PREFIX.length) : table;
+    const target = tenantContext ? (wholesaleTable ? WHOLESALE : RETAIL) : (wholesaleTable ? WHOLESALE : S);
+    return { rec: makeRecord(baseTable, data), store: target };
+  });
+  if (tenantContext) {
+    imported = imported.filter((entry) => !SHARED_TABLES.has(entry.rec.table) || entry.store === RETAIL);
+  } else if (S !== RETAIL) {
+    // In local Wholesale a restore brings back Wholesale sales, purchases and books; the shared
+    // stock list is restored from Retail.
+    imported = imported.filter((entry) => !SHARED_TABLES.has(entry.rec.table));
+  }
   const copy = tenantContext ? tenantSafetyCopy('pre-restore') : safetyCopy('pre-restore');
   tx(() => {
-    remove(allRecords().filter((r) => !['local_users', 'profiles'].includes(r.table)).map((r) => r.key));
-    for (const rec of imported) putRecord(rec);
+    const clearStore = (store) => remove(allRecords(store).filter((r) => !['local_users', 'profiles'].includes(r.table)).map((r) => r.key), store);
+    if (tenantContext) {
+      clearStore(RETAIL);
+      clearStore(WHOLESALE);
+    } else {
+      clearStore(S);
+      if (S !== WHOLESALE && imported.some((entry) => entry.store === WHOLESALE)) clearStore(WHOLESALE);
+    }
+    for (const { rec, store } of imported) putRecord(rec, store);
     audit(auth, 'restore', 'backup', null, { records: imported.length, safety_copy: copy ? path.basename(copy) : null });
   });
   if (!tenantContext) compact();
-  ensureSeed();
+  if (tenantContext) {
+    const prev = S; S = RETAIL;
+    try { ensureSeed(); } finally { S = prev; }
+  } else ensureSeed();
   return { imported: imported.length, safetyCopy: copy }; 
 }
 
@@ -3979,7 +4028,6 @@ function tableCounts() { const out = {}; for (const [t, m] of S.tables) out[t] =
  *   'both'      - Retail and Wholesale with the switch at the top */
 const EDITIONS = ['retail', 'wholesale', 'both'];
 function edition() {
-  if (tenantContext) return 'retail';
   const r = RETAIL.tables.get('settings')?.get(keyOf('settings', 1))?.data || {};
   return EDITIONS.includes(r.edition) ? r.edition : r.wholesale_enabled === true ? 'both' : 'retail';
 }
@@ -3988,7 +4036,7 @@ const wholesaleEnabled = () => edition() !== 'retail';
 // Wholesale restrictions only matter in a Retail + Wholesale system (and are hidden otherwise).
 const canUseRetail = (auth) => !!auth && (edition() === 'retail' || (isAdmin(auth) ? adminCan(auth, 'admin_retail') : can(auth, 'can_use_retail')));
 const canUseWholesale = (auth) => !!auth && (edition() === 'wholesale' || (isAdmin(auth) ? adminCan(auth, 'admin_wholesale') : can(auth, 'can_use_wholesale')));
-function storeForRequest(req) { return !tenantContext && String(req.headers['x-pharmacy-mode'] || '').toLowerCase() === 'wholesale' ? WHOLESALE : RETAIL; }
+function storeForRequest(req) { return String(req.headers['x-pharmacy-mode'] || '').toLowerCase() === 'wholesale' ? WHOLESALE : RETAIL; }
 
 async function handleRequest(req, res) {
   let url;
@@ -4265,7 +4313,7 @@ async function handleRequest(req, res) {
         if (route === '/api/backup/events' || route === '/api/notices') return json(req, res, 200, { events: [], last: 0 });
         if (route === '/api/backup/export' && req.method === 'GET') {
           assertAdminCan(auth, 'admin_backups');
-          return json(req, res, 200, { backup: { product: 'Pharmacy Manager Offline Backup', version: 1, exported_at: now(), records: allRecords().filter((r) => !['till_devices', 'local_users', 'profiles'].includes(r.table)) } });
+          return json(req, res, 200, { backup: { product: 'Pharmacy Manager Offline Backup', version: 1, exported_at: now(), records: allTenantRecords().filter((r) => !['till_devices', 'local_users', 'profiles'].includes(r.table)) } });
         }
         if (route === '/api/backup/import' && req.method === 'POST') {
           assertAdminCan(auth, 'admin_backups');
@@ -4836,17 +4884,23 @@ function hydrateTenantRecords(rowList) {
   RETAIL.ready = true;
   WHOLESALE.ready = false;
   let skipped = 0;
+  let hasWholesaleSettings = false;
   for (const row of rowList || []) {
-    const table = row?.record_type;
+    const rawTable = row?.record_type;
+    const wholesaleRow = typeof rawTable === 'string' && rawTable.startsWith(WHOLESALE_RECORD_PREFIX);
+    const table = wholesaleRow ? rawTable.slice(WHOLESALE_RECORD_PREFIX.length) : rawTable;
     if (!ALL_TABLES.has(table)) { skipped++; continue; }
+    const store = wholesaleRow ? WHOLESALE : RETAIL;
     const recordId = String(row.record_id ?? '');
     if (!recordId) { skipped++; continue; }
     const data = row.data && typeof row.data === 'object' && !Array.isArray(row.data) ? { ...row.data } : null;
     if (!data) { skipped++; continue; }
     const id = table === 'settings' && /^\d+$/.test(recordId) ? Number(recordId) : recordId;
     if (String(data.id ?? '') !== String(id)) data.id = id;
-    setRecord({ key: keyOf(table, id), table, id, data }, RETAIL);
+    setRecord({ key: keyOf(table, id), table, id, data }, store);
+    if (store === WHOLESALE && table === 'settings' && id === 1) hasWholesaleSettings = true;
   }
+  WHOLESALE.ready = hasWholesaleSettings;
   if (skipped) console.warn(`Ignored ${skipped} unsupported tenant record(s) while opening the hosted store.`);
 }
 function ensureTenantOwnerIdentity(identity) {
@@ -4886,8 +4940,6 @@ function ensureTenantSettings(identity) {
   if (cfg.pharmacy_id !== identity.tenantPharmacyId) patch.pharmacy_id = identity.tenantPharmacyId;
   if (!cfg.pharmacy_name || cfg.pharmacy_name === 'My Pharmacy') patch.pharmacy_name = identity.tenantName;
   if (cfg.app_name !== DEFAULT_APP_NAME) patch.app_name = DEFAULT_APP_NAME;
-  if (cfg.edition !== 'retail') patch.edition = 'retail';
-  if (cfg.wholesale_enabled) patch.wholesale_enabled = false;
   if (Object.keys(patch).length) tx(() => put('settings', { ...cfg, ...patch }));
 }
 async function hydrateTenant(identity) {

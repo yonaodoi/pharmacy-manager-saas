@@ -1,8 +1,12 @@
 import { isBusinessRecordType } from './business-record-types.mjs';
 import { withTenantTransaction } from './platform-control.mjs';
 
+const WHOLESALE_RECORD_PREFIX = 'wholesale_';
 function assertRecordType(recordType) {
-  if (!isBusinessRecordType(recordType)) throw new Error('Unsupported pharmacy record type.');
+  if (isBusinessRecordType(recordType)) return;
+  if (typeof recordType === 'string' && recordType.startsWith(WHOLESALE_RECORD_PREFIX)
+    && isBusinessRecordType(recordType.slice(WHOLESALE_RECORD_PREFIX.length))) return;
+  throw new Error('Unsupported pharmacy record type.');
 }
 
 function normalizeRecordId(recordId) {
